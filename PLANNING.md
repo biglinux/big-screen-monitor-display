@@ -13,8 +13,8 @@ a de prioridade: as primeiras fases são baratas e protegem o que já existe; as
 | Etapa | Status | Onde |
 | --- | --- | --- |
 | 0.1 Confirmar de onde o pacote é compilado | ✅ respondido: o `ruscher/` **nunca** pediu pacote (sem `WEBHOOK_TOKEN`, "Bad credentials" escondido pelo `curl` sem `-f`); o BigLinux entrega o `biglinux/`, parado na **5.1.0**, 117 commits atrás. PR de sincronização aberto no `biglinux/` | PR biglinux |
-| 0.2 Webhook falha de verdade (`curl -fsS`) | ✅ | PR #21 |
-| 0.3 Pacote só com Tests verde na `main` | ✅ | PR #21 |
+| 0.2 Webhook falha de verdade (`curl -fsS`) | ✅ o workflow saiu: o mantenedor pede o pacote pelo `bpkg`, a partir da `main` | PR #21 |
+| 0.3 Pacote só com Tests verde na `main` | ✅ o workflow saiu: o mantenedor pede o pacote pelo `bpkg`, a partir da `main` | PR #21 |
 | 0.4 Release v5.5.2 | ✅ tag na `main` de 25/11 (a 5.5.2 do CHANGELOG) | — |
 | — Release v5.6.0 | ✅ publicada pelo `tools/release.sh` (corrigido: num clone de fork o `gh` consultava o repositório pai); notas da release saem do CHANGELOG | PR #30 / #31 / #32 / manutenção |
 | 0.5 Uma fonte da versão (`test_version.py`, `tools/release.sh`) | ✅ | PR #21 |

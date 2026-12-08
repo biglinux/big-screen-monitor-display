@@ -78,7 +78,10 @@ problemas, as correções vêm num PR seguinte e ficam registradas em
 2. Faça o merge na `main` e espere o *Tests* ficar verde.
 3. Rode `tools/release.sh` (ou `--dry-run` para só conferir). Ele envia a tag
    `vx.y.z`, e o workflow *Android app* compila o APK e publica a release.
-4. Peça o pacote do BigLinux pelo gitrepo (`bpkg -o biglinux -b stable`).
+4. Peça o pacote stable do BigLinux pelo gitrepo: na `main` atualizada, rode
+   `bpkg -o biglinux`, entre em *Gerar pacote* e escolha o repositório `stable`.
+   Se *Gerar pacote* não aparecer, ligue *Ativar a geração de pacotes* na
+   janela do gitrepo. As duas confirmações vêm com *Não* marcado.
 
 ## Segurança
 
