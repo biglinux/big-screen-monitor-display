@@ -38,6 +38,8 @@ def load_make_aur():
     # makepkg writes back what pkgver() prints: git describe of v5.6.1, 5 commits later
     ("pkgver=5.6.1.r5.g583cdcb\npkgrel=1\n", True),
     ("pkgver=5.6.0\npkgrel=1\n", False),
+    # a makepkg build of an older version is stale, not current
+    ("pkgver=5.6.0.r5.g583cdcb\npkgrel=1\n", False),
     ("pkgver=5.6.1.r5.g583cdcb\npkgrel=2\n", False),
     (None, False),
 ])

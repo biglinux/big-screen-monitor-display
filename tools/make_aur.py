@@ -39,7 +39,7 @@ pkgver() {
 }
 """
 # The pkgver= that makepkg writes back from pkgver() on every local build (5.6.1.r5.gabc1234).
-BUILT_PKGVER = re.compile(r"^pkgver=\d[\d.]*\.r\d+\.g[0-9a-f]+$", re.MULTILINE)
+BUILT_PKGVER = re.compile(r"^pkgver=(\d[\d.]*)\.r\d+\.g[0-9a-f]+$", re.MULTILINE)
 
 
 def render():
@@ -71,9 +71,12 @@ def is_current(path, generated):
         return False
     with open(path, encoding="utf-8") as fh:
         current = fh.read()
-    pkgver = re.search(r"(?m)^pkgver=.*$", generated)
+    pkgver = re.search(r"(?m)^pkgver=(.*)$", generated)
     if pkgver:
-        current = BUILT_PKGVER.sub(lambda _: pkgver.group(0), current)
+        # Only a build of this same version is current: 5.6.0.r5.g... is stale
+        # even though makepkg wrote it, so the base must match before normalizing.
+        current = BUILT_PKGVER.sub(
+            lambda m: pkgver.group(0) if m.group(1) == pkgver.group(1) else m.group(0), current)
     return current == generated
 
 
