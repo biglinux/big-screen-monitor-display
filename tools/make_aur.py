@@ -10,7 +10,7 @@ the development repository with a version taken from git (v5.5.2.r3.gabc1234).
 
 Publishing (needs an AUR account and its SSH key):
     git clone ssh://aur@aur.archlinux.org/big-screen-monitor-display-git.git aur-repo
-    cp pkgbuild/aur/* aur-repo/ && cd aur-repo && makepkg --printsrcinfo > .SRCINFO
+    cp pkgbuild/aur/PKGBUILD pkgbuild/aur/pkgbuild.install aur-repo/ && cd aur-repo && makepkg --printsrcinfo > .SRCINFO
     git add -A && git commit -m "Update" && git push
 """
 
@@ -38,6 +38,8 @@ pkgver() {
     git describe --long --tags --abbrev=7 --match 'v*' | sed 's/^v//;s/\\([^-]*-g\\)/r\\1/;s/-/./g'
 }
 """
+# The pkgver= that makepkg writes back from pkgver() on every local build (5.6.1.r5.gabc1234).
+BUILT_PKGVER = re.compile(r"^pkgver=(\d[\d.]*)\.r\d+\.g[0-9a-f]+$", re.MULTILINE)
 
 
 def render():
@@ -63,11 +65,25 @@ def outputs():
     return {os.path.join(OUT_DIR, "PKGBUILD"): render(), os.path.join(OUT_DIR, "pkgbuild.install"): install}
 
 
+def is_current(path, generated):
+    """True when the file at *path* holds *generated*, apart from a pkgver= written by makepkg."""
+    if not os.path.exists(path):
+        return False
+    with open(path, encoding="utf-8") as fh:
+        current = fh.read()
+    pkgver = re.search(r"(?m)^pkgver=(.*)$", generated)
+    if pkgver:
+        # Only a build of this same version is current: 5.6.0.r5.g... is stale
+        # even though makepkg wrote it, so the base must match before normalizing.
+        current = BUILT_PKGVER.sub(
+            lambda m: pkgver.group(0) if m.group(1) == pkgver.group(1) else m.group(0), current)
+    return current == generated
+
+
 def main(argv):
     files = outputs()
     if "--check" in argv:
-        stale = [path for path, text in files.items()
-                 if not os.path.exists(path) or open(path, encoding="utf-8").read() != text]
+        stale = [path for path, text in files.items() if not is_current(path, text)]
         if stale:
             print("pkgbuild/aur desatualizado: rode tools/make_aur.py", file=sys.stderr)
             return 1
