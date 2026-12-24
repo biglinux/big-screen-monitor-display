@@ -66,7 +66,7 @@ class TrayApp(QObject):
         self.window = None
         self.tray = None
         self.status = control.ServiceStatus(None, None)
-        self.values = control.load_settings()
+        self.values = self._saved = control.load_settings()      # shown; last known in the file
         i18n.set_language(self.values.get("language", "auto"))
         self._status_mtime = None
         self._settings_mtime = self._mtime(settings.config_path())
@@ -169,7 +169,7 @@ class TrayApp(QObject):
         settings_mtime = self._mtime(settings.config_path())
         if (force or settings_mtime != self._settings_mtime) and not self._saving:
             self._settings_mtime = settings_mtime
-            self.values = control.load_settings()
+            self.values = self._saved = control.load_settings()
             self.on_settings(self.values)
 
     def on_status(self, status):
@@ -180,7 +180,8 @@ class TrayApp(QObject):
 
     # ------------------------------------------------------------ settings
     def save(self, values, done=None):
-        """Write settings off the GUI thread; ``done(ok, message)`` on the GUI thread.
+        """Write what ``values`` changes off the GUI thread; ``done(ok, message)`` on
+        the GUI thread. Only the change is sent: another program may have saved since.
 
         One write at a time: changes made while a write runs are merged into the
         next one (always the newest values), so an older write can never land
@@ -190,16 +191,19 @@ class TrayApp(QObject):
             self._save_pending = (values, done)
             return
         self._saving = True
+        before = self._saved
 
         def finished(result, error):
             ok, message = result if error is None else (False, str(error))
-            if not ok:
+            if ok:
+                self._saved = values
+            else:
                 log.warning("saving settings failed: %s", message)
                 self.notify(_("Could not save the settings"), message, error=True)
             self._saving = False
             if not ok and self._save_pending is None:
                 # Show what is really saved, not the choice that could not be written.
-                self.values = control.load_settings()
+                self.values = self._saved = control.load_settings()
                 self.on_settings(self.values)
             if self._save_pending is not None:
                 (next_values, next_done), self._save_pending = self._save_pending, None
@@ -210,7 +214,7 @@ class TrayApp(QObject):
             if done:
                 done(ok, message)
 
-        self.run_async(lambda: control.save_settings(values), finished)
+        self.run_async(lambda: control.save_changes(before, values), finished)
 
     # ------------------------------------------------------------ async work
     def run_async(self, func, callback=None):

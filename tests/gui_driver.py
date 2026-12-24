@@ -421,8 +421,55 @@ def run_empty(window):
         pump(0.3)
 
 
+def run_shared_file(window):
+    """A tray app saves while the window is open and has pending changes."""
+    path = os.environ["BSM_CONFIG"]
+    pump(1.5)
+    window._set("std_scheme", "nord")
+    window.displays_page._set("simulated", "name", "Desk")
+    settings.update({"brightness": 25, "displays": {"simulated": {"theme": "planet"}}}, path)
+    pump(3.0)                                             # the window follows the file by itself
+    check("follows_the_file", window.values["brightness"] == 25)
+    scales = [w for w, extra in window._widgets["brightness"] if extra == "scale"]
+    check("controls_follow", bool(scales) and all(int(s.get_value()) == 25 for s in scales))
+    check("pending_kept", window.values["std_scheme"] == "nord" and window.apply_button.get_sensitive())
+    settings.update({"brightness": 30}, path)             # and right before Apply, unseen
+    window._apply()
+    pump(1.0)
+    saved = settings.read_file(path)[0]
+    check("both_saved", (saved["brightness"], saved["std_scheme"], saved["displays"]))
+    check("nothing_pending", not window.pending_revealer.get_reveal_child())
+    window._restore()
+    window._apply()
+    pump(1.0)
+    check("restore_replaces_everything", settings.read_file(path)[0] == settings.defaults())
+    window.close()
+
+
+def run_damaged(window):
+    path = os.environ["BSM_CONFIG"]
+    settings.save(dict(settings.defaults(), theme="planet"), path)
+    settings.save(dict(settings.defaults(), theme="planet", brightness=30), path)
+    pump(2.5)
+    check("banner_hidden", not window.damage_banner.get_revealed())
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(",")
+    pump(2.5)
+    check("banner_shown", window.damage_banner.get_revealed())
+    check("banner_button", window.damage_banner.get_button_label())
+    window._set("std_scheme", "nord")
+    window.damage_banner.emit("button-clicked")
+    pump(1.5)
+    saved = settings.read_file(path)[0]
+    check("good_copy_and_edit_saved", (saved["theme"], saved["std_scheme"]))
+    with open(path + ".damaged", encoding="utf-8") as handle:
+        check("damaged_kept", handle.read().endswith(","))
+    check("banner_gone", not window.damage_banner.get_revealed())
+    window.close()
+
+
 SCENARIOS = {"main": run_main, "stopped": run_stopped, "narrow": run_narrow, "deepcool": run_deepcool,
-             "android": run_android, "empty": run_empty}
+             "android": run_android, "empty": run_empty, "shared_file": run_shared_file, "damaged": run_damaged}
 original = config_gui.ConfigWindow.__init__
 
 

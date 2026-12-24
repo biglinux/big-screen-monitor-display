@@ -7,6 +7,14 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 
 ## [Não lançado]
 
+- **Configurações:** a janela e as bandejas gravam só o que você mudou; uma não
+  desfaz mais o que a outra salvou no meio-tempo, nem em cada display.
+- **Arquivo de configurações danificado:** a janela avisa e oferece a última
+  cópia boa ou os valores padrão; o arquivo com defeito fica guardado como
+  `settings.json.damaged`.
+- **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
+  não tinham efeito. Arquivos antigos continuam abrindo.
+
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 
 - **Pacote:** `nvidia-utils` como dependência opcional (é ele que traz a NVML,

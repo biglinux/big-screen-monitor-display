@@ -506,16 +506,16 @@ def test_rapid_changes_never_lose_the_newest_value(qt_env, monkeypatch):
     qt_env.status([cooler()])
     qt_env.settings()
     tray = make(qt_env, DeepCoolTray)
-    real = base.control.save_settings
+    real = base.control.save_changes
     calls = []
 
-    def slow_first(values, helper=None):
-        calls.append(values)
+    def slow_first(before, after, helper=None):
+        calls.append(after)
         if len(calls) == 1:
             time.sleep(0.4)
-        return real(values, helper)
+        return real(before, after, helper)
 
-    monkeypatch.setattr(base.control, "save_settings", slow_first)
+    monkeypatch.setattr(base.control, "save_changes", slow_first)
     tray.set_mode("usage")
     tray.set_unit("f")
     tray.set_alarm(75)
@@ -523,6 +523,29 @@ def test_rapid_changes_never_lose_the_newest_value(qt_env, monkeypatch):
     assert len(calls) == 2                                  # the two later changes were merged into one write
     assert qt_env.saved()["displays"]["usb-1-3"] == {"dc_preset": "custom", "dc_main": "usage",
                                                      "dc_temp_unit": "f", "dc_alarm_temp": 75}
+
+
+def test_tray_keeps_what_another_program_saved(qt_env, monkeypatch):
+    """The window saves while the tray waits for a password, holding its older copy."""
+    from deepcooltray.app import DeepCoolTray
+    from traykit import base
+    qt_env.status([cooler()])
+    qt_env.settings(brightness=70)
+    tray = make(qt_env, DeepCoolTray)
+    real = base.control.save_changes
+
+    def window_saves_first(before, after, helper=None):
+        settings.update({"brightness": 25, "displays": {"usb-1-3": {"name": "Cooler"}}},
+                        str(qt_env.path / "settings.json"))
+        return real(before, after, helper)
+
+    monkeypatch.setattr(base.control, "save_changes", window_saves_first)
+    tray.set_unit("f")
+    qt_env.wait(tray, 5)
+    data = qt_env.saved()
+    assert data["brightness"] == 25
+    assert data["displays"]["usb-1-3"] == {"name": "Cooler", "dc_temp_unit": "f"}
+    assert tray.values["brightness"] == 25                  # and the tray shows it
 
 
 def test_failed_save_shows_the_saved_value_again(qt_env, monkeypatch):
@@ -534,8 +557,8 @@ def test_failed_save_shows_the_saved_value_again(qt_env, monkeypatch):
     tray = make(qt_env, ScreenTray)
     seen = []
     tray.notify = lambda title, message, error=False: seen.append((title, message))
-    monkeypatch.setattr(base.control, "save_settings",
-                        lambda values, helper=None: (False, "[Errno 2] No such file or directory: 'pkexec'"))
+    monkeypatch.setattr(base.control, "save_changes",
+                        lambda before, after, helper=None: (False, "[Errno 2] No such file or directory: 'pkexec'"))
     tray.choose_theme("planet")
     assert tray.window.cards["planet"].isChecked()          # optimistic while saving
     qt_env.wait(tray)

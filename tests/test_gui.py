@@ -159,6 +159,24 @@ def test_service_stopped_states(tmp_path):
 
 
 @needs_gui
+def test_window_and_trays_share_the_settings_file(tmp_path):
+    checks = drive(tmp_path, "shared_file", [simulated("simulated", (480, 320))])
+    for name in ("follows_the_file", "controls_follow", "pending_kept", "nothing_pending",
+                 "restore_replaces_everything"):
+        assert checks[name] is True, name
+    assert checks["both_saved"] == [30, "nord", {"simulated": {"name": "Desk", "theme": "planet"}}]
+
+
+@needs_gui
+def test_damaged_settings_offer_the_good_copy(tmp_path):
+    checks = drive(tmp_path, "damaged", [simulated("simulated", (480, 320))])
+    for name in ("banner_hidden", "banner_shown", "damaged_kept", "banner_gone"):
+        assert checks[name] is True, name
+    assert checks["banner_button"] == "Restore the Last Good Copy"
+    assert checks["good_copy_and_edit_saved"] == ["planet", "nord"]
+
+
+@needs_gui
 def test_narrow_window_collapses(tmp_path):
     checks = drive(tmp_path, "narrow", [simulated("simulated", (480, 320))])
     if checks["width"] > 420:

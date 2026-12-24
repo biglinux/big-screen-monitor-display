@@ -11,7 +11,7 @@ import stat
 import subprocess
 import time
 
-from . import SERVICE_NAME, runtime, settings
+from . import SERVICE_NAME, control, runtime, settings
 from .displays import discovery
 from .i18n import _, ngettext
 
@@ -120,7 +120,7 @@ def run_checks(status_file=None):
                              _("The service has not published a health report."), fix="restart"))
     else:
         age = time.time() - os.path.getmtime(status_file or runtime.find_status_file())
-        fresh = age < 15
+        fresh = age < control.STATUS_STALE_AFTER
         checks.append(_check("status", _("Service health report"), fresh,
                              _("Updated {age:.0f}s ago, state: {state}").format(age=age, state=status.get("state")),
                              fix="restart"))
