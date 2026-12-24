@@ -6,12 +6,14 @@ app does (TLS, HELLO/CHALLENGE, rectangles, PRESENTED, touches).
 
 import contextlib
 import json
+import operator
 import os
 import secrets
 import socket
 import threading
 import time
 import zlib
+from functools import partial
 
 import pytest
 from PIL import Image, ImageChops, ImageDraw
@@ -933,13 +935,17 @@ def test_android_phones_are_recognised_by_their_interfaces(tmp_path):
     assert phones[0]["serial"] == "R58M" and phones[0]["bus"] == 3 and phones[0]["address"] == 7
 
 
-class FakeTimeout(Exception):
+class FakeUsbError(Exception):
+    pass
+
+
+class FakeTimeout(FakeUsbError):
     pass
 
 
 class FakeUsb:
     """Just enough of pyusb (usb.core + usb.util) for AOA."""
-    USBTimeoutError = FakeTimeout
+    USBTimeoutError, USBError = FakeTimeout, FakeUsbError
     ENDPOINT_IN, ENDPOINT_OUT = 0x80, 0x00
 
     def __init__(self, device):
@@ -958,6 +964,7 @@ class FakeUsb:
 
     def release_interface(self, device, _interface):
         device.claimed = False
+        device.in_use_at_release = device.in_use
 
     def dispose_resources(self, _device):
         pass
@@ -968,21 +975,28 @@ class FakeUsb:
 
 
 class Endpoint:
-    def __init__(self, sock, address):
+    wMaxPacketSize = 512
+
+    def __init__(self, sock, address, device=None):
         self.sock = sock
         self.bEndpointAddress = address
+        self.device = device
 
     def read(self, size, timeout=500):
         self.sock.settimeout(timeout / 1000)
+        self.device.in_use += 1
         try:
             data = self.sock.recv(size)
         except socket.timeout:
             raise FakeTimeout() from None
+        finally:
+            self.device.in_use -= 1
         if not data:
             raise OSError("unplugged")
         return data
 
     def write(self, data, timeout=3000):
+        self.device.writes.append(len(data))
         self.sock.sendall(bytes(data))
         return len(data)
 
@@ -994,6 +1008,10 @@ class AccessoryDevice:
         self.protocol = protocol
         self.transfers = []
         self.claimed = False
+        self.configured = True
+        self.in_use = 0                    # transfers in progress
+        self.in_use_at_release = None
+        self.writes = []
         self.pc_end, self.phone_end = socket.socketpair()
 
     def ctrl_transfer(self, request_type, request, value, index, data=None, timeout=None):
@@ -1006,10 +1024,111 @@ class AccessoryDevice:
         return False
 
     def set_configuration(self):
-        pass
+        if self.configured:
+            raise FakeUsbError("Resource busy")            # adb holds the other interface
+        self.configured = True
 
     def get_active_configuration(self):
-        return {(0, 0): [Endpoint(self.pc_end, 0x81), Endpoint(self.pc_end, 0x01)]}
+        if not self.configured:
+            raise FakeUsbError("Configuration not set")
+        return {(0, 0): [Endpoint(self.pc_end, 0x81, self), Endpoint(self.pc_end, 0x01, self)]}
+
+    def unplug(self):
+        self.pc_end.close()
+        self.phone_end.close()
+
+
+@pytest.fixture
+def bridge():
+    made = []
+
+    def start(configured=True):
+        device = AccessoryDevice()
+        device.configured = configured
+        opened = aoa.AccessoryBridge(device, FakeUsb(device), FakeUsb(device))
+        made.append((device, opened, opened.open()))
+        return made[-1]
+    yield start
+    for device, opened, sock in made:
+        opened.close()
+        assert opened.released.wait(5)
+        sock.close()
+        device.unplug()
+
+
+def test_accessory_writes_end_with_a_short_packet(bridge):
+    device, _bridge, sock = bridge()
+    device.phone_end.settimeout(5)
+    for writes in ([512, 0], [100], [16384], [16384, 1024, 0]):
+        device.writes.clear()
+        sock.sendall(b"x" * sum(writes))
+        got = 0
+        while got < sum(writes):
+            got += len(device.phone_end.recv(65536))
+        assert wait_for(partial(operator.eq, device.writes, writes)), (writes, device.writes)
+
+
+def test_accessory_is_configured_only_when_needed(bridge):
+    assert bridge(configured=True)[0].claimed
+    assert bridge(configured=False)[0].claimed
+
+
+def test_accessory_is_released_after_its_last_transfer(bridge):
+    device, opened, _sock = bridge()
+    assert wait_for(lambda: device.in_use == 1)
+    opened.close()
+    assert opened.released.wait(5)
+    assert device.in_use_at_release == 0 and device.claimed is False
+
+
+def test_idle_accessory_stays_claimed_until_the_app_opens(tmp_path, monkeypatch):
+    from bsmd.displays.android import hub as hub_module
+    monkeypatch.setattr(hub_module, "HANDSHAKE_TIMEOUT", 0.3)
+    device = AccessoryDevice()
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    made.prepare()
+    info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
+    clock = [100.0]
+    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device),
+                                   clock=lambda: clock[0])
+    made.aoa = watcher
+
+    def step(**kwargs):
+        clock[0] += 2
+        watcher.step({"android_usb": True, **kwargs})
+    try:
+        step()
+        _bridge, link = watcher.bridges["3-1"]
+        time.sleep(0.8)
+        step()
+        assert watcher.bridges["3-1"][1] is link and link.alive
+        client = Client(sock=device.phone_end, transport="usb-accessory").connect()
+        assert client.hello()["need"] == "pair"
+        step(android_usb=False)                       # nobody is connected through it: let it go
+        assert wait_for(lambda: not device.claimed)
+    finally:
+        made.stop()
+        device.unplug()
+
+
+def test_usb_error_goes_away_with_the_phone(tmp_path):
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    device = AccessoryDevice()
+    usb = FakeUsb(device)
+
+    def denied(*_args):
+        raise FakeUsbError("Access denied")
+    usb.claim_interface = denied
+    found = [UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)]
+    clock = [100.0]
+    watcher = aoa.AccessoryWatcher(made, scan=lambda: found, usb_core=usb, usb_util=usb, clock=lambda: clock[0])
+    watcher.step({"android_usb": True})
+    assert "Access denied" in watcher.error
+    found.clear()
+    clock[0] += 2
+    watcher.step({"android_usb": True})
+    assert watcher.error is None
+    device.unplug()
 
 
 def test_switch_sends_the_aoa_sequence():
