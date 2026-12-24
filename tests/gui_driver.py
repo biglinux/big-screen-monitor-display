@@ -50,6 +50,15 @@ def pump(seconds):
         time.sleep(0.003)
 
 
+def applied(window):
+    """Wait for Apply to finish: the settings are synced to the disk, which may be busy."""
+    pump(0.2)
+    deadline = time.monotonic() + 20
+    while window.apply_spinner.get_visible() and time.monotonic() < deadline:
+        pump(0.1)
+    pump(0.5)
+
+
 def check(name, value):
     result["checks"][name] = value
 
@@ -173,7 +182,7 @@ def run_main(window):
     check("bar_shown_after_edit", window.pending_revealer.get_reveal_child())
     check("apply_enabled", window.apply_button.get_sensitive())
     window._apply()
-    pump(1.5)
+    applied(window)
     check("applied_value_saved", saved_value("std_scheme") == "nord")
     check("bar_hidden_after_apply", not window.pending_revealer.get_reveal_child())
 
@@ -193,7 +202,7 @@ def run_main(window):
     # Restore defaults: nothing saved until Apply.
     window._set("std_scheme", "solarized")
     window._apply()
-    pump(1.5)
+    applied(window)
     window._restore()
     pump(0.3)
     check("restore_loads_defaults", window.values["std_scheme"] == settings.defaults()["std_scheme"])
@@ -435,13 +444,13 @@ def run_shared_file(window):
     check("pending_kept", window.values["std_scheme"] == "nord" and window.apply_button.get_sensitive())
     settings.update({"brightness": 30}, path)             # and right before Apply, unseen
     window._apply()
-    pump(1.0)
+    applied(window)
     saved = settings.read_file(path)[0]
     check("both_saved", (saved["brightness"], saved["std_scheme"], saved["displays"]))
     check("nothing_pending", not window.pending_revealer.get_reveal_child())
     window._restore()
     window._apply()
-    pump(1.0)
+    applied(window)
     check("restore_replaces_everything", settings.read_file(path)[0] == settings.defaults())
     window.close()
 
@@ -459,7 +468,7 @@ def run_damaged(window):
     check("banner_button", window.damage_banner.get_button_label())
     window._set("std_scheme", "nord")
     window.damage_banner.emit("button-clicked")
-    pump(1.5)
+    applied(window)
     saved = settings.read_file(path)[0]
     check("good_copy_and_edit_saved", (saved["theme"], saved["std_scheme"]))
     with open(path + ".damaged", encoding="utf-8") as handle:
