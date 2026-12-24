@@ -2,12 +2,14 @@
 
 import json
 import os
+import socket
+import time
 
 import pytest
 from PIL import Image
 
-from bsmd import frames, health, patterns, runtime, settings
-from bsmd.displays import registry
+from bsmd import frames, health, patterns, runtime, settings, telemetry
+from bsmd.displays import discovery, registry
 from bsmd.displays.discovery import UsbDevice
 from bsmd.displays.simulated import SimulatedDisplay
 from test_runtime import FakeNotifier, FastRuntime, kinds, wait_for
@@ -184,6 +186,58 @@ def test_hotplug_adds_and_removes_sessions(make, fake_panels):
     assert wait_for(lambda: "usb-3-2" not in app.sessions, timeout=6)
     assert "display_removed" in kinds(app)
     assert app.sessions["usb-5-1.4.4"].link.state == health.HEALTHY
+
+
+def test_removed_display_with_a_stuck_thread_still_counts(make, fake_panels):
+    """Dropping the session must not hide its hung transfer from the watchdog, nor
+    let a second thread open the same port."""
+    bus = FakeBus(AX206_DEV)
+    start, config = make
+    app, _ = start(scan=bus)
+    assert wait_for(lambda: "usb-5-1.4.4" in fake_panels and fake_panels["usb-5-1.4.4"].frames >= 1)
+    panel, old = fake_panels["usb-5-1.4.4"], app.sessions["usb-5-1.4.4"]
+    panel.faults = [("hang", 4.0)]
+    old.request("invalidate")
+    assert wait_for(lambda: not panel.faults)
+    settings.save({"displays": {"usb-5-1.4.4": {"enabled": False}}}, str(config))
+    assert wait_for(lambda: not app.sessions)
+    settings.save({"displays": {"usb-5-1.4.4": {"enabled": True}}}, str(config))
+    assert wait_for(lambda: app.stall_reported, timeout=3)
+    assert not app.sessions                             # its old thread still holds the device
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions, timeout=8)
+    assert old.ended() and wait_for(lambda: not app.stall_reported)
+
+
+def test_udev_event_starts_a_scan(make, fake_panels, monkeypatch):
+    bus = FakeBus()
+    udev, listener = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    listener.setblocking(False)
+    monkeypatch.setattr(discovery, "scan_usb", bus)
+    monkeypatch.setattr(discovery, "udev_events", lambda: listener)
+    monkeypatch.setattr(FastRuntime, "DISCOVERY_FALLBACK", 60.0)
+    start, _config = make
+    app, _ = start()
+    assert wait_for(lambda: app.link.state == health.RETRYING)
+    bus.devices.append(AX206_DEV)
+    udev.send(b"libudev\0ACTION=add\0SUBSYSTEM=block\0")
+    assert not wait_for(lambda: app.sessions, timeout=0.6)
+    udev.send(b"libudev\0ACTION=add\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0")
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions, timeout=2)
+    udev.close()
+
+
+def test_nothing_is_sampled_without_a_display(make, fake_panels):
+    bus = FakeBus()
+    start, _config = make
+    app, _ = start(scan=bus)
+    assert wait_for(lambda: app.link.state == health.RETRYING and app.hb["telemetry"].iterations)
+    time.sleep(0.3)
+    sampled = telemetry.SYSTEM_STATS.get("sampled_at")
+    assert not wait_for(lambda: telemetry.SYSTEM_STATS.get("sampled_at") != sampled, timeout=1.5)
+    assert not app.stall_reported
+    bus.devices.append(AX206_DEV)
+    assert wait_for(lambda: telemetry.SYSTEM_STATS["valid"] and
+                    telemetry.SYSTEM_STATS["sampled_at"] != sampled, timeout=4)
 
 
 def test_shared_ids_default_to_rev_a_and_can_be_reassigned(make, fake_panels):

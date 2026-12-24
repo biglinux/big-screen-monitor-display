@@ -14,6 +14,15 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   `settings.json.damaged`.
 - **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
   não tinham efeito. Arquivos antigos continuam abrindo.
+- **Mais leve:** sem display conectado o serviço para de medir o sistema (de
+  0,8 % para menos de 0,1 % de um núcleo), e a lista de processos custa cinco vezes
+  menos CPU. Uma tela nova é percebida pelo aviso do udev, não por varredura.
+- **Recuperação:** o serviço não cai mais depois de horas tentando um display que
+  não responde, com um histórico de incidentes cortado por disco cheio, nem quando
+  o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa
+  continua contando depois que o display some.
+- **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
+  placa suspensa (notebook híbrido) não é acordada pela leitura.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

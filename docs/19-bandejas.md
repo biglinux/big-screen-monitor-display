@@ -16,7 +16,7 @@ reconstruídos sobre a arquitetura do projeto (doc 22 explica por quê).
  serviço (systemd, DynamicUser)          bandejas (sessão do usuário, Qt)
  ───────────────────────────────         ─────────────────────────────────────
  udev/hotplug → drivers → painéis        traykit.base   instância única, host de bandeja,
- status.json (1 s) ───────────────────►                 poll barato (stat a cada 2 s),
+ status.json (2 s) ───────────────────►                 poll barato (stat a cada 2 s),
  settings.json ◄── bsm-helper (pkexec) ◄─ bsmd.control  gravação validada e serializada
                                          screentray/    telas: galeria, brilho, orientação
                                          deepcooltray/  coolers: dc_*, alarme, OpenRGB
