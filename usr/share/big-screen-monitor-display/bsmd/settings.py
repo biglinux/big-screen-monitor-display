@@ -7,12 +7,22 @@ only by root through ``bsm-helper``). The system service never reads files in
 ``/home``; legacy per-user files are migrated once by the helper.
 
 ``BSM_CONFIG`` overrides the path (development, tests and manual runs).
+
+Several programs write the file (the window and both trays), each from a copy it
+read earlier. They send only what the person changed (``changes``) and ``update``
+merges it into the file as it is at that moment, under a lock.
 """
 
+import base64
+import contextlib
+import copy
+import fcntl
 import glob
 import json
+import math
 import os
 import re
+import reprlib
 import tempfile
 import threading
 
@@ -20,7 +30,9 @@ from .i18n import LANGUAGES
 
 SYSTEM_CONFIG = "/etc/big-screen-monitor-display/settings.json"
 LEGACY_RELATIVE = os.path.join(".config", "big-screen-monitor", "settings.json")
-MAX_FILE_SIZE = 512 * 1024      # Kojiro layouts (and per-display copies) need more than the 4.0 limit
+# Larger than anything validate() can produce (16 displays, each with its own full
+# Kojiro layouts): what the helper accepts, the service must be able to read back.
+MAX_FILE_SIZE = 8 * 1024 * 1024
 
 
 def config_path():
@@ -50,12 +62,11 @@ BMP_SKINS = BMP_CLASSIC + BMP_MODERN
 GK_KEYS = (
     "gk_show_host", "gk_show_date", "gk_show_time", "gk_show_gpu", "gk_show_cpu",
     "gk_show_cores", "gk_show_temp", "gk_show_proc", "gk_show_disk", "gk_show_eth0",
-    "gk_show_mem", "gk_show_swap", "gk_show_docker", "gk_show_ppp", "gk_show_vlan",
+    "gk_show_mem", "gk_show_swap", "gk_show_docker",
     "gk_show_sys", "gk_show_hda", "gk_show_inet", "gk_show_devices", "gk_show_media",
     "gk_show_uptime", "gk_show_battery",
 )
-GK_DEFAULT_OFF = {"gk_show_cores", "gk_show_docker", "gk_show_ppp", "gk_show_vlan",
-                  "gk_show_inet", "gk_show_battery"}
+GK_DEFAULT_OFF = {"gk_show_cores", "gk_show_docker", "gk_show_inet", "gk_show_battery"}
 
 THEME_IDS = ("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player")
 # 3.x themes that are now colour schemes of "standard" (migrated on load).
@@ -80,13 +91,12 @@ SCHEMA = {
     "brightness": (*_int(0, 100), 70),
     # Application
     "theme": (*_choice(*THEME_IDS, *LEGACY_STANDARD), "standard"),
-    "network_iface": (*_choice("auto", "eth", "wifi"), "auto"),
     "language": (*_choice("auto", *(code for code, _name in LANGUAGES)), "auto"),
     "performance_profile": (*_choice("auto", "economy", "balanced", "fluid"), "auto"),
     # Android phones and tablets as displays (bsmd/displays/android). The service
     # only listens on the local network when this is switched on.
     "android_network": (*BOOL, False),
-    "android_port": (*_int(1024, 65535), 7717),
+    "android_port": (*_int(1024, 65534), 7717),      # discovery listens on the next port
     # USB cable without debugging: Android Open Accessory, only for phones
     # already paired (or plugged while "Add Android" is open).
     "android_usb": (*BOOL, True),
@@ -206,7 +216,7 @@ SCHEMA = {
     "bmp_tele_duration": (*_int(3, 60), 8),
     "bmp_tele_idle_after": (*_int(10, 1800), 60),
     # SmartMonitor HID panel: flash cover and title again on every new song (the
-    # panel restarts ~10 s each time and its flash wears; off by default).
+    # panel restarts ~10 s each time and its flash wears; on by default).
     "sm_bmp_track_refresh": (*BOOL, True),
     # SmartMonitor HID panel: Brother Away tells its stories as scenes flashed one
     # after another every N minutes ("0": a single scene per time of day).
@@ -304,9 +314,10 @@ MAX_DISPLAYS = 16
 SPOOL_ACTIONS = ("reconnect", "pattern", "identify", "clear_pattern", "calibrate", "touch_test", "quit_client",
                  "android_pair_open", "android_pair_close", "android_approve", "android_deny", "android_revoke")
 PATTERN_NAMES = ("identify", "bars", "grid", "gradient", "orientation", "white", "black")
-DISPLAY_ID = re.compile(r"^(usb-[0-9][0-9.-]{0,30}|simulated(-[0-9]{1,2})?|android-[0-9a-f]{12})$")
-ANDROID_SECRET = re.compile(r"^[A-Za-z0-9_-]{22,64}$")      # base64url, >= 128 bits
-ANDROID_REQUEST = re.compile(r"^[0-9a-f]{16}$")
+# Used with fullmatch(): "$" would let a trailing newline pass.
+DISPLAY_ID = re.compile(r"usb-[0-9][0-9.-]{0,30}|simulated(-[0-9]{1,2})?|android-[0-9a-f]{12}")
+ANDROID_SECRET = re.compile(r"[A-Za-z0-9_-]{22,64}")      # base64url, >= 128 bits
+ANDROID_REQUEST = re.compile(r"[0-9a-f]{16}")
 
 
 def defaults():
@@ -352,11 +363,27 @@ def _validate_display(display_id, entry, problems):
         else:
             continue
         if not ok:
-            problems.append(f"displays.{display_id}.{key}={value!r} invalid, using {clean[key]!r}")
+            problems.append(f"displays.{display_id}.{key}={reprlib.repr(value)} invalid, using {clean[key]!r}")
     if clean.get("theme") in LEGACY_STANDARD:
         clean.setdefault("std_scheme", clean["theme"])
         clean["theme"] = "standard"
     return clean
+
+
+def _valid_secret(secret):
+    if not isinstance(secret, str) or not ANDROID_SECRET.fullmatch(secret):
+        return False
+    try:
+        base64.urlsafe_b64decode(secret + "=" * (-len(secret) % 4))
+    except ValueError:
+        return False
+    return True
+
+
+def _seconds(value, low, high, default):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return default
+    return max(low, min(high, int(value)))
 
 
 def validate_command(command):
@@ -364,29 +391,26 @@ def validate_command(command):
     if not isinstance(command, dict):
         return None
     action, display = command.get("action"), command.get("display", "*")
-    if action not in SPOOL_ACTIONS or not isinstance(display, str) or not (display == "*" or DISPLAY_ID.match(display)):
+    if action not in SPOOL_ACTIONS or not isinstance(display, str) or not (
+            display == "*" or DISPLAY_ID.fullmatch(display)):
         return None
     clean = {"action": action, "display": display}
     if action == "pattern":
         if command.get("pattern") not in PATTERN_NAMES:
             return None
-        seconds = command.get("seconds", 10)
         clean["pattern"] = command["pattern"]
-        clean["seconds"] = max(2, min(60, int(seconds))) if isinstance(seconds, (int, float)) else 10
+        clean["seconds"] = _seconds(command.get("seconds"), 2, 60, 10)
     elif action == "android_pair_open":
         # The window generates the pairing secret and shows it as a QR code; it
         # reaches the service only through this root-owned spool, never the
         # world-readable status file.
         secret, ticket = command.get("secret"), command.get("ticket")
-        if not (isinstance(secret, str) and ANDROID_SECRET.match(secret)
-                and isinstance(ticket, str) and ANDROID_REQUEST.match(ticket)):
+        if not (_valid_secret(secret) and isinstance(ticket, str) and ANDROID_REQUEST.fullmatch(ticket)):
             return None
-        seconds = command.get("seconds", 300)
-        clean.update(secret=secret, ticket=ticket,
-                     seconds=max(30, min(900, int(seconds))) if isinstance(seconds, (int, float)) else 300)
+        clean.update(secret=secret, ticket=ticket, seconds=_seconds(command.get("seconds"), 30, 900, 300))
     elif action in ("android_approve", "android_deny"):
         request = command.get("request")
-        if not (isinstance(request, str) and ANDROID_REQUEST.match(request)):
+        if not (isinstance(request, str) and ANDROID_REQUEST.fullmatch(request)):
             return None
         clean["request"] = request
     elif action == "android_revoke" and not display.startswith("android-"):
@@ -416,13 +440,10 @@ def _coerce_spec(key, value, spec):
             return value, True
         return default, False
     if kind == "int":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             return default, False
         low, high = constraint
         number = int(value)
-        if key == "brightness" and 0 < number <= 7 and isinstance(value, int):
-            # Legacy AX206 1..7 scale -> percent.
-            number = int(10 + (number - 1) * 90 / 6)
         return max(low, min(high, number)), low <= number <= high
     if kind == "text":
         if isinstance(value, str) and len(value) <= constraint and value.isprintable():
@@ -459,7 +480,7 @@ def validate(data):
         coerced, ok = _coerce(key, value)
         result[key] = coerced
         if not ok:
-            problems.append(f"{key}={value!r} invalid, using {coerced!r}")
+            problems.append(f"{key}={reprlib.repr(value)} invalid, using {coerced!r}")
     if result["theme"] in LEGACY_STANDARD:
         # 3.x Dark/Light/Neon/Cyberpunk -> Standard with that colour scheme.
         if "std_scheme" not in data:
@@ -474,8 +495,8 @@ def _validate_displays(value, problems):
         return {}
     result = {}
     for display_id, entry in value.items():
-        if not isinstance(display_id, str) or not DISPLAY_ID.match(display_id):
-            problems.append(f"displays: invalid id {display_id!r}")
+        if not isinstance(display_id, str) or not DISPLAY_ID.fullmatch(display_id):
+            problems.append(f"displays: invalid id {reprlib.repr(display_id)}")
             continue
         if len(result) >= MAX_DISPLAYS:
             problems.append(f"displays: more than {MAX_DISPLAYS} entries, extra ignored")
@@ -494,16 +515,32 @@ def read_file_checked(path):
     """(settings, problems, readable). ``readable`` is False when the file exists
     but could not be parsed at all (truncated, not JSON, too large)."""
     try:
-        if os.path.getsize(path) > MAX_FILE_SIZE:
-            return defaults(), [f"{path} too large"], False
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
+        data = _read_json(path)
     except FileNotFoundError:
         return defaults(), [], True
     except (OSError, ValueError) as error:
         return defaults(), [f"{path}: {error}"], False
     settings, problems = validate(data)
     return settings, problems, True
+
+
+def _read_json(path):
+    """The JSON object in the file, not validated. Raises OSError or ValueError."""
+    if os.path.getsize(path) > MAX_FILE_SIZE:
+        raise ValueError("file too large")
+    with open(path, "r", encoding="utf-8") as handle:
+        data = parse_json(handle.read())
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    return data
+
+
+def parse_json(text):
+    """``json.loads`` whose only refusal is ValueError (nesting too deep included)."""
+    try:
+        return json.loads(text)
+    except RecursionError as error:
+        raise ValueError("nested too deep") from error
 
 
 def backup_path(path):
@@ -514,8 +551,9 @@ def load():
     return read_file(config_path())[0]
 
 
-def atomic_write_json(path, data, mode=0o644):
-    """Write JSON atomically (temp file + fsync + rename)."""
+def atomic_write_json(path, data, mode=0o644, durable=False):
+    """Write JSON atomically (temp file + rename). ``durable`` waits for the disk:
+    only for the settings, never for state written while frames are drawn."""
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=directory)
@@ -523,8 +561,9 @@ def atomic_write_json(path, data, mode=0o644):
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle, indent=2, ensure_ascii=False, sort_keys=True)
             handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                handle.flush()
+                os.fsync(handle.fileno())
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
@@ -535,38 +574,107 @@ def atomic_write_json(path, data, mode=0o644):
         raise
 
 
+@contextlib.contextmanager
+def _write_lock(path):
+    """One writer at a time, across processes. The lock file is private: anyone able
+    to open it could hold the lock and stop every other writer."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def save(settings, path=None):
-    """Validate and write atomically; the previous valid file is kept as ``.bak``."""
-    clean, problems = validate(settings)
+    """Validate and replace the whole file; the previous one is kept as ``.bak``, or
+    as ``.damaged`` when it could not be read."""
     path = path or config_path()
-    _backup(path)
-    atomic_write_json(path, clean)
+    with _write_lock(path):
+        return _write(settings, path)
+
+
+def update(changed, path=None):
+    """Merge ``changes()`` into the file as it is now. A file that cannot be read is
+    replaced by the last good copy (else the defaults) with the change applied."""
+    path = path or config_path()
+    with _write_lock(path):
+        current, _problems, readable = read_file_checked(path)
+        if not readable:
+            current = read_backup(path) or current
+        return _write(patched(current, changed), path)
+
+
+def _write(settings, path):
+    clean, problems = validate(settings)
+    try:
+        previous = _read_json(path)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        kept = damaged_path(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(kept)
+        os.link(path, kept)       # a link: the file under its own name is never missing
+        problems.append(f"the unreadable settings file was kept as {kept}")
+    else:
+        with contextlib.suppress(OSError):
+            atomic_write_json(backup_path(path), previous)
+    atomic_write_json(path, clean, durable=True)
     return clean, problems
 
 
-def _backup(path):
-    """Copy the current file to ``.bak`` when it is readable (never overwrite a good
-    backup with a broken file)."""
-    try:
-        if not os.path.exists(path) or os.path.getsize(path) > MAX_FILE_SIZE:
-            return
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return
-    try:
-        atomic_write_json(backup_path(path), data)
-    except OSError:
-        pass
+def changes(before, after):
+    """What ``after`` changes in ``before``: ``{key: value}``, with ``displays`` as
+    ``{id: {key: value}}`` where None removes a key (or the whole display)."""
+    result = {key: value for key, value in after.items()
+              if key != "displays" and (key not in before or before[key] != value)}
+    old, new = before.get("displays") or {}, after.get("displays") or {}
+    displays = {}
+    for display_id in {*old, *new}:
+        own, wanted = old.get(display_id) or {}, new.get(display_id) or {}
+        entry = {key: value for key, value in wanted.items() if key not in own or own[key] != value}
+        entry.update({key: None for key in own if key not in wanted})
+        if entry:
+            displays[display_id] = entry if wanted else None
+    if displays:
+        result["displays"] = displays
+    return result
 
 
-def restore_backup(path=None):
-    """Put the last valid settings back (used by the configuration window)."""
-    path = path or config_path()
-    settings, problems, readable = read_file_checked(backup_path(path))
-    if not readable or not os.path.exists(backup_path(path)):
-        return None
-    return settings
+def patched(settings, changed):
+    """A copy of ``settings`` with ``changes()`` applied."""
+    result = copy.deepcopy(settings)
+    result.update(copy.deepcopy({key: value for key, value in changed.items() if key != "displays"}))
+    displays = result.setdefault("displays", {})
+    patches = changed.get("displays")
+    for display_id, patch in (patches.items() if isinstance(patches, dict) else ()):
+        if patch is None:
+            displays.pop(display_id, None)
+            continue
+        if not isinstance(patch, dict):
+            continue
+        entry = displays.setdefault(display_id, {})
+        for key, value in patch.items():
+            if value is None:
+                entry.pop(key, None)
+            else:
+                entry[key] = copy.deepcopy(value)
+        if not entry:
+            del displays[display_id]
+    return result
+
+
+def damaged_path(path):
+    return path + ".damaged"
+
+
+def read_backup(path=None):
+    """The last good settings, or None when there is no readable copy."""
+    path = backup_path(path or config_path())
+    settings, _problems, readable = read_file_checked(path)
+    return settings if readable and os.path.exists(path) else None
 
 
 def find_legacy_files(home_glob="/home/*", root_home="/root"):
@@ -593,8 +701,14 @@ def migrate_legacy(target=None, home_glob="/home/*", root_home="/root"):
     if os.path.exists(target):
         return None
     for source in find_legacy_files(home_glob, root_home):
-        settings, _problems = read_file(source)
-        save(settings, target)
+        try:
+            data = _read_json(source)
+        except (OSError, ValueError):
+            continue                      # damaged: an older home may hold a good one
+        brightness = data.get("brightness")
+        if type(brightness) is int and 1 <= brightness <= 7:
+            data["brightness"] = int(10 + (brightness - 1) * 90 / 6)      # 3.x scale of the AX206 -> percent
+        save(data, target)
         return source
     return None
 

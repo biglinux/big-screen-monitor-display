@@ -491,7 +491,7 @@ Exemplo de `systemctl status`:
 
 | Caminho | Conteúdo |
 | --- | --- |
-| `/etc/big-screen-monitor-display/settings.json` | configurações (fonte única, escrita pelo assistente Polkit; `settings.json.bak` = último arquivo válido) |
+| `/etc/big-screen-monitor-display/settings.json` | configurações (fonte única, escrita pelo assistente Polkit; `settings.json.bak` = último arquivo válido; `settings.json.damaged` = arquivo que não pôde ser lido) |
 | `/etc/big-screen-monitor-display/wallpapers/` | papéis de parede importados para o Kojiro (PNG verificados) |
 | `~/.local/share/big-screen-monitor-display/kojiro/presets/` | suas predefinições do Kojiro |
 | `/run/big-screen-monitor-display/status.json` | relatório de saúde, atualizado a cada 2 s (campo `displays` com cada display) |

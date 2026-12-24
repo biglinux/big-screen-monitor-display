@@ -82,6 +82,31 @@ def test_per_display_reconnect_only_touches_that_display(make):
     assert one.opens == 1
 
 
+def test_spool_waits_for_whole_commands_and_survives_a_failing_one(tmp_path, monkeypatch):
+    config = tmp_path / "settings.json"
+    settings.save({}, str(config))
+    app = runtime.Runtime(settings.SettingsStore(str(config)), simulate=[], status_file=str(tmp_path / "status.json"),
+                          state_directory=str(tmp_path / "state"))
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    for index in range(runtime.MAX_SPOOL_FILES):
+        (spool / f".{index}.json").write_text('{"action": "rec')              # still being written
+    for index in range(2):
+        (spool / f"{index}.json").write_text('{"action": "reconnect"}')
+    seen = []
+
+    def fail_once(*args, **_kwargs):
+        seen.append(args)
+        if len(seen) == 1:
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(app, "request", fail_once)
+    app._read_spool()
+    assert len(seen) == 2
+    assert len(list(spool.iterdir())) == runtime.MAX_SPOOL_FILES
+    assert app.incidents.recent(1)[0]["kind"] == "command_error"
+
+
 def test_spool_pattern_is_shown_then_theme_restored(make):
     panel = SimulatedDisplay((320, 240))
     start, _config = make

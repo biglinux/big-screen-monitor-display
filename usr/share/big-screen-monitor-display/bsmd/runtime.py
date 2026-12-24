@@ -17,7 +17,6 @@ restarts the process (WatchdogSec=).
 
 import collections
 import copy
-import json
 import logging
 import os
 import queue
@@ -1505,16 +1504,17 @@ class Runtime:
     def _read_spool(self):
         """Per-display commands dropped by the GUI (through bsm-helper for the service)."""
         try:
-            names = sorted(os.listdir(self.spool_dir))[:MAX_SPOOL_FILES]
+            # A dot file is a command still being written: it gets its name when complete.
+            names = sorted(name for name in os.listdir(self.spool_dir) if not name.startswith("."))[:MAX_SPOOL_FILES]
         except OSError:
             return
         for name in names:
             path = os.path.join(self.spool_dir, name)
             try:
-                if name.startswith(".") or not name.endswith(".json") or os.path.getsize(path) > 4096:
+                if not name.endswith(".json") or os.path.getsize(path) > 4096:
                     raise ValueError("ignored")
                 with open(path, encoding="utf-8") as handle:
-                    command = json.load(handle)
+                    command = settings_mod.parse_json(handle.read())
             except (OSError, ValueError):
                 command = None
             try:
@@ -1522,7 +1522,11 @@ class Runtime:
             except OSError:
                 pass
             if isinstance(command, dict):
-                self._spool_command(command)
+                try:
+                    self._spool_command(command)
+                except Exception as error:  # noqa: BLE001 - one bad command must not end the supervisor
+                    log.exception("spool command failed")
+                    self.incidents.record("command_error", health.SEVERITY_WARNING, repr(error))
 
     def _spool_command(self, command):
         command = settings_mod.validate_command(command)

@@ -33,11 +33,11 @@ funcionando com a AX206.
 
 | Verbo | Efeito |
 | --- | --- |
-| `apply-settings` | JSON pela entrada padrão (≤ 64 KiB), validado pelo esquema, gravado atomicamente |
+| `apply-settings` | JSON pela entrada padrão (≤ 8 MiB), validado pelo esquema, gravado atomicamente. Com o membro `changes`, só essa parte é mesclada ao arquivo, sob trava; sem ele, o arquivo todo é substituído |
 | `service start\|stop\|restart\|enable\|disable` | `systemctl` só para `big-screen-monitor-display.service` (`enable` usa `--now`) |
 | `recover` | `systemctl kill --signal=SIGUSR1 --kill-whom=main` |
 | `migrate` | importa uma única vez o arquivo antigo por usuário |
-| `display-command` | JSON validado (≤ 4 KiB; ações `identify`, `pattern`, `clear_pattern`, `reconnect`) gravado no spool do serviço em execução; recusa link simbólico e cria com `O_EXCL\|O_NOFOLLOW` |
+| `display-command` | JSON validado (≤ 4 KiB; ações `identify`, `pattern`, `clear_pattern`, `reconnect`) gravado no spool do serviço em execução; recusa link simbólico, cria com `O_EXCL\|O_NOFOLLOW` e só então dá o nome definitivo |
 
 Nenhum argumento chega a um shell; o interpretador roda com `python3 -I`;
 `pkexec` limpa o ambiente. A ação `br.com.biglinux.big-screen-monitor-display.manage`

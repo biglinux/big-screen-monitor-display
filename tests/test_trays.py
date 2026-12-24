@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from bsmd import control, distro, settings
+from bsmd import control, distro, settings, statusfile
 from conftest import APP_DIR
 
 # ------------------------------------------------------------------ control layer
@@ -47,6 +47,35 @@ def test_save_settings_direct_when_bsm_config(tmp_path, monkeypatch):
     assert json.loads(path.read_text())["brightness"] == 100
 
 
+def test_save_changes_sends_them_with_a_whole_copy(tmp_path, monkeypatch):
+    """What a newer client sends: the change for the installed helper, and the file as
+    it is with the change applied for one that does not know "changes"."""
+    path = tmp_path / "etc" / "settings.json"
+    settings.save({"theme": "planet", "brightness": 25}, str(path))
+    monkeypatch.delenv("BSM_CONFIG", raising=False)
+    monkeypatch.setattr(settings, "SYSTEM_CONFIG", str(path))
+    monkeypatch.setattr(control.os, "access", lambda *_args: False)
+    sent = []
+    monkeypatch.setattr(control, "run_helper", lambda args, payload, helper=None: sent.append(
+        (args, json.loads(payload))) or (True, ""))
+    before = settings.defaults()
+    assert control.save_changes(before, control.set_display(before, "usb-1", "theme", "kojiro"))[0]
+    assert control.save_changes(before, before) == (True, "") and len(sent) == 1
+    args, payload = sent[0]
+    assert args == ["apply-settings"]
+    assert payload.pop("changes") == {"displays": {"usb-1": {"theme": "kojiro"}}}
+    assert (payload["theme"], payload["brightness"]) == ("planet", 25)
+    assert payload["displays"] == {"usb-1": {"theme": "kojiro"}}
+
+
+def test_runtime_files_never_use_a_shared_directory(tmp_path, monkeypatch):
+    """A name in /tmp can be created first by another user, who would then command the service."""
+    for name in ("RUNTIME_DIRECTORY", "STATE_DIRECTORY", "XDG_RUNTIME_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert statusfile.runtime_dir().startswith(str(tmp_path) + os.sep)
+
+
 def test_status_states(tmp_path, monkeypatch):
     status = tmp_path / "status.json"
     assert control.read_status(str(tmp_path / "missing.json")).state == "missing"
@@ -60,7 +89,6 @@ def test_status_states(tmp_path, monkeypatch):
 
 def test_status_prefers_the_run_that_drives_displays(tmp_path, monkeypatch):
     """System service (no display) and a manual run (one display) both fresh: no flipping."""
-    from bsmd import statusfile
     monkeypatch.delenv("BSM_STATUS", raising=False)
     system = tmp_path / "system.json"
     monkeypatch.setattr(statusfile, "SYSTEM_STATUS", str(system))
@@ -84,7 +112,7 @@ def test_display_kinds():
 
 
 def test_runtime_reexports_light_status_module():
-    from bsmd import runtime, statusfile
+    from bsmd import runtime
     assert runtime.find_status_file is statusfile.find_status_file
     assert runtime.SYSTEM_STATUS == statusfile.SYSTEM_STATUS
 
