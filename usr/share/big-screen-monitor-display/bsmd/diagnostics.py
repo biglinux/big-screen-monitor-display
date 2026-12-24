@@ -39,7 +39,9 @@ def find_usb_devices(sysfs=discovery.SYSFS):
                       "display_id": candidate.id, "confidence": candidate.confidence,
                       "sysfs": os.path.join(sysfs, device.path),
                       "node": f"/dev/bus/usb/{device.bus:03d}/{device.address:03d}" if device.bus else None,
-                      "tty": candidate.port, "asleep": candidate.asleep})
+                      "tty": candidate.port, "asleep": candidate.asleep,
+                      # udev grants a HID panel through its hidraw node only
+                      "hidraw": device.hidraws[0] if best.profile.transport == "hid" and device.hidraws else None})
     return found
 
 
@@ -75,7 +77,7 @@ def run_checks(status_file=None):
                          names or _("No supported display found. Check the cable and try another USB port."),
                          fix=None))
     for device in devices:
-        node = device["tty"] or device["node"]
+        node = device["hidraw"] or device["tty"] or device["node"]
         if not node:
             continue
         access, error = _node_access(node)
@@ -160,7 +162,7 @@ def describe_state(status):
         "recovering": _("Reconnecting to the display..."),
         "disconnected": _("Display not found; waiting for it to be connected."),
         "retrying": _("Connection failed; retrying with increasing intervals."),
-        "failed": _("The display does not respond. The service will be restarted automatically."),
+        "failed": _("The display does not respond. A new attempt is made every minute."),
         "starting": _("Starting..."),
         "stopped": _("Service stopped."),
     }

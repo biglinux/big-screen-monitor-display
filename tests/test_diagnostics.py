@@ -1,0 +1,30 @@
+"""'Diagnose my display' checks, on a fake sysfs tree."""
+
+import pytest
+
+from bsmd import diagnostics
+
+
+def usb_device(root, name, vendor, product, hidraw=None):
+    path = root / name
+    path.mkdir(parents=True)
+    for attr, value in (("idVendor", vendor), ("idProduct", product), ("busnum", "1"), ("devnum", "7")):
+        (path / attr).write_text(value + "\n")
+    if hidraw:
+        (path / f"{name}:1.0" / "0003:0483:0065.0001" / "hidraw" / hidraw).mkdir(parents=True)
+
+
+@pytest.mark.parametrize("vendor,product,hidraw,node", [
+    ("0483", "0065", "hidraw3", "/dev/hidraw3"),               # SmartMonitor: only hidraw is granted
+    ("3633", "0008", "hidraw4", "/dev/hidraw4"),               # DeepCool cooler over HID
+    ("1908", "0102", None, "/dev/bus/usb/001/007"),            # libusb panel
+])
+def test_permissions_are_checked_on_the_granted_node(tmp_path, monkeypatch, vendor, product, hidraw, node):
+    usb_device(tmp_path, "1-2", vendor, product, hidraw)
+    devices = diagnostics.find_usb_devices(str(tmp_path))
+    monkeypatch.setattr(diagnostics, "find_usb_devices", lambda: devices)
+    monkeypatch.setattr(diagnostics, "systemctl_query", lambda *args: "active")
+    access = {node: ((0o660, diagnostics.SERVICE_GROUP), None)}
+    monkeypatch.setattr(diagnostics, "_node_access", lambda path: access.get(path, ((0o664, "root"), None)))
+    checks = {check["id"]: check for check in diagnostics.run_checks(str(tmp_path / "status.json"))["checks"]}
+    assert checks["device_permissions"]["ok"], checks["device_permissions"]["detail"]

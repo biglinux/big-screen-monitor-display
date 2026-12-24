@@ -709,178 +709,177 @@ msgid_plural "{count} processes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:67
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:69
 msgid "Background service running"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:68
 #: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:70
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:72
 #, python-brace-format
 msgid "State: {state}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:69
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:71
 msgid "Service starts with the computer"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:74
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:76
 msgid "Display connected over USB"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:75
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
 msgid "No supported display found. Check the cable and try another USB port."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:83
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:85
 msgid "Device node"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:88
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:90
 #, python-brace-format
 msgid "{node}: mode {mode:o}, group {group}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:90
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:92
 msgid ""
 "world writable (old udev rule); reinstall the package or reconnect the "
 "display"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:91
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
 msgid "Display permissions"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:96
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:98
 msgid "Service definition"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:97
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:99
 #, python-brace-format
 msgid ""
 "{path} overrides the packaged service; remove it to get the watchdog and the "
 "sandbox of this version."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:99
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:101
 msgid "udev rule installed"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:101
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:103
 msgid "Administrative helper installed"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:109
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:113
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:111
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:115
 msgid "Settings file"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:110
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:112
 #, python-brace-format
 msgid "Old per-user settings found in {path}; they can be imported."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:114
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:116
 msgid "Using defaults (no file yet)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:119
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:124
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:121
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:126
 msgid "Service health report"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:120
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:122
 msgid "The service has not published a health report."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:125
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:127
 #, python-brace-format
 msgid "Updated {age:.0f}s ago, state: {state}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:128
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:130
 msgid "Communication with the display"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:131
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:133
 msgid "Rendering and transfer pipeline"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:132
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
 msgid "A pipeline thread stopped making progress."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:133
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
 msgid "All threads are progressing."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:136
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:138
 #, python-brace-format
 msgid "Display {name}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:141
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:143
 msgid "Display waiting for a model choice"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:142
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
 #, python-brace-format
 msgid "{ids} at {port}: choose its model in My Displays."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:146
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:148
 msgid "Recent errors"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:147
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:149
 #, python-brace-format
 msgid "{count} recent error; last: {message}"
 msgid_plural "{count} recent errors; last: {message}"
 msgstr[0] ""
 msgstr[1] ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:150
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:152
 msgid "No recent errors."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:158
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:160
 #, python-brace-format
 msgid "Working normally ({model} {w}x{h})."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:159
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:161
 msgid "Transient errors; retrying automatically."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:160
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:162
 msgid "Reconnecting to the display..."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:161
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:163
 msgid "Display not found; waiting for it to be connected."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:162
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:164
 msgid "Connection failed; retrying with increasing intervals."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:163
-msgid ""
-"The display does not respond. The service will be restarted automatically."
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:165
+msgid "The display does not respond. A new attempt is made every minute."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:164
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:166
 msgid "Starting..."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:165
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:167
 msgid "Service stopped."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:177
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:179
 msgid "suggested action"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:186
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:188
 msgid ""
 "Note: the panels do not report what they display; a successful transfer "
 "means the device accepted the data."
@@ -1644,7 +1643,7 @@ msgstr ""
 msgid "TOP"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1623
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1690
 msgid "Monitoring stopped"
 msgstr ""
 

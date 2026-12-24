@@ -21,6 +21,8 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   não responde, com um histórico de incidentes cortado por disco cheio, nem quando
   o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa
   continua contando depois que o display some.
+- **Diagnóstico:** as telas HID (SmartMonitor e coolers DeepCool) não aparecem mais
+  com problema de permissão quando está tudo certo.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 
