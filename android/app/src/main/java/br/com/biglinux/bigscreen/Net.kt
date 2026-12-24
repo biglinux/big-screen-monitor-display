@@ -29,6 +29,33 @@ object Net {
     fun isHost(text: String): Boolean = text.isNotEmpty() && text.length <= 253 &&
         text.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == ':' || it == '%' }
 
+    class Endpoint(val host: String, val port: Int)
+
+    /**
+     * An address as typed: ``host``, ``host:port``, ``[ipv6]:port`` or a bare IPv6 address.
+     * Null for anything else (a pasted URL, a port that is not a number), never a guess.
+     */
+    fun parse(typed: String): Endpoint? {
+        val text = typed.trim()
+        val bracketed = text.startsWith("[")
+        val host: String
+        val rest: String
+        if (bracketed) {
+            host = text.substring(1).substringBefore(']', "")
+            rest = text.substringAfter(']', "")
+        } else {
+            host = if (text.count { it == ':' } > 1) text else text.substringBefore(':')
+            rest = text.substring(host.length)
+        }
+        val port = when {
+            rest.isEmpty() -> DEFAULT_PORT
+            rest.startsWith(":") && rest.drop(1).all { it in '0'..'9' } -> rest.drop(1).toIntOrNull() ?: return null
+            else -> return null
+        }
+        if (!isHost(host) || bracketed && ':' !in host || port !in 1..65535) return null
+        return Endpoint(host, port)
+    }
+
     private fun isLoopback(address: String): Boolean =
         address.startsWith("127.") || address == "::1" || address.equals("localhost", ignoreCase = true)
 

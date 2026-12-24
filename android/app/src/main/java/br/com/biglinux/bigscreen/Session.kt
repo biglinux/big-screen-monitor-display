@@ -42,15 +42,15 @@ sealed class Pairing {
     object Confirm : Pairing()                                     // code shown on both screens
 }
 
+/** Called from the threads of the session given first, which may already have been replaced. */
 interface SessionListener {
-    fun onState(state: String, detail: String)
-    fun onPairCode(code: String, seconds: Int)
-    fun onReady(computer: Computer)
-    fun onConfig(config: JSONObject)
-    fun onFrame()
-    fun onBrightness(percent: Int)
-    /** ``retry``: worth reconnecting automatically. */
-    fun onClosed(reason: String, message: String, retry: Boolean)
+    fun onPairCode(from: Session, code: String, seconds: Int)
+    fun onReady(from: Session, computer: Computer)
+    fun onConfig(from: Session, config: JSONObject)
+    fun onFrame(from: Session)
+    fun onBrightness(from: Session, percent: Int)
+    /** Once, unless [Session.close] came first. ``retry``: worth reconnecting automatically. */
+    fun onClosed(from: Session, reason: String, message: String, retry: Boolean)
 }
 
 /** Diagnostics shown on the phone. */
@@ -63,7 +63,6 @@ class SessionStats {
     @Volatile var rttMs = -1
     @Volatile var transport = ""
     @Volatile var address = ""
-    @Volatile var lastError = ""
     val fps = FpsMeter()
 }
 
@@ -106,15 +105,22 @@ class Session(
     private val listener: SessionListener,
 ) {
     val stats = SessionStats()
-    @Volatile private var closed = false
+
+    /** The computer that answered, once known. */
+    @Volatile var serverId: String? = null
+        private set
+    private val closed = AtomicBoolean(false)
     @Volatile private var lastRx = 0L
+    @Volatile private var handshakeDeadline = 0L
     @Volatile private var socket: Closeable? = null
+    private var tls: SSLSocket? = null
     @Volatile private var output: OutputStream? = null
     private val queue = LinkedBlockingDeque<ByteArray>(256)
     private var reader: Thread? = null
     private var writer: Thread? = null
     private var pinger: Thread? = null
-    private val clientNonce = SecureBox.nonce(24)
+    private var watchdog: Thread? = null
+    private val networkTransport = hello.optString("transport", "wifi")
     private var certFingerprint = ByteArray(0)
     private var pingSent = 0L
     private var pingToken = 0
@@ -125,34 +131,47 @@ class Session(
 
     /** Ends the session (BYE when possible). Safe on the UI thread: the network part runs elsewhere. */
     fun close(reason: String = "closed") {
-        if (closed) return
-        closed = true
+        if (closed.compareAndSet(false, true)) shutdown(reason)
+    }
+
+    /** The session ended by itself: tells the listener, without waiting for a thread that may be blocked. */
+    private fun end(reason: String, message: String, retry: Boolean) {
+        if (!closed.compareAndSet(false, true)) return
+        shutdown(reason)
+        listener.onClosed(this, reason, message, retry)
+    }
+
+    private fun shutdown(reason: String) {
         val out = output
-        val sock = socket
         writer?.interrupt()
         pinger?.interrupt()
+        watchdog?.interrupt()
         Thread({
-            try {
-                if (out != null) {
-                    synchronized(out) {
-                        out.write(Bsdp.json(Bsdp.BYE, JSONObject().put("reason", reason)))
-                        out.flush()
-                    }
+            // In a thread of its own: a computer that stopped reading blocks every write, and
+            // the connection must close all the same.
+            val bye = Thread({
+                try {
+                    if (out != null) write(out, Bsdp.json(Bsdp.BYE, JSONObject().put("reason", reason)))
+                } catch (error: Exception) {
+                    // already gone
                 }
-            } catch (error: Exception) {
-                // already gone
-            }
-            try {
-                sock?.close()
-            } catch (error: Exception) {
-                // already closed
-            }
+            }, "bsmd-bye").also { it.start() }
+            bye.join(BYE_TIMEOUT_MS)
+            closeSocket()
         }, "bsmd-close").start()
+    }
+
+    private fun closeSocket() {
+        try {
+            socket?.close()
+        } catch (error: Exception) {
+            // already closed
+        }
     }
 
     // ------------------------------------------------------------ sending (any thread)
     fun send(data: ByteArray, droppable: Boolean = false) {
-        if (closed) return
+        if (closed.get()) return
         if (droppable && queue.size > 64) return            // a flood of moves: keep the newest only
         queue.offer(data)
     }
@@ -170,66 +189,100 @@ class Session(
 
     // ------------------------------------------------------------ session thread
     private fun runSession() {
-        var reason = "io"
-        var message = ""
-        var retry = true
         try {
-            listener.onState("connecting", "")
-            val (input, out) = open()
-            output = out
-            val data = DataInputStream(BufferedInputStream(input, 65536))
-            val computer = handshake(data, out) ?: return
+            val channel = when (target) {
+                is Target.Accessory -> overCable(target)
+                is Target.Network -> overNetwork(target)
+            }
+            watchdog?.interrupt()
+            tls?.soTimeout = READ_TIMEOUT_MS
             stats.connectedAt = SystemClock.elapsedRealtime()
-            startWriter(out)
+            startWriter(channel.output)
             startPinger()
-            listener.onReady(computer)
-            loop(data)
+            listener.onReady(this, channel.computer)
+            loop(channel.input)
         } catch (rejected: Rejected) {
-            reason = rejected.reason
-            message = rejected.detail
-            retry = rejected.reason in setOf("busy", "rate_limited", "shutdown", "closed", "paused")
+            end(rejected.reason, rejected.detail,
+                rejected.reason in setOf("busy", "rate_limited", "shutdown", "closed", "paused"))
+        } catch (other: OtherComputer) {
+            end(other.reason, other.detail, false)
         } catch (error: Bsdp.ProtocolException) {
-            reason = "protocol"
-            message = error.message ?: ""
-            retry = false
-        } catch (error: CertificateChanged) {
-            reason = "certificate"
-            message = error.message ?: ""
-            retry = false
+            end("protocol", error.message ?: "", false)
         } catch (error: IOException) {
-            reason = if (closed) "closed" else "io"
-            message = error.message ?: error.javaClass.simpleName
+            end("io", error.message ?: error.javaClass.simpleName, true)
         } catch (error: Exception) {
-            reason = "error"
-            message = error.toString()
-        } finally {
-            stats.lastError = if (reason == "closed") "" else "$reason $message".trim()
-            val wasClosed = closed
-            close(reason)
-            if (!wasClosed) listener.onClosed(reason, message, retry)
+            end("error", error.toString(), true)
         }
     }
 
     private class Rejected(val reason: String, val detail: String) : Exception(reason)
-    private class CertificateChanged(message: String) : Exception(message)
+
+    /** Not the computer this phone knows or was sent to (``certificate`` or ``other_computer``). */
+    private class OtherComputer(val reason: String, val detail: String) : Exception(reason)
+
+    /** After the handshake. */
+    private class Channel(val input: DataInputStream, val output: OutputStream, val computer: Computer)
 
     companion object {
         /** Long enough for a VPN's first packet (Tailscale may relay it before a direct path exists). */
         const val CONNECT_TIMEOUT_MS = 8000
+        private const val READ_TIMEOUT_MS = 30000
+        private const val ANSWER_TIMEOUT_MS = 15000
+
+        /** The computer waits 120 s for the person to compare the codes. */
+        private const val DECISION_TIMEOUT_MS = 130000
+        private const val BYE_TIMEOUT_MS = 500L
     }
 
-    private fun open(): Pair<InputStream, OutputStream> {
-        val accessory = target as? Target.Accessory
-        if (accessory != null) {
-            stats.transport = "usb-accessory"
-            stats.address = "USB"
-            val fd = accessory.fd.fileDescriptor
-            socket = accessory.fd
-            return Pair(FileInputStream(fd), BufferedOutputStream(FileOutputStream(fd), 65536))
+    private fun overCable(accessory: Target.Accessory): Channel {
+        stats.transport = "usb-accessory"
+        stats.address = "USB"
+        socket = accessory.fd
+        startWatchdog()
+        val fd = accessory.fd.fileDescriptor
+        return handshake(FileInputStream(fd), BufferedOutputStream(FileOutputStream(fd), 65536))
+    }
+
+    /**
+     * Another computer at one of the addresses (the same private address in someone else's
+     * network) only rules that address out; the others, a VPN for example, are still tried.
+     */
+    private fun overNetwork(network: Target.Network): Channel {
+        var addresses = network.addresses.distinct()
+        var refused: OtherComputer? = null
+        while (true) {
+            val winner = try {
+                race(addresses, network.port)
+            } catch (error: IOException) {
+                throw refused ?: error
+            }
+            try {
+                val (input, out) = secure(winner.socket, winner.address, network)
+                return handshake(input, out)
+            } catch (other: OtherComputer) {
+                closeSocket()
+                refused = other
+                addresses = addresses - winner.address
+                if (addresses.isEmpty()) throw other
+            }
         }
-        val network = target as Target.Network
-        val winner = race(network.addresses.distinct(), network.port)
-        return secure(winner.socket, winner.address, network)
+    }
+
+    /** Neither a read nor a write on the cable has a timeout: this ends a handshake nobody answers. */
+    private fun startWatchdog() {
+        handshakeDeadline = SystemClock.elapsedRealtime() + ANSWER_TIMEOUT_MS
+        watchdog = Thread({
+            try {
+                while (true) {
+                    val remaining = handshakeDeadline - SystemClock.elapsedRealtime()
+                    if (remaining <= 0) break
+                    Thread.sleep(remaining)
+                }
+                end("io", "no answer over the USB cable", true)
+            } catch (error: InterruptedException) {
+                // connected, or closing
+            }
+        }, "bsmd-watchdog").also { it.start() }
     }
 
     private class Winner(val socket: Socket, val address: String)
@@ -241,7 +294,7 @@ class Session(
      * home the direct network wins over Tailscale; away, the VPN answers while they hang.
      */
     private fun race(addresses: List<String>, port: Int): Winner {
-        if (closed) throw IOException("closed")
+        if (closed.get()) throw IOException("closed")
         if (addresses.isEmpty()) throw IOException("no address")
         val results = LinkedBlockingQueue<Any>()
         val pending = Collections.synchronizedList(ArrayList<Socket>())
@@ -292,7 +345,7 @@ class Session(
             if (outcome is Winner) {
                 closeAll(outcome.socket)
                 socket = outcome.socket
-                if (closed) {
+                if (closed.get()) {
                     try { outcome.socket.close() } catch (error: IOException) { }
                     throw IOException("closed")
                 }
@@ -300,10 +353,10 @@ class Session(
             }
             if (outcome == null) break
             last = outcome as? IOException ?: last
-            if (closed) break
+            if (closed.get()) break
         }
         closeAll(null)
-        throw if (closed) IOException("closed") else last ?: IOException("connection timed out")
+        throw if (closed.get()) IOException("closed") else last ?: IOException("connection timed out")
     }
 
     private fun secure(raw: Socket, address: String, target: Target.Network): Pair<InputStream, OutputStream> {
@@ -313,16 +366,19 @@ class Session(
         val context = SSLContext.getInstance("TLS")
         context.init(null, arrayOf(trust), null)
         val ssl = context.socketFactory.createSocket(raw, address, target.port, true) as SSLSocket
-        socket = ssl
+        tls = ssl
+        // The plain socket first: closing it frees a write blocked in the TLS one.
+        socket = Closeable {
+            raw.close()
+            ssl.close()
+        }
         val wanted = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }
         if (wanted.isNotEmpty()) ssl.enabledProtocols = wanted.toTypedArray()
-        ssl.soTimeout = 30000
+        ssl.soTimeout = ANSWER_TIMEOUT_MS
         ssl.startHandshake()
         val fp = trust.fingerprint ?: throw IOException("no certificate")
-        val pinned = target.fingerprint?.takeIf { it.isNotEmpty() }
-        if (pinned != null && B64.encode(fp) != pinned) {
-            ssl.close()
-            throw CertificateChanged("the computer's certificate changed")
+        if (!Trust.certificateHolds(target.fingerprint, B64.encode(fp))) {
+            throw OtherComputer("certificate", "the computer's certificate changed")
         }
         certFingerprint = fp
         stats.address = address
@@ -331,7 +387,7 @@ class Session(
             address == "127.0.0.1" || raw.inetAddress?.isLoopbackAddress == true -> "usb-adb"
             local.startsWith("rndis") || local.startsWith("ncm") || local.startsWith("usb") -> "usb-tether"
             Net.isCgnat(raw.inetAddress?.hostAddress ?: address) || Net.isVpnInterface(local) -> "vpn"
-            else -> hello.optString("transport", "wifi")
+            else -> networkTransport
         }
         return Pair(ssl.inputStream, BufferedOutputStream(ssl.outputStream, 65536))
     }
@@ -350,46 +406,69 @@ class Session(
         }
     }
 
-    private fun handshake(input: DataInputStream, out: OutputStream): Computer? {
+    private fun handshake(stream: InputStream, out: OutputStream): Channel {
+        output = out
+        val input = DataInputStream(BufferedInputStream(stream, 65536))
+        val clientNonce = SecureBox.nonce(24)
+        val codeNonce = SecureBox.nonce(32)
         hello.put("transport", stats.transport)
         hello.put("nonce", B64.encode(clientNonce))
+        hello.put("commit", B64.encode(Bsdp.commitment(codeNonce)))
         write(out, Bsdp.json(Bsdp.HELLO, hello))
         val challenge = expect(input, Bsdp.CHALLENGE).json()
-        val serverId = challenge.optString("server_id")
+        val answered = challenge.optString("server_id")
+        serverId = answered
         val net = target as? Target.Network
         val expectedId = net?.serverId
-        if (!expectedId.isNullOrEmpty() && expectedId != serverId) {
-            throw Rejected("other_computer", "a different computer answered at this address")
+        if (!expectedId.isNullOrEmpty() && expectedId != answered) {
+            throw OtherComputer("other_computer", "a different computer answered at this address")
+        }
+        val known = store.computer(answered)
+        val pin = known?.fingerprint ?: ""
+        val seen = if (certFingerprint.isEmpty()) "" else B64.encode(certFingerprint)
+        if (!Trust.certificateHolds(pin, seen)) {
+            // A link, a typed address or the discovery named a computer this phone already knows.
+            throw OtherComputer("certificate", "the computer's certificate changed")
         }
         val serverNonce = B64.decode(challenge.optString("nonce"))
         val deviceId = hello.getString("device_id")
-        val token = store.token(serverId)
-        val need = challenge.optString("need")
-        when {
-            need == "auth" && token != null && pairing !is Pairing.Ticket -> write(out, Bsdp.json(Bsdp.AUTH,
-                JSONObject().put("proof", B64.encode(Bsdp.authProof(token, serverNonce, clientNonce, deviceId)))))
-            pairing is Pairing.Ticket -> write(out, Bsdp.json(Bsdp.PAIR, JSONObject().put("method", "ticket")
-                .put("ticket", pairing.ticket)
+        val token = store.token(answered)
+        val proof = Trust.proof(ticket = pairing is Pairing.Ticket, mayPair = pairing !is Pairing.Token,
+            knownThere = challenge.optString("need") == "auth", hasToken = token != null,
+            pinned = pin.isNotEmpty(), cable = target is Target.Accessory)
+        if (proof == Trust.Proof.TOKEN && token != null) {
+            write(out, Bsdp.json(Bsdp.AUTH, JSONObject()
+                .put("proof", B64.encode(Bsdp.authProof(token, serverNonce, clientNonce, deviceId)))))
+        } else if (proof == Trust.Proof.TICKET && pairing is Pairing.Ticket) {
+            write(out, Bsdp.json(Bsdp.PAIR, JSONObject().put("method", "ticket").put("ticket", pairing.ticket)
                 .put("proof", B64.encode(Bsdp.pairProof(pairing.secret, serverNonce, clientNonce, deviceId)))))
-            pairing is Pairing.Confirm || need == "pair" && pairing !is Pairing.Token || token == null -> {
-                if (pairing is Pairing.Token && need == "pair") {
-                    throw Rejected("unknown_device", "this phone is no longer paired with the computer")
-                }
-                write(out, Bsdp.json(Bsdp.PAIR, JSONObject().put("method", "confirm")))
-                val wait = expect(input, Bsdp.PAIR_WAIT).json()
-                val expected = Bsdp.sas(certFingerprint, serverNonce, clientNonce, deviceId)
-                if (wait.optString("code") != expected) {
-                    // Another certificate was in the way: never pair through it.
-                    throw Rejected("mitm", "the codes do not match")
-                }
-                listener.onPairCode(expected, wait.optInt("timeout", 120))
+        } else if (proof == Trust.Proof.CODES) {
+            val commitment = challenge.optString("sas_commit")
+            if (commitment.isEmpty()) {
+                throw Rejected("old_computer", "the computer does not commit to its code nonce")
             }
-            else -> throw Rejected("unknown_device", "this phone is no longer paired with the computer")
+            write(out, Bsdp.json(Bsdp.PAIR, JSONObject().put("method", "confirm").put("reveal", B64.encode(codeNonce))))
+            val wait = expect(input, Bsdp.PAIR_WAIT).json()
+            val serverCodeNonce = B64.decode(wait.optString("sas_nonce"))
+            val code = Bsdp.sas(certFingerprint, serverNonce, clientNonce, deviceId, codeNonce, serverCodeNonce)
+            if (B64.encode(Bsdp.commitment(serverCodeNonce)) != commitment || wait.optString("code") != code) {
+                // Another certificate was in the way: never pair through it.
+                throw Rejected("mitm", "the codes do not match")
+            }
+            listener.onPairCode(this, code, wait.optInt("timeout", 120))
+        } else {
+            throw Rejected("unknown_device", "this phone is no longer paired with the computer")
         }
-        val welcome = expect(input, Bsdp.WELCOME, waitMs = 130000).json()
+        val welcome = expect(input, Bsdp.WELCOME,
+            if (proof == Trust.Proof.CODES) DECISION_TIMEOUT_MS else ANSWER_TIMEOUT_MS).json()
         val newToken = welcome.optString("token")
-        if (newToken.isNotEmpty()) store.setToken(serverId, B64.decode(newToken))
-        val known = store.computer(serverId)
+        val announcedPin = welcome.optString("fp")
+        val proven = token != null && MessageDigest.isEqual(B64.decode(welcome.optString("proof")),
+            Bsdp.welcomeProof(token, serverNonce, clientNonce, deviceId, newToken, announcedPin))
+        val newPin = Trust.pinAfter(pin, seen, announcedPin, hasToken = token != null,
+            newToken = newToken.isNotEmpty(), proven = proven)
+            ?: throw OtherComputer("certificate", "the computer did not prove that it is the paired one")
+        if (newToken.isNotEmpty()) store.setToken(answered, B64.decode(newToken))
         // The computer tells where else it can be reached (home network, Tailscale): remembered,
         // so a phone paired at home finds it through the VPN anywhere without typing an address.
         val announced = welcome.optJSONArray("addresses")?.let { list ->
@@ -397,17 +476,17 @@ class Session(
         } ?: emptyList()
         val addresses = Net.merge(stats.address.ifEmpty { null }, announced, known?.addresses ?: emptyList(),
             net?.addresses ?: emptyList())
-        val computer = Computer(serverId, challenge.optString("name", "Linux").take(40),
-            if (certFingerprint.isNotEmpty()) B64.encode(certFingerprint) else known?.fingerprint ?: "",
-            addresses, net?.port ?: known?.port ?: DEFAULT_PORT,
-            System.currentTimeMillis(), stats.transport, welcome.optString("display_id"))
+        val computer = Computer(answered, challenge.optString("name", "Linux").take(40), newPin, addresses,
+            net?.port ?: known?.port ?: DEFAULT_PORT, System.currentTimeMillis(), stats.transport, welcome.optString("display_id"))
         store.save(computer)
-        store.lastServer = serverId
-        return computer
+        store.lastServer = answered
+        return Channel(input, out, computer)
     }
 
-    private fun expect(input: DataInputStream, kind: Int, waitMs: Int = 15000): Bsdp.Message {
+    private fun expect(input: DataInputStream, kind: Int, waitMs: Int = ANSWER_TIMEOUT_MS): Bsdp.Message {
         val deadline = SystemClock.elapsedRealtime() + waitMs
+        handshakeDeadline = deadline
+        tls?.soTimeout = waitMs
         while (true) {
             val msg = Bsdp.read(input, 64 * 1024)
             when (msg.kind) {
@@ -425,7 +504,7 @@ class Session(
     }
 
     private fun loop(input: DataInputStream) {
-        while (!closed) {
+        while (!closed.get()) {
             val msg = Bsdp.read(input)
             lastRx = SystemClock.elapsedRealtime()
             stats.bytesIn += msg.payload.size + Bsdp.HEADER_SIZE
@@ -441,10 +520,12 @@ class Session(
                     stats.frames++
                     stats.fps.tick()
                     send(Bsdp.presented(present.frameId, decodeMs, 0))
-                    listener.onFrame()
+                    listener.onFrame(this)
                 }
-                Bsdp.CONFIG -> listener.onConfig(msg.json())
-                Bsdp.BRIGHTNESS -> if (msg.payload.isNotEmpty()) listener.onBrightness(msg.payload[0].toInt() and 0xFF)
+                Bsdp.CONFIG -> listener.onConfig(this, msg.json())
+                Bsdp.BRIGHTNESS -> if (msg.payload.isNotEmpty()) {
+                    listener.onBrightness(this, msg.payload[0].toInt() and 0xFF)
+                }
                 Bsdp.PING -> send(Bsdp.token(Bsdp.PONG, Bsdp.tokenOf(msg.payload)))
                 Bsdp.PONG -> if (Bsdp.tokenOf(msg.payload) == pingToken) {
                     stats.rttMs = (SystemClock.elapsedRealtime() - pingSent).toInt()
@@ -461,14 +542,14 @@ class Session(
     private fun startWriter(out: OutputStream) {
         writer = Thread({
             try {
-                while (!closed) {
+                while (!closed.get()) {
                     val data = queue.poll(1, TimeUnit.SECONDS) ?: continue
                     write(out, data)
                 }
             } catch (error: InterruptedException) {
                 // closing
             } catch (error: IOException) {
-                try { socket?.close() } catch (e: Exception) { }
+                closeSocket()                      // the reader may still find out why
             }
         }, "bsmd-writer").also { it.start() }
     }
@@ -478,11 +559,11 @@ class Session(
         lastRx = SystemClock.elapsedRealtime()
         pinger = Thread({
             try {
-                while (!closed) {
+                while (!closed.get()) {
                     Thread.sleep(5000)
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastRx > 20000) {
-                        try { socket?.close() } catch (e: Exception) { }
+                        end("io", "the computer stopped answering", true)
                         break
                     }
                     pingToken = (now and 0x7FFFFFFF).toInt()
@@ -503,7 +584,8 @@ class Session(
  * platform's trust store cannot validate it. Trust comes from pinning instead: the session compares
  * this fingerprint with the one from the QR code or a previous pairing, and a first pairing by
  * confirmation only succeeds when both screens show the same code, which covers this fingerprint.
- * Nothing is ever sent before that check (docs/android/09-seguranca.md).
+ * With a pin nothing is sent before that check; without one the first message, with this phone's
+ * name, model and installation id, goes out before the codes are compared (docs/android/09-seguranca.md).
  */
 @android.annotation.SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
 class PinningTrustManager : X509TrustManager {

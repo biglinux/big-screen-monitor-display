@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
+import java.util.zip.Deflater
 
 /** The app's protocol against tests/data/bsdp-vectors.json, written by the computer's tests. */
 class BsdpTest {
@@ -32,7 +33,11 @@ class BsdpTest {
         assertEquals(vectors.getString("pair_proof"),
             B64.encode(Bsdp.pairProof(bytes("token"), bytes("server_nonce"), bytes("client_nonce"), dev)))
         assertEquals(vectors.getString("sas"),
-            Bsdp.sas(bytes("fingerprint"), bytes("server_nonce"), bytes("client_nonce"), dev))
+            Bsdp.sas(bytes("fingerprint"), bytes("server_nonce"), bytes("client_nonce"), dev,
+                bytes("app_code_nonce"), bytes("server_code_nonce")))
+        assertEquals(vectors.getString("commitment"), B64.encode(Bsdp.commitment(bytes("app_code_nonce"))))
+        assertEquals(vectors.getString("welcome_proof"), B64.encode(Bsdp.welcomeProof(bytes("token"),
+            bytes("server_nonce"), bytes("client_nonce"), dev, "", vectors.getString("fingerprint"))))
         assertEquals(vectors.getString("display_id"), Bsdp.displayId(dev))
     }
 
@@ -81,19 +86,44 @@ class BsdpTest {
 
     @Test
     fun brokenInputIsRefused() {
-        for (bad in listOf("58580101000000", "425302010000000000")) {   // "XX" header, version 2
-            try {
-                Bsdp.parseAll(ByteArray(bad.length / 2) { i -> bad.substring(i * 2, i * 2 + 2).toInt(16).toByte() })
-                fail("accepted $bad")
-            } catch (expected: java.io.IOException) {
-                // bad magic or version
-            }
-        }
-        try {   // a rectangle outside its canvas
+        // Whole headers: a cut one would be refused as the end of the stream, whatever it says.
+        refused("magic XX") { Bsdp.parseAll(byteArrayOf(0x58, 0x58, 1, 9, 0, 0, 0, 0)) }
+        refused("version 2") { Bsdp.parseAll(byteArrayOf(0x42, 0x53, 2, 9, 0, 0, 0, 0)) }
+        refused("a payload over the limit") { Bsdp.parseAll(byteArrayOf(0x42, 0x53, 1, 9, 0, 0x80.toByte(), 0, 1)) }
+        refused("a negative length") { Bsdp.parseAll(byteArrayOf(0x42, 0x53, 1, 9, -1, -1, -1, -1)) }
+        refused("a rectangle outside its canvas") {
             Bsdp.rectHeader(byteArrayOf(0, 100, 0, 0, 0, 10, 0, 10, 0, 64, 0, 64, 0, 0))
-            fail("accepted a rectangle outside the canvas")
-        } catch (expected: Bsdp.ProtocolException) {
         }
+        refused("a short PING") { Bsdp.tokenOf(ByteArray(3)) }
+        refused("a short PRESENT") { Bsdp.present(ByteArray(7)) }
+        refused("a short FILL") { Bsdp.fillColor(ByteArray(Bsdp.RECT_HEADER + 2), Bsdp.RECT_HEADER) }
+    }
+
+    @Test(timeout = 5000)
+    fun brokenPixelDataIsRefused() {
+        refused("fewer pixels than announced") { Bsdp.inflateRgb(deflate(ByteArray(9), null), 0, 2, 2) }
+        // Asks for a dictionary the protocol does not have: inflate() returns 0 for ever.
+        refused("a preset dictionary") { Bsdp.inflateRgb(deflate(ByteArray(12), byteArrayOf(1, 2, 3)), 0, 2, 2) }
+    }
+
+    private fun deflate(data: ByteArray, dictionary: ByteArray?): ByteArray {
+        val deflater = Deflater()
+        if (dictionary != null) deflater.setDictionary(dictionary)
+        deflater.setInput(data)
+        deflater.finish()
+        val out = ByteArray(256)
+        val size = deflater.deflate(out)
+        deflater.end()
+        return out.copyOf(size)
+    }
+
+    private fun refused(what: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (expected: Bsdp.ProtocolException) {
+            return
+        }
+        fail("accepted $what")
     }
 
     @Test

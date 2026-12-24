@@ -12,6 +12,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -19,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 /** Small widget kit: Material-like look with framework views only (Android 5.0+, light and dark). */
 object Ui {
@@ -42,7 +44,7 @@ object Ui {
     fun heading(context: Context, value: CharSequence) = text(context, value, 13f, R.color.accent, true).apply {
         setAllCaps(true)
         letterSpacing = 0.06f
-        setPadding(dp(context, 4), dp(context, 20), 0, dp(context, 8))
+        setPaddingRelative(dp(context, 4), dp(context, 20), 0, dp(context, 8))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
     }
 
@@ -106,7 +108,7 @@ object Ui {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(context, 48), dp(context, 48)))
         addView(column(context).apply {
-            setPadding(dp(context, 16), 0, 0, 0)
+            setPaddingRelative(dp(context, 16), 0, 0, 0)
             addView(text(context, title, 17f, R.color.text, true))
             addView(body(context, subtitle).apply { textSize = 14f })
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -131,11 +133,11 @@ object Ui {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         val p = dp(context, 12)
-        setPadding(dp(context, 16), p, dp(context, 12), p)
+        setPaddingRelative(dp(context, 16), p, dp(context, 12), p)
         minimumHeight = dp(context, 56)
         val toggle = Switch(context).apply {
             isChecked = checked
-            contentDescription = title
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO     // the row says its state
             setOnCheckedChangeListener { _, value -> onChange(value) }
         }
         addView(column(context).apply {
@@ -145,6 +147,14 @@ object Ui {
         addView(toggle)
         clickable(context, this, R.color.card, 14)
         setOnClickListener { toggle.toggle() }
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Switch::class.java.name
+                info.isCheckable = true
+                info.isChecked = toggle.isChecked
+            }
+        }
     }
 
     /** Row opening a single-choice dialog; ``onPick`` gets the chosen value. */
@@ -176,13 +186,23 @@ object Ui {
 
     fun scroll(context: Context, content: View, maxWidthDp: Int = 640): ScrollView = ScrollView(context).apply {
         isFillViewport = true
+        // Drawn under the system bars and the camera cutout (Android 15+): only the content keeps clear.
+        fitsSystemWindows = true
+        clipToPadding = false
         setBackgroundColor(color(context, R.color.background))
-        addView(FrameLayout(context).apply {
-            addView(content, FrameLayout.LayoutParams(
-                minOf(dp(context, maxWidthDp), context.resources.displayMetrics.widthPixels),
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
-        })
+        addView(object : FrameLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = minOf(MeasureSpec.getSize(widthMeasureSpec), dp(context, maxWidthDp))
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }.apply {
+            addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT))
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER_HORIZONTAL))
     }
+
+    fun toast(context: Context, text: Int) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
     fun spacer(context: Context, heightDp: Int): View = View(context).apply {
         layoutParams = LinearLayout.LayoutParams(1, dp(context, heightDp))

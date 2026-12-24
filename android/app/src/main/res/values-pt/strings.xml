@@ -20,18 +20,21 @@
     <string name="available">Disponível nesta rede</string>
     <string name="settings">Configurações</string>
     <string name="help">Ajuda</string>
-    <string name="help_text">1. No computador, abra o Big Screen Monitor Display › Meus Displays e toque em \"Adicionar Android…\".\n\n2. Aponte a câmera deste celular para o código (ou toque em \"Ler o código\"), ou escolha o computador abaixo e permita lá quando os dois mostrarem o mesmo código.\n\n3. O celular mostra o tema. Deslize para os lados para trocar de tema, segure para abrir o menu, toque para ver os controles. Dois dedos abrem o menu deste aplicativo.\n\n4. Longe de casa: com o Tailscale (ou outra VPN) ligado no celular e no computador, conecte uma vez em casa. O aplicativo aprende o endereço da VPN do computador e chega até ele de qualquer lugar; ou adicione o computador pelo endereço do Tailscale (100.x.y.z).\n\nNada no computador é controlado pelo celular além deste display: nem mouse, nem teclado.</string>
+    <string name="help_text">1. No computador, abra o Big Screen Monitor Display › Meus Displays e toque em \"Adicionar Android…\".\n\n2. Aponte a câmera deste celular para o código (ou toque em \"Ler o código\"), ou escolha o computador abaixo e permita lá quando os dois mostrarem o mesmo código.\n\n3. O celular mostra o tema. Deslize para os lados para trocar de tema, segure para abrir o menu, toque para ver os controles. Dois dedos abrem o menu deste aplicativo.\n\n4. Longe de casa: com o Tailscale (ou outra VPN) ligado no celular e no computador, conecte uma vez em casa. O aplicativo aprende o endereço da VPN do computador e chega até ele de qualquer lugar; ou adicione o computador pelo endereço do Tailscale (100.x.y.z).\n\n5. Para esquecer um computador, toque nele na lista e segure.\n\nNada no computador é controlado pelo celular além deste display: nem mouse, nem teclado.</string>
     <string name="usb_title">Conectar com cabo USB</string>
     <string name="usb_text">Com o celular pareado uma vez (pela rede ou pelo código), ligue-o ao computador: o computador pede que ele abra este aplicativo como acessório USB. O Android pede permissão na primeira vez — marque \"Sempre\" para usá-lo como display permanente.\n\nOutros jeitos que também funcionam:\n• Ancoragem USB (Configurações › Rede › Ponto de acesso › Ancoragem USB): depois adicione o computador normalmente.\n• Depuração USB (desenvolvedores): \"adb reverse tcp:7717 tcp:7717\" e conecte em 127.0.0.1.</string>
     <string name="qr_title">Ler o código</string>
     <string name="qr_text">No computador: Meus Displays › Adicionar Android. Aponte a câmera deste celular para o código e abra o link que ela mostrar; este aplicativo abre e faz o pareamento sozinho. Este aplicativo não precisa de permissão de câmera.</string>
     <string name="open_camera">Abrir câmera</string>
+    <string name="no_camera">Nenhum aplicativo de câmera respondeu.</string>
+    <string name="no_browser">Nenhum aplicativo abre páginas da web aqui.</string>
     <string name="manual_title">Endereço do computador</string>
     <string name="manual_hint">192.168.1.20, 100.101.102.103 (Tailscale) ou nome:7717</string>
     <string name="manual_invalid">Digite um endereço IP ou nome, com :porta se precisar.</string>
     <string name="connect">Conectar</string>
     <string name="transport_vpn">VPN (Tailscale)</string>
     <string name="forget">Esquecer</string>
+    <string name="forget_this">Esquecer este computador</string>
     <string name="forget_confirm">Esquecer %1$s? Para usá-lo de novo será preciso adicioná-lo outra vez.</string>
     <string name="state_connecting">Conectando a %1$s…</string>
     <string name="state_pairing">Confirme no computador</string>
@@ -43,6 +46,8 @@
     <string name="choose_computer">Escolher um computador</string>
     <string name="pair_again">Parear de novo</string>
     <string name="reason_io">A conexão com o computador caiu.</string>
+    <string name="reason_no_answer">O computador não responde em %1$s. Confira se ele está ligado e se o endereço está certo.</string>
+    <string name="reason_usb">O computador não responde pelo cabo USB. Confira se o serviço de monitoramento está rodando.</string>
     <string name="reason_denied">O computador recusou este celular.</string>
     <string name="reason_expired">O código expirou. Mostre um novo no computador.</string>
     <string name="reason_auth_failed">O computador não aceitou a chave deste celular. Pareie de novo.</string>
@@ -58,6 +63,7 @@
     <string name="reason_rate_limited">Tentativas demais. Aguarde um minuto.</string>
     <string name="reason_shutdown">O serviço de monitoramento no computador parou.</string>
     <string name="reason_version">Este aplicativo e o computador falam versões diferentes. Atualize os dois.</string>
+    <string name="reason_old_computer">O programa no computador é antigo demais para parear por código. Atualize-o ou pareie pelo QR Code.</string>
     <string name="display_description">Imagem do tema de monitoramento do computador</string>
     <string name="menu_theme_menu">Menu do tema</string>
     <string name="menu_prev_theme">Tema anterior</string>
@@ -66,6 +72,7 @@
     <string name="menu_disconnect">Desconectar</string>
     <string name="menu_settings_button">Menu do display</string>
     <string name="section_connection">Conexão</string>
+    <string name="section_phone">Este celular</string>
     <string name="section_appearance">Aparência</string>
     <string name="section_screen">Tela</string>
     <string name="section_performance">Desempenho</string>
@@ -76,6 +83,7 @@
     <string name="auto_connect_sub">Abrir o último computador ao iniciar e reconectar quando a conexão cair (display permanente)</string>
     <string name="orientation">Orientação</string>
     <string name="orientation_auto">Girar com o celular</string>
+    <string name="orientation_large">Em telas grandes, o Android 16 e mais novos podem girar a imagem mesmo assim.</string>
     <string name="orientation_horizontal">Horizontal</string>
     <string name="orientation_vertical">Vertical</string>
     <string name="orientation_horizontal_flipped">Horizontal, invertida</string>
@@ -123,5 +131,6 @@
     <string name="diag_traffic">Recebido</string>
     <string name="diag_resolution">Imagem</string>
     <string name="diag_last_error">Último problema</string>
+    <string name="diag_unprotected">A chave de pareamento deste computador está guardada sem a proteção do Android Keystore.</string>
     <string name="close">Fechar</string>
 </resources>

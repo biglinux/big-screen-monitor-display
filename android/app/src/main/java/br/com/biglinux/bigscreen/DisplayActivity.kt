@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
-import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -27,6 +26,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.lang.ref.WeakReference
@@ -41,6 +41,7 @@ import kotlin.random.Random
 class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private lateinit var store: Store
     private lateinit var display: DisplayView
+    private lateinit var overlayPanel: ScrollView
     private lateinit var overlay: LinearLayout
     private lateinit var overlayTitle: TextView
     private lateinit var overlayText: TextView
@@ -53,6 +54,13 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private var session: Session? = null
     private var target: Target? = null
     private var pairing: Pairing = Pairing.Token
+
+    /** The phone was opened by the USB cable: tried first at each connection, then the network. */
+    private var cable = false
+    private var cableSilent = false              // the last attempt over the cable got no answer
+    private val pendingSettings = LinkedHashMap<String, Any>()    // chosen while not connected
+    private var brightness = -1                  // percent the computer asked for in this session
+    private var lastProblem = ""
     private var serverId: String? = null
     private var computerName = ""
     private var attempts = 0
@@ -84,6 +92,11 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         applyImmersive()
         watchNetwork(true)
         display.post { connect() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyBrightness()                        // the option may have changed in Settings
     }
 
     override fun onStop() {
@@ -119,7 +132,6 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             FrameLayout.LayoutParams.MATCH_PARENT))
         overlay = Ui.column(c, 24).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            background = Ui.rounded(c, R.color.overlay, 28)
             // Screen readers read state changes (connecting, code, disconnected) as they happen.
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -144,9 +156,8 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         }
         overlayProgress = ProgressBar(c).apply { isIndeterminate = true }
         overlayButtons = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, Ui.dp(c, 16), 0, 0)
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, Ui.dp(c, 8), 0, 0)
         }
         overlay.addView(overlayTitle)
         overlay.addView(overlayText)
@@ -154,26 +165,35 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         overlay.addView(overlayProgress, LinearLayout.LayoutParams(Ui.dp(c, 36), Ui.dp(c, 36)).apply {
             topMargin = Ui.dp(c, 16)
         })
-        overlay.addView(overlayButtons)
-        root.addView(overlay, FrameLayout.LayoutParams(minOf(Ui.dp(c, 460),
-            resources.displayMetrics.widthPixels - Ui.dp(c, 32)), FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER))
+        overlay.addView(overlayButtons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+        overlayPanel = ScrollView(c).apply {
+            background = Ui.rounded(c, R.color.overlay, 28)
+            addView(this@DisplayActivity.overlay)
+        }
+        root.addView(overlayPanel, FrameLayout.LayoutParams(overlayWidth(resources.displayMetrics.widthPixels),
+            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         menuButton = ImageButton(c).apply {
             setImageResource(R.drawable.ic_more)
             setColorFilter(0xFFFFFFFF.toInt())
             background = Ui.rounded(c, R.color.overlay, 24)
             contentDescription = getString(R.string.menu_settings_button)
-            alpha = 0f
+            visibility = View.GONE               // not only transparent, or it would take the theme's touches
             setOnClickListener { showMenu() }
         }
         root.addView(menuButton, FrameLayout.LayoutParams(Ui.dp(c, 48), Ui.dp(c, 48), Gravity.TOP or Gravity.END)
-            .apply { setMargins(0, Ui.dp(c, 16), Ui.dp(c, 16), 0) })
+            .apply {
+                topMargin = Ui.dp(c, 16)
+                marginEnd = Ui.dp(c, 16)
+            })
         return root
     }
 
+    private fun overlayWidth(available: Int) = minOf(Ui.dp(this, 460), available - Ui.dp(this, 32))
+
     private fun showOverlay(title: String, text: String, busy: Boolean, code: String? = null,
                             buttons: List<Pair<String, () -> Unit>> = emptyList()) {
-        overlay.visibility = View.VISIBLE
+        overlayPanel.visibility = View.VISIBLE
         overlayTitle.text = title
         overlayText.text = text
         overlayText.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
@@ -184,28 +204,26 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         overlayButtons.removeAllViews()
         for ((label, action) in buttons) {
             overlayButtons.addView(Ui.button(this, label, primary = overlayButtons.childCount == 0) { action() },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(Ui.dp(this@DisplayActivity, 6), 0,
-                    Ui.dp(this@DisplayActivity, 6), 0) })
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(this@DisplayActivity, 8) })
         }
     }
 
     private fun hideOverlay() {
-        overlay.visibility = View.GONE
+        overlayPanel.visibility = View.GONE
     }
 
     // ------------------------------------------------------------ intents
     private fun readIntent(intent: Intent) {
-        val accessory = accessoryOf(intent)
-        if (accessory != null) {
-            val manager = getSystemService(Context.USB_SERVICE) as UsbManager
-            val fd = try { manager.openAccessory(accessory) } catch (error: Exception) { null }
-            if (fd != null) {
-                target = Target.Accessory(fd)
-                pairing = Pairing.Confirm           // auth when paired, otherwise codes on both screens
-                computerName = getString(R.string.connect_usb)
-                return
-            }
+        cable = intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED
+        cableSilent = false
+        pendingSettings.clear()
+        if (cable) {
+            pairing = Pairing.Token                 // for the network, once the cable is gone
+            serverId = null
+            computerName = getString(R.string.connect_usb)
+            target = null
+            return
         }
         val data: Uri? = intent.data
         if (data != null && data.scheme == "bsmd" && data.host == "pair") {
@@ -229,7 +247,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             computerName = known.name
             val preferred = intent.getStringExtra(EXTRA_ADDRESS)
             val addresses = (listOfNotNull(preferred) + known.addresses).distinct()
-            target = Target.Network(addresses, known.port, known.serverId, known.fingerprint)
+            target = networkTarget(known, addresses)
             pairing = if (store.token(known.serverId) != null) Pairing.Token else Pairing.Confirm
             return
         }
@@ -245,27 +263,53 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         target = null
     }
 
-    @Suppress("DEPRECATION")
-    private fun accessoryOf(intent: Intent): UsbAccessory? =
-        if (intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED) intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
-        else null
+    private fun networkTarget(known: Computer, addresses: List<String> = known.addresses) =
+        Target.Network(addresses, known.port, known.serverId, known.fingerprint)
+
+    /** Opened again for each session, since a session closes its descriptor; null when it cannot be. */
+    private fun openCable(): Target? = try {
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        manager.accessoryList?.firstOrNull()?.let { manager.openAccessory(it) }?.let { Target.Accessory(it) }
+    } catch (error: Exception) {
+        null                                     // unplugged meanwhile, or no permission for it
+    }
+
+    private fun cableTarget(): Target? {
+        val network = serverId?.let { store.computer(it) }?.let { networkTarget(it) }
+        return if (cableSilent && network != null) network else openCable() ?: network
+    }
 
     // ------------------------------------------------------------ session
     private fun connect() {
         if (!started || session != null) return
+        reconnectPending = false
+        if (cable) target = cableTarget()
         val t = target
-        if (t == null) {
-            showOverlay(getString(R.string.state_disconnected), getString(R.string.choose_computer), false,
-                buttons = listOf(getString(R.string.choose_computer) to { goHome() }))
+        if (t == null && cable && store.bool(MainActivity.PREF_AUTO, true)) {
+            scheduleReconnect(getString(R.string.reason_usb))
             return
         }
-        reconnectPending = false
-        viewW = display.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        viewH = display.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        if (t == null) {
+            val buttons = ArrayList<Pair<String, () -> Unit>>()
+            if (cable) buttons.add(getString(R.string.retry) to { retry() })
+            buttons.add(getString(R.string.choose_computer) to { goHome() })
+            showOverlay(getString(R.string.state_disconnected),
+                getString(if (cable) R.string.reason_usb else R.string.choose_computer), false, buttons = buttons)
+            return
+        }
+        viewW = display.safeWidth.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        viewH = display.safeHeight.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         showOverlay(getString(R.string.state_connecting, computerName), "", true)
-        val s = Session(store, t, pairing, hello(t), canvas, this)
+        // On the cable: the token when paired, otherwise the codes on both screens.
+        val s = Session(store, t, if (t is Target.Accessory) Pairing.Confirm else pairing, hello(t), canvas, this)
         session = s
         s.start()
+    }
+
+    private fun retry() {
+        attempts = 0
+        cableSilent = false
+        connect()
     }
 
     private fun restart() {
@@ -281,6 +325,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private fun hello(t: Target): JSONObject {
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
+        canvas.maxSide = maxOf(metrics.widthPixels, metrics.heightPixels)
         val version = try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "1"
         } catch (error: PackageManager.NameNotFoundException) {
@@ -318,12 +363,12 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         }
     }
 
-    private fun scheduleReconnect() {
+    private fun scheduleReconnect(why: String) {
         if (!started || reconnectPending) return
         reconnectPending = true
         attempts++
         val delay = longArrayOf(1000, 2000, 4000, 8000, 15000, 30000)[minOf(attempts - 1, 5)]
-        showOverlay(getString(R.string.state_reconnecting, attempts), getString(R.string.reason_io), true,
+        showOverlay(getString(R.string.state_reconnecting, attempts), why, true,
             buttons = listOf(getString(R.string.choose_computer) to { goHome() }))
         handler.postDelayed({ if (reconnectPending) connect() }, delay)
     }
@@ -360,24 +405,28 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     }
 
     // ------------------------------------------------------------ SessionListener (session threads)
-    override fun onState(state: String, detail: String) {}
-
-    override fun onPairCode(code: String, seconds: Int) = runOnUiThread {
+    override fun onPairCode(from: Session, code: String, seconds: Int) = runOnUiThread {
+        if (from !== session) return@runOnUiThread
+        // The code must stay readable while the person walks to the computer.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         showOverlay(getString(R.string.state_pairing), getString(R.string.pair_code_text), true, code)
     }
 
-    override fun onReady(computer: Computer) = runOnUiThread {
+    override fun onReady(from: Session, computer: Computer) = runOnUiThread {
+        if (from !== session) return@runOnUiThread
         attempts = 0
+        cableSilent = false
         serverId = computer.serverId
         computerName = computer.name
         pairing = Pairing.Token
         showOverlay(computer.name, getString(R.string.state_waiting_frame), true)
-        if (display.width > 0 && (display.width != viewW || display.height != viewH)) {
-            session?.view(display.width, display.height)
-        }
+        onViewSize(display.safeWidth, display.safeHeight)
+        for ((key, value) in pendingSettings) from.setting(key, value)
+        pendingSettings.clear()
     }
 
-    override fun onConfig(config: JSONObject) = runOnUiThread {
+    override fun onConfig(from: Session, config: JSONObject) = runOnUiThread {
+        if (from !== session) return@runOnUiThread
         this.config = config
         lastConfig = config
         requestedOrientation = when (config.optString("orientation")) {
@@ -393,46 +442,87 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         scheduleBurnIn()
     }
 
-    override fun onFrame() {
-        if (overlay.visibility == View.VISIBLE) runOnUiThread { hideOverlay() }
+    override fun onFrame(from: Session) {
+        if (overlayPanel.visibility == View.VISIBLE) runOnUiThread { if (from === session) hideOverlay() }
         display.postInvalidate()
     }
 
-    override fun onBrightness(percent: Int) = runOnUiThread {
-        if (!store.bool(PREF_BRIGHTNESS, true)) return@runOnUiThread
+    override fun onBrightness(from: Session, percent: Int) = runOnUiThread {
+        if (from !== session) return@runOnUiThread
+        brightness = percent
+        applyBrightness()
+    }
+
+    /** The computer's choice while it is connected and allowed to choose, otherwise the phone's own. */
+    private fun applyBrightness() {
         val attrs = window.attributes
-        attrs.screenBrightness = (percent / 100f).coerceIn(0.02f, 1f)
+        attrs.screenBrightness = if (session != null && brightness >= 0 && store.bool(PREF_BRIGHTNESS, true)) {
+            (brightness / 100f).coerceIn(0.02f, 1f)
+        } else {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
         window.attributes = attrs
     }
 
-    override fun onClosed(reason: String, message: String, retry: Boolean) = runOnUiThread {
+    override fun onClosed(from: Session, reason: String, message: String, retry: Boolean) = runOnUiThread {
+        if (from !== session) return@runOnUiThread
         session = null
+        brightness = -1
+        applyBrightness()
         canvas.clear()                     // never keep showing an old frame as if it were current
         display.invalidate()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val text = reasonText(from, reason)
+        lastProblem = "$text ($reason $message".trimEnd() + ")"
         if (!started) return@runOnUiThread
-        val accessory = target is Target.Accessory
-        if (accessory && serverId != null) {
-            // The cable was pulled: carry on over the network with the same identity.
-            store.computer(serverId!!)?.let { known ->
-                target = Target.Network(known.addresses, known.port, known.serverId, known.fingerprint)
-                pairing = Pairing.Token
-            }
-        }
-        val again = retry && store.bool(MainActivity.PREF_AUTO, true) && target != null && target !is Target.Accessory
-        if (again) {
-            scheduleReconnect()
+        val id = from.serverId ?: serverId
+        if (reason == "expired" && pairing is Pairing.Ticket && id != null && store.token(id) != null) {
+            // Android delivers the same link again (Recents, a recreated activity): its code was
+            // already used, by this phone.
+            pairing = Pairing.Token
+            connect()
             return@runOnUiThread
         }
-        val text = reasonText(reason)
+        // Without an answer over the cable the network has its turn, then the cable again.
+        cableSilent = target is Target.Accessory && from.stats.connectedAt == 0L && retry
+        if (retry && store.bool(MainActivity.PREF_AUTO, true)) {
+            scheduleReconnect(text)
+            return@runOnUiThread
+        }
         val buttons = ArrayList<Pair<String, () -> Unit>>()
-        if (reason in setOf("unknown_device", "revoked", "auth_failed") && target is Target.Network) {
-            buttons.add(getString(R.string.pair_again) to { pairing = Pairing.Confirm; attempts = 0; connect() })
-        } else if (target != null && reason !in setOf("certificate", "mitm", "other_computer", "disabled")) {
-            buttons.add(getString(R.string.retry) to { attempts = 0; connect() })
+        if (reason in setOf("unknown_device", "revoked", "auth_failed")) {
+            buttons.add(getString(R.string.pair_again) to {
+                id?.let { store.forgetToken(it) }       // the computer would only refuse it again
+                pairing = Pairing.Confirm
+                retry()
+            })
+        } else if (reason == "certificate" && id != null && store.computer(id) != null) {
+            buttons.add(getString(R.string.forget_this) to { forget(id) })
+        } else if (reason !in setOf("certificate", "mitm", "other_computer", "disabled")) {
+            buttons.add(getString(R.string.retry) to { retry() })
         }
         buttons.add(getString(R.string.choose_computer) to { goHome() })
         showOverlay(getString(R.string.state_disconnected), text, false, buttons = buttons)
+    }
+
+    private fun forget(id: String) {
+        val computer = store.computer(id) ?: return
+        AlertDialog.Builder(this).setMessage(getString(R.string.forget_confirm, computer.name))
+            .setPositiveButton(R.string.forget) { _, _ ->
+                store.forget(id)
+                goHome()
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun reasonText(from: Session, reason: String): String {
+        val neverConnected = from.stats.connectedAt == 0L && reason in setOf("io", "error")
+        val address = (target as? Target.Network)?.addresses?.firstOrNull()
+        return when {
+            !neverConnected -> reasonText(reason)
+            address != null -> getString(R.string.reason_no_answer, address)
+            else -> getString(R.string.reason_usb)
+        }
     }
 
     private fun reasonText(reason: String): String = getString(when (reason) {
@@ -451,6 +541,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         "rate_limited" -> R.string.reason_rate_limited
         "shutdown" -> R.string.reason_shutdown
         "version" -> R.string.reason_version
+        "old_computer" -> R.string.reason_old_computer
         else -> R.string.reason_io
     })
 
@@ -460,9 +551,14 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     }
 
     override fun onViewSize(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        overlayPanel.post {                      // not in the middle of the layout that called this
+            overlayPanel.layoutParams = overlayPanel.layoutParams.apply { width = overlayWidth(w) }
+        }
         if (session != null && (w != viewW || h != viewH)) {
             viewW = w
             viewH = h
+            canvas.maxSide = maxOf(canvas.maxSide, w, h)      // a foldable phone opened: a larger screen
             session?.view(w, h)
         }
     }
@@ -473,32 +569,31 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         if (store.bool(PREF_PRESENTATION, false)) return
         menuButton.animate().cancel()
         menuButton.alpha = 0.85f
-        menuButton.animate().alpha(0f).setStartDelay(3500).setDuration(600).start()
+        menuButton.visibility = View.VISIBLE
+        menuButton.animate().alpha(0f).setStartDelay(3500).setDuration(600)
+            .withEndAction { menuButton.visibility = View.GONE }.start()
     }
 
     // ------------------------------------------------------------ menu, burn-in, immersive
     private fun showMenu() {
-        val s = session
-        val items = arrayOf(getString(R.string.menu_theme_menu), getString(R.string.menu_prev_theme),
-            getString(R.string.menu_next_theme), getString(R.string.settings), getString(R.string.menu_diagnostics),
-            getString(R.string.menu_disconnect))
-        AlertDialog.Builder(this).setTitle(computerName).setItems(items) { _, which ->
-            when (which) {
-                0 -> s?.command(JSONObject().put("cmd", "menu"))
-                1 -> s?.command(JSONObject().put("cmd", "theme_prev"))
-                2 -> s?.command(JSONObject().put("cmd", "theme_next"))
-                3 -> startActivity(Intent(this, SettingsActivity::class.java))
-                4 -> diagnostics()
-                5 -> goHome()
-            }
-        }.show()
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        session?.let { s ->
+            items.add(getString(R.string.menu_theme_menu) to { s.command(JSONObject().put("cmd", "menu")) })
+            items.add(getString(R.string.menu_prev_theme) to { s.command(JSONObject().put("cmd", "theme_prev")) })
+            items.add(getString(R.string.menu_next_theme) to { s.command(JSONObject().put("cmd", "theme_next")) })
+        }
+        items.add(getString(R.string.settings) to { startActivity(Intent(this, SettingsActivity::class.java)) })
+        items.add(getString(R.string.menu_diagnostics) to { diagnostics() })
+        items.add(getString(R.string.menu_disconnect) to { goHome() })
+        AlertDialog.Builder(this).setTitle(computerName)
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }.show()
     }
 
     private fun diagnostics() {
         val s = session
         val stats = s?.stats
         val uptime = if (stats != null && stats.connectedAt > 0) (SystemClock.elapsedRealtime() - stats.connectedAt) / 1000 else 0
-        val lines = listOf(
+        val lines = arrayListOf(
             getString(R.string.diag_computer) to computerName,
             getString(R.string.diag_transport) to (stats?.let { "${it.transport} ${it.address}".trim() } ?: "—"),
             getString(R.string.diag_uptime) to String.format(java.util.Locale.ROOT, "%d:%02d:%02d", uptime / 3600,
@@ -509,9 +604,10 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             getString(R.string.diag_latency) to (stats?.rttMs?.takeIf { it >= 0 }?.let { "$it ms" } ?: "—"),
             getString(R.string.diag_traffic) to String.format(java.util.Locale.ROOT, "%.1f MB",
                 (stats?.bytesIn ?: 0L) / 1048576.0),
-            getString(R.string.diag_resolution) to "${canvas.width}×${canvas.height} → ${display.width}×${display.height}",
-            getString(R.string.diag_last_error) to (stats?.lastError?.takeIf { it.isNotEmpty() } ?: "—"),
-            getString(R.string.version, appVersion(), Bsdp.VERSION) to "")
+            getString(R.string.diag_resolution) to "${canvas.width}×${canvas.height} → ${display.safeWidth}×${display.safeHeight}",
+            getString(R.string.diag_last_error) to lastProblem.ifEmpty { "—" })
+        if (serverId?.let { store.tokenUnprotected(it) } == true) lines.add(getString(R.string.diag_unprotected) to "")
+        lines.add(getString(R.string.version, appVersion(), Bsdp.VERSION) to "")
         AlertDialog.Builder(this).setTitle(R.string.menu_diagnostics)
             .setMessage(lines.joinToString("\n") { (k, v) -> if (v.isEmpty()) k else "$k: $v" })
             .setPositiveButton(R.string.close, null).show()
@@ -545,7 +641,8 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
 
     @Suppress("DEPRECATION")
     private fun applyImmersive() {
-        if (!store.bool(PREF_IMMERSIVE, true)) {
+        display.belowBars = store.bool(PREF_IMMERSIVE, true)
+        if (!display.belowBars) {
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
             return
         }
@@ -577,7 +674,15 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         @Volatile private var activeRef: WeakReference<DisplayActivity>? = null
         @Volatile var lastConfig: JSONObject? = null
 
-        fun session(): Session? = activeRef?.get()?.session
+        fun connected(): Boolean = activeRef?.get()?.session != null
+
+        /** Send an option to the computer, at once or as soon as it is connected again; false without a display. */
+        fun setting(key: String, value: Any): Boolean {
+            val display = activeRef?.get() ?: return false
+            val s = display.session
+            if (s != null && s.stats.connectedAt > 0) s.setting(key, value) else display.pendingSettings[key] = value
+            return true
+        }
 
         fun forComputer(context: Context, serverId: String, address: String? = null): Intent =
             Intent(context, DisplayActivity::class.java).putExtra(EXTRA_SERVER, serverId).also {

@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.UnrecoverableKeyException
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -110,12 +111,20 @@ class Store(context: Context) {
     fun setToken(serverId: String, token: ByteArray) {
         prefs.edit().putString("token_$serverId", box.seal(token)).apply()
     }
+
+    /** Before pairing again with a computer that no longer accepts the token. */
+    fun forgetToken(serverId: String) = prefs.edit().remove("token_$serverId").apply()
+
+    /** The token is stored without the Android Keystore (see [SecureBox]). */
+    fun tokenUnprotected(serverId: String): Boolean =
+        prefs.getString("token_$serverId", null)?.startsWith(SecureBox.PLAIN) == true
 }
 
 /**
  * AES-GCM with a key that never leaves the Android Keystore (Android 6.0+).
- * Android 5.x has no app-usable symmetric Keystore keys: there the token is
- * kept in the app's private storage only (documented limitation).
+ * Android 5.x has no app-usable symmetric Keystore keys, and on some phones the
+ * Keystore fails: there the token is kept in the app's private storage only, and
+ * the diagnostics say so.
  */
 class SecureBox {
     private val alias = "bsmd-token-key"
@@ -124,7 +133,13 @@ class SecureBox {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
         return try {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            (store.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(
+            val existing = try {
+                store.getKey(alias, null) as? SecretKey
+            } catch (error: UnrecoverableKeyException) {
+                store.deleteEntry(alias)           // lost for good: what it sealed is lost anyway
+                null
+            }
+            existing ?: KeyGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
                 init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -137,15 +152,19 @@ class SecureBox {
     }
 
     fun seal(data: ByteArray): String {
-        val key = key() ?: return "p:" + B64.encode(data)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        return "k:" + B64.encode(cipher.iv) + ":" + B64.encode(cipher.doFinal(data))
+        val key = key() ?: return PLAIN + B64.encode(data)
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            "k:" + B64.encode(cipher.iv) + ":" + B64.encode(cipher.doFinal(data))
+        } catch (error: Exception) {              // GeneralSecurityException or a Keystore ProviderException
+            PLAIN + B64.encode(data)
+        }
     }
 
     fun open(text: String): ByteArray? = try {
         when {
-            text.startsWith("p:") -> B64.decode(text.substring(2))
+            text.startsWith(PLAIN) -> B64.decode(text.substring(PLAIN.length))
             text.startsWith("k:") -> {
                 val parts = text.substring(2).split(":")
                 val key = key() ?: return null
@@ -160,6 +179,8 @@ class SecureBox {
     }
 
     companion object {
+        const val PLAIN = "p:"
+
         fun nonce(size: Int = 24): ByteArray = ByteArray(size).also { SecureRandom().nextBytes(it) }
     }
 }
