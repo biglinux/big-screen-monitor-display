@@ -619,6 +619,20 @@ def test_link_answers_pings_and_bounds_its_backlog():
         b.close()
 
 
+def test_goodbye_is_answered_over_the_accessory():
+    for transport, answered in (("usb-accessory", [bsdp.BYE]), ("wifi", [])):
+        a, b = socket.socketpair()
+        link = Link(a, transport=transport, address="x").start()
+        try:
+            b.settimeout(3)
+            b.sendall(bsdp.json_message(bsdp.BYE, {"reason": "background"}))
+            assert [msg.kind for msg in bsdp.Parser().feed(b.recv(100))] == answered, transport
+            assert wait_for(lambda link=link: not link.alive, timeout=3)
+        finally:
+            link.close()
+            b.close()
+
+
 def test_pings_of_a_peer_that_never_reads_are_bounded(monkeypatch):
     from bsmd.displays.android import link as link_module
     monkeypatch.setattr(link_module, "OUTBOX_LIMIT", 4096)

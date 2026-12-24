@@ -229,6 +229,12 @@ class Link:
             except bsdp.ProtocolError:
                 reason = "bye"
             self.bye_reason = reason
+            if self.transport == "usb-accessory":
+                # The phone's read ends only when data arrives, even after the app closed the
+                # accessory, and Android does not open it again before that.
+                with self.cond:
+                    self.outbox += bsdp.json_message(bsdp.BYE, {"reason": reason})
+                self._write()
             raise DisplayError(DISCONNECTED, f"the peer closed the connection ({reason})")
         with self.cond:
             handler = self.handler
