@@ -17,6 +17,7 @@
 # /usr/lib/big-screen-monitor-display/install-manifest so that
 # uninstall-system.sh removes exactly those files.
 set -euo pipefail
+umask 022           # root may have a stricter one; everybody reads these files
 
 PKGNAME="big-screen-monitor-display"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +28,7 @@ PRINT_DEPS=0
 FORCE=0
 OS_RELEASE="${BSM_OS_RELEASE:-/etc/os-release}"
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -65,7 +66,7 @@ detect_family() {
     echo unknown
 }
 
-python_suffix() { python3 -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")' 2>/dev/null || echo 3; }
+python_suffix() { python3 -I -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")' 2>/dev/null || echo 3; }
 
 # Essential packages (service + configuration window + tray apps).
 deps_for() {
@@ -104,7 +105,7 @@ optional_for() {
 check_python_version() {
     # The program needs Python 3.10+; openSUSE Leap 15 (and systems based on it)
     # ship 3.6 as python3, whose python36-* packages would not do.
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null ||
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null ||
         die "python3 is $(python3 -V 2>&1 | cut -d' ' -f2); Python 3.10 or newer is needed (on openSUSE Leap use Tumbleweed or Slowroll)."
 }
 
@@ -132,7 +133,7 @@ check_python() {
     # Debian ship it apart from polkit).
     command -v pkexec >/dev/null 2>&1 || die "pkexec is missing: settings could not be saved (install pkexec/polkit)"
     say "Checking the Python modules"
-    python3 - <<'EOF' || die "a required Python module is missing (see above)"
+    python3 -I - <<'EOF' || die "a required Python module is missing (see above)"
 import importlib, sys
 missing = []
 for module in ("PIL", "numpy", "psutil", "usb", "serial", "gi"):
@@ -217,6 +218,16 @@ remove_legacy() {
     done
 }
 
+remove_stale() {
+    # What the installed version had and this one no longer ships.
+    [ -f "${ROOT}/${MANIFEST_REL}" ] || return 0
+    local file
+    while IFS= read -r file; do
+        case "$file" in /usr/*) rm -f "${ROOT}${file}" ;; esac
+    done < <(LC_ALL=C comm -23 <(LC_ALL=C sort -u "${ROOT}/${MANIFEST_REL}") \
+                               <(LC_ALL=C sort -u "${ROOT}/${MANIFEST_REL}.new"))
+}
+
 install_files() {
     local src="${SCRIPT_DIR}" rel file po lang
     [ -d "${src}/usr/share/${PKGNAME}" ] || die "run this script from the source tree"
@@ -251,8 +262,13 @@ install_files() {
         warn "msgfmt not found: the interface stays in English (install gettext)"
     fi
     find "${ROOT}/usr/share/${PKGNAME}" -name __pycache__ -type d -prune -exec rm -rf {} +
+    # Nobody can write bytecode under /usr: without it every start compiles all modules again.
+    python3 -I -m compileall -q --invalidation-mode unchecked-hash -s "$ROOT" -p / \
+        "${ROOT}/usr/share/${PKGNAME}" || warn "could not compile the Python modules: programs start slower"
     install -d "${ROOT}/usr/lib/${PKGNAME}"
-    printf '%s\n' "${INSTALLED[@]}" "/${MANIFEST_REL}" | sort -u > "${ROOT}/${MANIFEST_REL}"
+    printf '%s\n' "${INSTALLED[@]}" "/${MANIFEST_REL}" | sort -u > "${ROOT}/${MANIFEST_REL}.new"
+    remove_stale
+    mv -f "${ROOT}/${MANIFEST_REL}.new" "${ROOT}/${MANIFEST_REL}"
     say "Installed $(wc -l < "${ROOT}/${MANIFEST_REL}") files (list: /${MANIFEST_REL})"
 }
 
