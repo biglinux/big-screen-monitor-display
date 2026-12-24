@@ -32,6 +32,7 @@ import fcntl
 import glob
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -218,4 +219,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # systemd ends a slow park with SIGTERM: leave through the finally that restores the bus.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     sys.exit(main(sys.argv[1:]))
