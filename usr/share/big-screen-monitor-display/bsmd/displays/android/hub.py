@@ -19,6 +19,7 @@ touches of an earlier connection can never reach the new one, and the device
 keeps one display (its id comes from the device, not the transport).
 """
 
+import collections
 import hmac
 import ipaddress
 import json
@@ -31,7 +32,7 @@ import ssl
 import threading
 import time
 
-from ..base import DISCONNECTED, DisplayError
+from ..base import DISCONNECTED, TIMEOUT, DisplayError
 from . import protocol as bsdp
 from .link import Link
 from .security import DeviceStore, PairingWindow, ServerIdentity
@@ -41,6 +42,7 @@ log = logging.getLogger("bsmd")
 DISCOVERY_REQUEST = b"BSMD?1"
 HANDSHAKE_TIMEOUT = 10.0
 MAX_HANDSHAKES = 8
+MAX_HANDSHAKES_PER_ADDRESS = 4
 MAX_LINKS = 16
 FAILURES_BEFORE_BAN = 5
 BAN_SECONDS = 60.0
@@ -117,8 +119,9 @@ class AndroidHub:
         self.links = {}                   # device id -> Link (authenticated)
         self.claimed = {}                 # device id -> Link handed to a session
         self.handshakes = threading.BoundedSemaphore(MAX_HANDSHAKES)
+        self.busy_addresses = collections.Counter()    # handshakes in progress per address
         self.failures = {}                # address -> (count, since)
-        self.stop_event = threading.Event()
+        self.stop_event = threading.Event()   # of the current listener; its links and threads keep it
         self.listener = None
         self.udp = None
         self.port = None
@@ -148,9 +151,14 @@ class AndroidHub:
             self.ready = True
             self.error = None
         except Exception as error:  # noqa: BLE001 - reported in the status, never fatal
-            self.error = f"identity: {error}"
-            log.warning("android: %s", self.error)
+            self._report(f"identity: {error}")
         return self.ready
+
+    def _report(self, error):
+        """Keep ``error`` for the status; logged once, however often the attempt is repeated."""
+        if error != self.error:
+            log.warning("android: %s", error)
+        self.error = error
 
     def listen(self, port, host="0.0.0.0"):
         """Start (or move) the network listener; False when it cannot."""
@@ -159,7 +167,9 @@ class AndroidHub:
         if self.listener is not None and self.port == port and self.host == host:
             return True
         self.stop_listening()
+        tcp = udp = None
         try:
+            tls = self.identity.tls_context()
             tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
             tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             tcp.bind((host, port))
@@ -170,17 +180,16 @@ class AndroidHub:
             udp.bind((host, port + 1))
             udp.setblocking(False)
         except OSError as error:
-            for sock in (locals().get("tcp"), locals().get("udp")):
+            for sock in (tcp, udp):
                 if sock is not None:
                     sock.close()
-            self.error = f"cannot listen on port {port}: {error.strerror or error}"
-            log.warning("android: %s", self.error)
+            self._report(f"cannot listen on port {port}: {error.strerror or error}")
             return False
-        self.listener, self.udp, self.port, self.host = tcp, udp, port, host
-        self.tls = self.identity.tls_context()
-        self.stop_event.clear()
+        self.listener, self.udp, self.port, self.host, self.tls = tcp, udp, port, host, tls
+        self.stop_event = threading.Event()
         self.error = None
-        self.thread = threading.Thread(target=self._accept_loop, name="android-listen", daemon=True)
+        self.thread = threading.Thread(target=self._accept_loop, args=(self.stop_event,), name="android-listen",
+                                       daemon=True)
         self.thread.start()
         log.info("android: listening on %s TCP %d (TLS) and UDP %d (discovery)", host, port, port + 1)
         return True
@@ -285,8 +294,8 @@ class AndroidHub:
         return victims
 
     # ------------------------------------------------------------ network
-    def _accept_loop(self):
-        while not self.stop_event.is_set():
+    def _accept_loop(self, stop):
+        while not stop.is_set():
             try:
                 ready, _, _ = select.select([self.listener, self.udp], [], [], 0.5)
             except (OSError, ValueError):
@@ -297,15 +306,32 @@ class AndroidHub:
                 try:
                     sock, addr = self.listener.accept()
                 except OSError:
+                    stop.wait(0.2)            # out of descriptors: the listener stays readable
                     continue
                 address = addr[0]
-                if self._banned(address) or not self.handshakes.acquire(blocking=False):
+                if not self._take_slot(address):
                     self.counters["rejected"] += 1
                     sock.close()
                     continue
                 self.counters["accepted"] += 1
-                threading.Thread(target=self._serve_tcp, args=(sock, address), name=f"android-hs:{address}",
-                                 daemon=True).start()
+                threading.Thread(target=self._serve_tcp, args=(sock, address, stop),
+                                 name=f"android-hs:{address}", daemon=True).start()
+
+    def _take_slot(self, address):
+        """A handshake slot for ``address``; one address never holds all of them."""
+        with self.lock:
+            if self._banned(address) or self.busy_addresses[address] >= MAX_HANDSHAKES_PER_ADDRESS or \
+                    not self.handshakes.acquire(blocking=False):
+                return False
+            self.busy_addresses[address] += 1
+            return True
+
+    def _free_slot(self, address):
+        with self.lock:
+            self.busy_addresses[address] -= 1
+            if not self.busy_addresses[address]:
+                del self.busy_addresses[address]
+        self.handshakes.release()
 
     def _discovery(self):
         try:
@@ -331,24 +357,27 @@ class AndroidHub:
             pass
 
     def _banned(self, address):
+        """Too many recent failures (``lock`` held)."""
         entry = self.failures.get(address)
         if entry is None:
             return False
         count, since = entry
         if self.clock() - since > BAN_SECONDS:
-            del self.failures[address]
+            self.failures.pop(address, None)
             return False
         return count >= FAILURES_BEFORE_BAN
 
     def _failed(self, address):
-        count, since = self.failures.get(address, (0, self.clock()))
-        if self.clock() - since > BAN_SECONDS:
-            count, since = 0, self.clock()
-        self.failures[address] = (count + 1, since)
-        if len(self.failures) > 256:
-            self.failures.pop(next(iter(self.failures)))
+        with self.lock:
+            now = self.clock()
+            count, since = self.failures.get(address, (0, now))
+            if now - since > BAN_SECONDS:
+                count, since = 0, now
+            self.failures[address] = (count + 1, since)
+            if len(self.failures) > 256:
+                self.failures.pop(next(iter(self.failures)))
 
-    def _serve_tcp(self, sock, address):
+    def _serve_tcp(self, sock, address, stop):
         try:
             sock.settimeout(HANDSHAKE_TIMEOUT)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -363,9 +392,9 @@ class AndroidHub:
                 return
             transport = "usb-adb" if ipaddress.ip_address(address).is_loopback else "network"
             link = Link(tls_sock, transport=transport, address=address, tls=True, clock=self.clock).start()
-            self.handshake(link, self.identity.fingerprint)
+            self.handshake(link, self.identity.fingerprint, stop)
         finally:
-            self.handshakes.release()
+            self._free_slot(address)
 
     # ------------------------------------------------------------ handshake
     def adopt(self, link):
@@ -376,7 +405,9 @@ class AndroidHub:
         threading.Thread(target=self.handshake, args=(link, b""), name=f"android-hs:{link.address}",
                          daemon=True).start()
 
-    def handshake(self, link, cert_fp):
+    def handshake(self, link, cert_fp, stop=None):
+        """Run the handshake and offer the link to the sessions. ``stop`` is set when the
+        listener the link came through closes: nothing more is accepted through it."""
         inbox = queue.Queue(maxsize=16)
 
         def collect(_link, msg):
@@ -386,28 +417,37 @@ class AndroidHub:
                 raise bsdp.ProtocolError("too many messages during the handshake")
         link.set_handler(collect)
         try:
-            ok = self._handshake(link, cert_fp, inbox)
-        except bsdp.ProtocolError as error:
+            ok = self._handshake(link, cert_fp, inbox, stop)
+        except (bsdp.ProtocolError, ValueError, TypeError, RecursionError) as error:
             log.info("android %s: handshake refused: %s", link.address, error)
             self._failed(link.address)
             ok = False
         except DisplayError as error:
             log.info("android %s: handshake ended: %s", link.address, error)
+            if error.kind == TIMEOUT:
+                self._failed(link.address)
+            ok = False
+        except Exception:  # noqa: BLE001 - a fault of this computer: the link must still be closed
+            log.exception("android %s: handshake failed", link.address)
             ok = False
         if not ok:
             link.close("handshake failed")
             return
         link.set_handler(None)            # messages wait in the backlog for the session
         dev_id = link.device_id
+        old = in_use = victim = None
         with self.lock:
-            old = self.links.get(dev_id)
-            self.links[dev_id] = link
-            in_use = self.claimed.get(dev_id)
-            if len(self.links) > MAX_LINKS:
-                oldest = min(self.links, key=lambda key: self.links[key].created)
-                victim = self.links.pop(oldest)
-            else:
-                victim = None
+            stopped = stop is not None and stop.is_set()
+            if not stopped:
+                old = self.links.get(dev_id)
+                self.links[dev_id] = link
+                in_use = self.claimed.get(dev_id)
+                if len(self.links) > MAX_LINKS:
+                    oldest = min(self.links, key=lambda key: self.links[key].created)
+                    victim = self.links.pop(oldest)
+        if stopped:
+            link.close("network connections switched off")
+            return
         for stale in (old, victim):
             if stale is not None and stale is not link:
                 stale.close("replaced by a newer connection", bye=bsdp.R_REPLACED)
@@ -419,11 +459,12 @@ class AndroidHub:
             self.on_link(dev_id)
 
     def _next(self, link, inbox, timeout, kinds):
-        deadline = self.clock() + timeout
+        """The next message of ``kinds``; ``timeout`` None waits as long as the link lives."""
+        deadline = self.clock() + (float("inf") if timeout is None else timeout)
         while True:
             remaining = deadline - self.clock()
             if remaining <= 0:
-                raise DisplayError("timeout", f"{link.address}: no answer during the handshake")
+                raise DisplayError(TIMEOUT, f"{link.address}: no answer during the handshake")
             if not link.alive:
                 raise link.error or DisplayError(DISCONNECTED, "link closed")
             try:
@@ -444,8 +485,10 @@ class AndroidHub:
             pass
         return False
 
-    def _handshake(self, link, cert_fp, inbox):
-        body = self._next(link, inbox, HANDSHAKE_TIMEOUT, {bsdp.HELLO}).json()
+    def _handshake(self, link, cert_fp, inbox, stop):
+        # A phone on the cable may open the app hours after it was plugged in.
+        timeout = None if link.transport == "usb-accessory" else HANDSHAKE_TIMEOUT
+        body = self._next(link, inbox, timeout, {bsdp.HELLO}).json()
         if bsdp.integer(body.get("proto"), 0, 255) != bsdp.VERSION:
             # Tell the app why (it asks to update) instead of just closing.
             return self._reject(link, bsdp.R_VERSION, f"this computer speaks BSDP {bsdp.VERSION}")
@@ -498,9 +541,13 @@ class AndroidHub:
                     decision = request.wait(0.5)
                     if decision is not None:
                         break
+                    if stop is not None and stop.is_set():
+                        return False
                     if self.clock() >= request.expires:
+                        self._failed(link.address)
                         return self._reject(link, bsdp.R_EXPIRED, "nobody answered on the computer")
-                    if not link.alive or self.stop_event.is_set() and link.transport == "network":
+                    if not link.alive:
+                        self._failed(link.address)
                         return False
                     self._drain(inbox)
             finally:
@@ -514,7 +561,8 @@ class AndroidHub:
             self.counters["paired"] += 1
             log.info("android %s: %s paired", link.address, hello.name)
         self.store.seen(hello.device_id, link.transport, hello.name, usb=getattr(link, "usb_hash", None))
-        self.failures.pop(link.address, None)
+        with self.lock:
+            self.failures.pop(link.address, None)
         link.device_id = hello.device_id
         welcome = {"display_id": bsdp.display_id(hello.device_id), "server_id": self.identity.server_id,
                    "name": self.identity.name}

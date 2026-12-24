@@ -48,20 +48,35 @@ class ServerIdentity:
         self.fingerprint = b""         # SHA-256 of the DER certificate
 
     def load(self):
+        """Read or create the identity. A file that cannot be read (permissions, I/O error)
+        raises instead of being replaced: the phones already paired depend on it."""
         os.makedirs(self.directory, mode=0o700, exist_ok=True)
         try:
             with open(self.info_path, encoding="utf-8") as handle:
                 info = json.load(handle)
             server_id = info.get("server_id") if isinstance(info, dict) else None
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            server_id = None
+        except ValueError as error:
+            log.warning("android: %s is damaged (%s): new computer id, paired phones must pair again",
+                        self.info_path, error)
             server_id = None
         if not (isinstance(server_id, str) and len(server_id) == 32 and
                 all(ch in "0123456789abcdef" for ch in server_id)):
             server_id = secrets.token_hex(16)
             atomic_write_json(self.info_path, {"server_id": server_id}, mode=0o600)
         self.server_id = server_id
-        if not (os.path.exists(self.key_path) and os.path.exists(self.cert_path)):
-            self._generate()
+        if os.path.exists(self.key_path) or os.path.exists(self.cert_path):
+            try:
+                return self._load_certificate()
+            except (FileNotFoundError, ssl.SSLError, ValueError) as error:
+                log.warning("android: the computer's certificate is damaged (%s): making a new one, "
+                            "paired phones must forget this computer and pair again", error)
+        self._generate()
+        return self._load_certificate()
+
+    def _load_certificate(self):
+        self.tls_context()                 # proves that the key can be read and matches
         self.fingerprint = cert_fingerprint(self.cert_path)
         return self
 
@@ -123,7 +138,8 @@ def _pretty_host_name():
 
 
 class DeviceStore:
-    """Paired devices. Thread safe; written atomically (0600)."""
+    """Paired devices. Thread safe; written atomically (0600). A list that cannot be read
+    raises, a damaged one is set aside: neither is overwritten by the next pairing."""
 
     def __init__(self, path, clock=time.time):
         self.path = path
@@ -136,10 +152,15 @@ class DeviceStore:
         try:
             with open(self.path, encoding="utf-8") as handle:
                 data = json.load(handle)
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return
+        except ValueError:
+            data = None
         devices = data.get("devices") if isinstance(data, dict) else None
         if not isinstance(devices, dict):
+            os.replace(self.path, self.path + ".damaged")
+            log.warning("android: the list of paired phones is damaged, kept as %s.damaged: phones must pair again",
+                        self.path)
             return
         for dev_id, entry in list(devices.items())[:MAX_PAIRED]:
             try:
@@ -259,8 +280,9 @@ class PairingWindow:
             for req in self.pending.values():
                 if req.device_id == hello.device_id:
                     req.decide(False)          # a newer request replaces it
-            if len(self.pending) >= MAX_PENDING:
-                return None
+            others = [req for req in self.pending.values() if not req.done]
+            if len(others) >= MAX_PENDING or any(req.address == address for req in others):
+                return None                    # one address never fills the list
             req = PendingRequest(secrets.token_hex(8), hello, code, address, transport, now + PENDING_SECONDS)
             self.pending[req.id] = req
             return req

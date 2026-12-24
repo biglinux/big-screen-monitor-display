@@ -29,6 +29,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import struct
 import zlib
 from dataclasses import dataclass
@@ -118,7 +119,7 @@ class Message:
             raise ProtocolError("control message too large")
         try:
             value = json.loads(self.payload.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as error:
+        except (ValueError, RecursionError) as error:
             raise ProtocolError("invalid JSON") from error
         if not isinstance(value, dict):
             raise ProtocolError("JSON message is not an object")
@@ -167,6 +168,8 @@ def text(value, limit=80, default=""):
 
 def integer(value, low, high, default=None):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
         return default
     value = int(value)
     return value if low <= value <= high else default
@@ -226,7 +229,7 @@ class Hello:
                    text(obj.get("manufacturer"), 40), text(obj.get("android"), 16),
                    integer(obj.get("sdk"), 1, 1000, 0), text(obj.get("app_version"), 24),
                    (sw, sh), (vw, vh), integer(obj.get("density"), 50, 2000, 160),
-                   tuple(known[name] for name in formats if name in known) or (FMT_FILL, FMT_RGB_ZLIB),
+                   tuple(known[name] for name in formats if isinstance(name, str) and name in known) or (FMT_FILL, FMT_RGB_ZLIB),
                    bool(obj.get("touch", True)), bool(obj.get("brightness", True)), transport, nonce,
                    bool(obj.get("battery", True)))
 

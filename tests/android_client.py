@@ -129,8 +129,11 @@ class Client:
         self.send_json(bsdp.PAIR, {"method": "ticket", "ticket": ticket, "proof": bsdp.b64e(proof)})
         return self._finish()
 
+    def confirm_body(self):
+        return {"method": "confirm"}
+
     def pair_confirm(self, timeout=10.0):
-        self.send_json(bsdp.PAIR, {"method": "confirm"})
+        self.send_json(bsdp.PAIR, self.confirm_body())
         msg = self.recv()
         if msg.kind == bsdp.REJECT:
             self.reject = msg.json()

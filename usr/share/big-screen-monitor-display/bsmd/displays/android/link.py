@@ -219,6 +219,8 @@ class Link:
         if msg.kind == bsdp.PING:
             token = bsdp.parse_token(msg.payload)
             with self.cond:
+                if len(self.outbox) > OUTBOX_LIMIT:
+                    return                # a peer that pings and never reads must not fill the memory
                 self.outbox += bsdp.message(bsdp.PONG, bsdp.TOKEN_BODY.pack(token))
             return
         if msg.kind == bsdp.BYE:
