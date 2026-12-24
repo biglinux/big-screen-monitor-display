@@ -138,15 +138,15 @@ def test_hung_transfer_stops_watchdog_pings(env):
     start, _config = env
     app, panel, _ = start()
     assert wait_for(lambda: panel.frames >= 1)
+    during_stall, ping = [], app.notifier.watchdog
+    app.notifier.watchdog = lambda: (during_stall.append(app.stalled_since), ping())
     panel.faults = [("hang", 2.5)]
     app.request("invalidate")   # force a non-empty transfer
     assert wait_for(lambda: app.stall_reported, timeout=6)
     pings = app.notifier.pings
-    time.sleep(0.5)
-    assert app.notifier.pings == pings       # no fake heartbeat while stuck
     assert "pipeline_stalled" in kinds(app)
-    assert wait_for(lambda: not app.stall_reported, timeout=6)  # resumes after the hang
-    assert app.notifier.pings > pings
+    assert wait_for(lambda: not app.stall_reported and app.notifier.pings > pings, timeout=6)  # resumes after
+    assert not any(during_stall)             # no fake heartbeat while stuck
 
 
 def pings_stop(app):

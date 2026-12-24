@@ -574,6 +574,25 @@ def test_runtime_end_to_end_with_touch(foston_runtime):
     assert status["touch"]["events"] >= 4 and status["stats"]["touch_events"] >= 4
 
 
+def test_device_commands_reach_only_what_they_may(foston_runtime):
+    """A paired phone's menu shares the session with the panel: a fixed list, off with touch."""
+    app = foston_runtime([EmulatedPanel()])
+    assert wait(lambda: app.sessions and app.sessions["simulated"].touch is not None)
+    session, sent = app.sessions["simulated"], []
+    app.media_command = lambda action, value=0.0: sent.append(action)
+    session._on_device_command("set", {"key": "std_scheme", "value": "nord"})
+    session._on_device_command("set", {"key": "enabled", "value": False})
+    session._on_device_command("set", {"key": "brightness", "value": "bright"})
+    session._on_device_command("media", {"action": "quit"})
+    assert not session.touch.overrides.values and not sent
+    session._on_device_command("set", {"key": "theme", "value": "planet"})
+    session._on_device_command("media", {"action": "next"})
+    assert session.settings()["theme"] == "planet" and sent == ["next"]
+    session._on_device_command("set", {"key": "touch_enabled", "value": False})
+    session._on_device_command("media", {"action": "next"})
+    assert sent == ["next"]
+
+
 def test_runtime_recovers_after_unplug_and_keeps_other_panels(foston_runtime):
     from bsmd.displays.simulated import SimulatedDisplay
     panel, other = EmulatedPanel(), SimulatedDisplay((480, 320))
