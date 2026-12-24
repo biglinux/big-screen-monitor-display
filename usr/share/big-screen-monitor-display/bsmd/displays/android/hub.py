@@ -499,20 +499,21 @@ class AndroidHub:
             link.transport = "usb-adb"
         link.hello = hello
         known = self.store.get(hello.device_id)
-        server_nonce = secrets.token_bytes(32)
+        server_nonce, code_nonce = secrets.token_bytes(32), secrets.token_bytes(32)
         link.send(bsdp.json_message(bsdp.CHALLENGE, {
             "proto": bsdp.VERSION, "server_id": self.identity.server_id, "name": self.identity.name,
             "nonce": bsdp.b64e(server_nonce), "need": "auth" if known else "pair",
-            "pairing": self.pairing.is_open(), "fp": bsdp.b64e(cert_fp) if cert_fp else ""}))
+            "pairing": self.pairing.is_open(), "fp": bsdp.b64e(cert_fp) if cert_fp else "",
+            "sas_commit": bsdp.b64e(bsdp.commitment(code_nonce))}))
         msg = self._next(link, inbox, HANDSHAKE_TIMEOUT, {bsdp.AUTH, bsdp.PAIR})
         body = msg.json()
+        previous = self.store.token(hello.device_id)
         token = None
         if msg.kind == bsdp.AUTH:
             if not known:
                 self.counters["auth_failed"] += 1
                 return self._reject(link, bsdp.R_UNKNOWN, "this device is not paired with the computer")
-            expected = bsdp.auth_proof(self.store.token(hello.device_id), server_nonce, hello.nonce,
-                                       hello.device_id)
+            expected = bsdp.auth_proof(previous, server_nonce, hello.nonce, hello.device_id)
             if not hmac.compare_digest(expected, bsdp.b64d(body.get("proof"), 64)):
                 self.counters["auth_failed"] += 1
                 self._failed(link.address)
@@ -529,12 +530,18 @@ class AndroidHub:
                 return self._reject(link, bsdp.R_AUTH)
             token = self.store.add(hello)
         elif body.get("method") == "confirm":
-            code = bsdp.sas_code(cert_fp, server_nonce, hello.nonce, hello.device_id)
+            if not hello.commit:
+                return self._reject(link, bsdp.R_VERSION, "update the app to pair with a code, or use the QR code")
+            app_code_nonce = bsdp.b64d(body.get("reveal"), 64)
+            if len(app_code_nonce) < 16 or bsdp.commitment(app_code_nonce) != hello.commit:
+                raise bsdp.ProtocolError("the code nonce does not match its commitment")
+            code = bsdp.sas_code(cert_fp, server_nonce, hello.nonce, hello.device_id, app_code_nonce, code_nonce)
             request = self.pairing.request(hello, code, link.address, link.transport)
             if request is None:
                 return self._reject(link, bsdp.R_BUSY, "too many pairing requests")
-            link.send(bsdp.json_message(bsdp.PAIR_WAIT, {"code": code, "timeout": int(request.expires -
-                                                                                     self.clock())}))
+            # Revealed only now that the computer already shows its code.
+            link.send(bsdp.json_message(bsdp.PAIR_WAIT, {"code": code, "sas_nonce": bsdp.b64e(code_nonce),
+                                                         "timeout": int(request.expires - self.clock())}))
             log.info("android %s: %s asks to pair (code %s)", link.address, hello.name, code)
             try:
                 while True:
@@ -565,7 +572,7 @@ class AndroidHub:
             self.failures.pop(link.address, None)
         link.device_id = hello.device_id
         welcome = {"display_id": bsdp.display_id(hello.device_id), "server_id": self.identity.server_id,
-                   "name": self.identity.name}
+                   "name": self.identity.name, "fp": self.identity.fingerprint_b64}
         addresses = self.network_addresses()
         if addresses:
             # The app remembers them: paired at home, it still finds the computer through
@@ -573,8 +580,10 @@ class AndroidHub:
             welcome["addresses"] = addresses
         if token is not None:
             welcome["token"] = bsdp.b64e(token)
-            if cert_fp:
-                welcome["fp"] = bsdp.b64e(cert_fp)
+        if previous is not None:
+            # Over the cable nothing else tells the app that this is the computer it knows.
+            welcome["proof"] = bsdp.b64e(bsdp.welcome_proof(previous, server_nonce, hello.nonce, hello.device_id,
+                                                            welcome.get("token", ""), welcome["fp"]))
         link.send(bsdp.json_message(bsdp.WELCOME, welcome))
         return True
 

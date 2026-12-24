@@ -9,6 +9,7 @@ commands. Messages it does not handle are kept in ``self.other``.
 import hashlib
 import io
 import json
+import secrets
 import socket
 import ssl
 import struct
@@ -25,7 +26,9 @@ from bsmd.displays.android.link import Link
 
 class Client:
     def __init__(self, port=None, host="127.0.0.1", device_id=None, name="Pixel Test", transport="wifi",
-                 view=(1280, 720), token=None, pinned=None, sock=None, formats=("fill", "rgb-zlib", "jpeg")):
+                 view=(1280, 720), token=None, pinned=None, sock=None, formats=("fill", "rgb-zlib", "jpeg"),
+                 legacy=False):
+        """``legacy``: an app of version 5.6.1 or older, without the commitment to its code nonce."""
         self.host, self.port = host, port
         self.device_id = device_id or str(uuid.uuid4())
         self.name = name
@@ -54,6 +57,8 @@ class Client:
         self.reader = None
         self.running = False
         self.nonce = bsdp.b64e(bytes(range(24)) if device_id == "fixed" else uuid.uuid4().bytes + b"nonce123")
+        self.legacy = legacy
+        self.code_nonce = b"" if legacy else secrets.token_bytes(32)
         self.hold_presented = False       # simulate a phone that stopped drawing
         self.link = None
 
@@ -103,6 +108,8 @@ class Client:
                 "screen": {"w": self.view[0], "h": self.view[1]}, "view": {"w": self.view[0], "h": self.view[1]},
                 "density": 420, "formats": self.formats, "touch": True, "brightness": True,
                 "transport": self.transport, "nonce": self.nonce}
+        if not self.legacy:
+            body["commit"] = bsdp.b64e(bsdp.commitment(self.code_nonce))
         body.update(extra or {})
         self.send_json(bsdp.HELLO, body)
         msg = self.recv()
@@ -130,7 +137,8 @@ class Client:
         return self._finish()
 
     def confirm_body(self):
-        return {"method": "confirm"}
+        return {"method": "confirm"} if self.legacy else {"method": "confirm",
+                                                          "reveal": bsdp.b64e(self.code_nonce)}
 
     def pair_confirm(self, timeout=10.0):
         self.send_json(bsdp.PAIR, self.confirm_body())
@@ -140,7 +148,10 @@ class Client:
             return False
         assert msg.kind == bsdp.PAIR_WAIT
         self.pair_wait = msg.json()
-        expected = bsdp.sas_code(self.cert_fp, self._server_nonce(), self._client_nonce(), self.device_id)
+        server_code_nonce = bsdp.b64d(self.pair_wait["sas_nonce"])
+        assert bsdp.b64e(bsdp.commitment(server_code_nonce)) == self.challenge["sas_commit"]
+        expected = bsdp.sas_code(self.cert_fp, self._server_nonce(), self._client_nonce(), self.device_id,
+                                 self.code_nonce, server_code_nonce)
         assert self.pair_wait["code"] == expected
         return self._finish(timeout)
 
@@ -151,6 +162,10 @@ class Client:
             return False
         assert msg.kind == bsdp.WELCOME, hex(msg.kind)
         self.welcome = msg.json()
+        if self.token is not None:            # it knows us: so must the computer
+            proof = bsdp.welcome_proof(self.token, self._server_nonce(), self._client_nonce(), self.device_id,
+                                       self.welcome.get("token", ""), self.welcome["fp"])
+            assert self.welcome["proof"] == bsdp.b64e(proof)
         if "token" in self.welcome:
             self.token = bsdp.b64d(self.welcome["token"])
         return True

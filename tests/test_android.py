@@ -120,9 +120,15 @@ def test_encode_rect_respects_the_formats_the_app_has():
 
 def test_sas_and_proofs_are_bound_to_every_input():
     fp, sn, cn, dev = b"f" * 32, b"s" * 32, b"c" * 16, "0123456789abcdef"
-    code = bsdp.sas_code(fp, sn, cn, dev)
+    an, pn = b"a" * 32, b"p" * 32
+    code = bsdp.sas_code(fp, sn, cn, dev, an, pn)
     assert len(code) == 6 and code.isdigit()
-    assert code != bsdp.sas_code(b"g" * 32, sn, cn, dev)          # another certificate (a MITM)
+    assert code != bsdp.sas_code(b"g" * 32, sn, cn, dev, an, pn)          # another certificate (a MITM)
+    assert code != bsdp.sas_code(fp, sn, cn, dev, pn, an)
+    welcome = bsdp.welcome_proof(b"k" * 32, sn, cn, dev, "new", "fp")
+    assert welcome not in (bsdp.welcome_proof(b"j" * 32, sn, cn, dev, "new", "fp"),
+                           bsdp.welcome_proof(b"k" * 32, sn, cn, dev, "newf", "p"),
+                           bsdp.auth_proof(b"k" * 32, sn, cn, dev))
     proof = bsdp.auth_proof(b"k" * 32, sn, cn, dev)
     assert proof != bsdp.auth_proof(b"k" * 32, sn, cn, dev + "0")
     assert proof != bsdp.pair_proof(b"k" * 32, sn, cn, dev)       # labels separate the two uses
@@ -132,7 +138,7 @@ def build_vectors():
     """Byte-exact vectors the Kotlin tests check (android/app/src/test)."""
     token, server_nonce, client_nonce, dev = bytes(range(32)), bytes(range(32, 64)), bytes(range(64, 80)), \
         "00112233445566778899aabbccddeeff"
-    fp = bytes(range(100, 132))
+    fp, app_code_nonce, server_code_nonce = bytes(range(100, 132)), bytes(range(140, 172)), bytes(range(180, 212))
     image = Image.new("RGB", (4, 2), (1, 2, 3))
     image.putpixel((3, 1), (250, 128, 7))
     rect = bsdp.encode_rect(image, (0, 0, 4, 2), (4, 2), "lossless")
@@ -141,7 +147,11 @@ def build_vectors():
         "client_nonce": bsdp.b64e(client_nonce), "fingerprint": bsdp.b64e(fp),
         "auth_proof": bsdp.b64e(bsdp.auth_proof(token, server_nonce, client_nonce, dev)),
         "pair_proof": bsdp.b64e(bsdp.pair_proof(token, server_nonce, client_nonce, dev)),
-        "sas": bsdp.sas_code(fp, server_nonce, client_nonce, dev),
+        "app_code_nonce": bsdp.b64e(app_code_nonce), "server_code_nonce": bsdp.b64e(server_code_nonce),
+        "commitment": bsdp.b64e(bsdp.commitment(app_code_nonce)),
+        "sas": bsdp.sas_code(fp, server_nonce, client_nonce, dev, app_code_nonce, server_code_nonce),
+        "welcome_proof": bsdp.b64e(bsdp.welcome_proof(token, server_nonce, client_nonce, dev, "",
+                                                      bsdp.b64e(fp))),
         "display_id": bsdp.display_id(dev),
         "ping": bsdp.message(bsdp.PING, bsdp.TOKEN_BODY.pack(0x01020304)).hex(),
         "touch": bsdp.touch(bsdp.TOUCH_MOVE, 513, 260, 123456789).hex(),
@@ -271,14 +281,76 @@ def test_pairing_by_confirmation(hub):
     thread.start()
     assert wait_for(lambda: made.status()["requests"])
     request = made.status()["requests"][0]
-    assert request["code"] == bsdp.sas_code(client.cert_fp, bsdp.b64d(client.challenge["nonce"]),
-                                            bsdp.b64d(client.nonce), client.device_id)
+    assert wait_for(lambda: client.pair_wait) and request["code"] == client.pair_wait["code"]
     assert request["name"] == "Pixel Test"
     made.decide(request["request"], True)
     thread.join(5)
     assert result["ok"] and client.token is not None
     assert made.status()["requests"] == []
     client.close()
+
+
+def test_code_nonces_are_revealed_only_after_both_commitments(hub):
+    """A machine in the middle that knows one side's code cannot look for a nonce that gives
+    the other side the same one: what it would try is fixed, or hidden, until too late."""
+    made = hub()
+    client = Client(made.port).connect()
+    challenge = client.hello()
+    assert "sas_nonce" not in challenge and made.status()["requests"] == []
+    client.code_nonce = secrets.token_bytes(32)              # another nonce than the committed one
+    client.send_json(bsdp.PAIR, client.confirm_body())
+    with pytest.raises(OSError):
+        client.recv()
+    assert made.status()["requests"] == [] and wait_for(lambda: made.failures["127.0.0.1"][0] == 1)
+    client.close()
+
+
+def test_old_app_is_told_to_update_before_pairing_by_code(hub):
+    made = hub()
+    client = Client(made.port, legacy=True).connect()
+    client.hello()
+    assert client.pair_confirm() is False and client.reject["reason"] == bsdp.R_VERSION
+    assert made.status()["requests"] == [] and made.status()["paired"] == []
+    client.close()
+
+
+@pytest.mark.parametrize("transport", ["wifi", "usb-accessory"])
+def test_old_app_keeps_its_pairing(tmp_path, transport):
+    """Paired by QR code with an old app, it stays paired, with the old app and the new one."""
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    made.prepare()
+
+    def connect(**kwargs):
+        pc_end, phone_end = socket.socketpair()
+        link = Link(pc_end, transport="network" if transport == "wifi" else transport, address="phone").start()
+        threading.Thread(target=made.handshake, args=(link, b""), daemon=True).start()
+        client = Client(sock=phone_end, transport=transport, **kwargs).connect()
+        client.hello()
+        return client
+    first = connect(legacy=True)
+    assert first.pair_ticket(*open_ticket(made))
+    for legacy in (True, False):
+        again = connect(legacy=legacy, device_id=first.device_id, token=first.token)
+        assert again.challenge["need"] == "auth" and again.auth()
+        assert again.welcome["fp"] == made.identity.fingerprint_b64 and "token" not in again.welcome
+        again.close()
+    first.close()
+    made.stop()
+
+
+def test_known_phone_pairs_again_and_gets_a_proof(hub):
+    """A phone that holds no pin confirms with the codes: the answer proves the old token."""
+    made = hub()
+    first = Client(made.port)
+    assert first.login(*open_ticket(made)) and "proof" not in first.welcome
+    first.close()
+    again = Client(made.port, device_id=first.device_id, token=first.token).connect()
+    assert again.hello()["need"] == "auth"
+    thread, result = ask_to_pair(made, again)                # the client checks the proof
+    made.decide(made.status()["requests"][0]["request"], True)
+    thread.join(5)
+    assert result.get("ok") and again.token != first.token
+    again.close()
 
 
 def test_pairing_by_confirmation_can_be_refused(hub):
