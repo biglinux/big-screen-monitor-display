@@ -7,6 +7,18 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 
 ## [Não lançado]
 
+- **Pareamento do celular Android por código:** o código de 6 dígitos passa a
+  impedir um intermediário na rede. **Atualize o app e o programa juntos:** com um
+  dos dois antigo, só o pareamento por código é recusado; o QR Code e os celulares
+  já pareados continuam funcionando.
+- **App Android:** reconecta pelo cabo USB sem religá-lo e, se o cabo não
+  responde, tenta a rede; diz por que não conectou; permite esquecer um computador
+  cuja identidade mudou; a imagem respeita o recorte da câmera; as opções do
+  próprio celular mudam também sem conexão; melhor uso com leitor de tela.
+- **Serviço, Android:** um aparelho na rede não consegue mais ocupar todas as
+  conexões nem a fila de pedidos de pareamento; certificado ou lista de celulares
+  danificados não impedem mais o serviço de aceitar conexões.
+
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 
 - **Pacote:** `nvidia-utils` como dependência opcional (é ele que traz a NVML,

@@ -7,7 +7,7 @@ Meus Displays › Celulares e tablets Android › **Conectar pela rede** (deslig
 interfaces. A unidade systemd só aceita endereços de loopback, privados (10/8, 172.16/12, 192.168/16),
 link-local (169.254/16) e da faixa das VPNs Tailscale/Headscale/NetBird (100.64/10, que não é roteada
 na Internet): mesmo com a porta exposta, nada da Internet pública chega ao serviço.
-Porta configurável (`android_port`). Desligado e com USB ligado, escuta só em `127.0.0.1` (adb).
+Porta configurável (`android_port`); a descoberta usa a porta seguinte (`android_port` + 1). Desligado e com USB ligado, escuta só em `127.0.0.1` (adb).
 
 O computador no cabo e o celular no Wi-Fi funcionam, desde que estejam na mesma rede IP.
 
@@ -53,10 +53,11 @@ diretamente aos endereços dos computadores já conhecidos, duas vezes em 1,5 s.
 responde `BSMD!1{json}` com nome, id, porta, impressão digital do certificado e se há pareamento
 aberto. **Sem mDNS**: o `avahi-daemon` nem sempre está ativo (inclusive na máquina de
 desenvolvimento) e a resposta UDP não depende dele. A resposta não contém segredos e é limitada a
-20/s. A impressão digital da descoberta **não** é usada para confiar: só QR Code ou código conferido.
+20/s; o app só aceita a que repete o nonce do pedido. A impressão digital da descoberta **não** é usada para confiar: só QR Code ou código conferido.
 
 Quando a descoberta falha (redes de visitantes isolam clientes, firewalls): **Adicionar pelo
-endereço** (`192.168.1.20` ou `192.168.1.20:7717`). A janela mostra o endereço e a impressão digital.
+endereço** (`192.168.1.20` ou `192.168.1.20:7717`). O broadcast vai só à UDP 7718: com outra
+`android_port`, um celular novo não acha o computador sozinho; use o QR Code ou o endereço com a porta. A janela mostra o endereço e a impressão digital.
 
 ## Pareamento
 
@@ -65,17 +66,21 @@ endereço** (`192.168.1.20` ou `192.168.1.20:7717`). A janela mostra o endereço
   renovado após cada pareamento. A câmera do sistema abre o link no app. O segredo é gerado pela
   janela e vai ao serviço só pelo spool root (`bsm-helper display-command`), nunca pelo status.
 * **Confirmação**: escolher o computador na lista; os dois lados mostram o mesmo código de 6 dígitos
-  (derivado do certificado visto pelo app e dos dois nonces); a pessoa permite na janela. Um
-  intermediário com outro certificado produz códigos diferentes, e o app aborta sozinho.
+  (derivado do certificado visto pelo app e de nonces com que os dois lados se comprometem antes de
+  revelar, ver [03](03-protocolo.md#código-de-confirmação)); a pessoa compara e permite na janela.
+  Com um intermediário os códigos são diferentes. App e computador precisam ter o compromisso: com
+  um dos dois antigo, este pareamento é recusado e a mensagem pede para atualizar; o QR Code funciona.
 
 ## Reconexão
 
 * Perda de rede, queda do serviço, suspensão do PC: o app tenta com espera crescente (1, 2, 4, 8,
   15, 30 s) e imediatamente quando o Android anuncia uma rede nova; mostra "Reconectando… (tentativa N)"
-  sobre fundo preto — **o último quadro não fica na tela como se fosse atual**.
-* Computadores conhecidos guardam até 6 endereços; o app tenta cada um.
-* Certificado diferente do fixado: não conecta ("A identidade do computador mudou"); só esquecer e
-  parear de novo resolve (reinstalação do PC).
+  e o motivo sobre fundo preto — **o último quadro não fica na tela como se fosse atual**.
+* Computadores conhecidos guardam até 8 endereços; o app tenta todos. Se outro computador
+  responde em um deles (o mesmo IP privado na rede de outra pessoa), só esse endereço é descartado.
+* Certificado diferente do fixado: não conecta ("A identidade do computador mudou"); só esquecer o
+  computador (botão na própria mensagem) e parear de novo resolve (reinstalação do PC). Vale também
+  para um link ou endereço digitado que leve a um computador já conhecido.
 * Lado do PC: a sessão do display espera o celular voltar (`DISCONNECTED`/`RETRYING`) e é removida
   depois de 45 s sem ele; as configurações do display continuam salvas.
 
@@ -83,5 +88,5 @@ endereço** (`192.168.1.20` ou `192.168.1.20:7717`). A janela mostra o endereço
 
 Se nenhum computador responde: conferir "Conectar pela rede" ligado e aplicado; liberar TCP 7717 e
 UDP 7718 no firewall do PC (para o Tailscale, veja [Acesso remoto](#acesso-remoto-tailscale)) (`firewall-cmd --add-port=7717/tcp --add-port=7718/udp`, ou `ufw allow
-7717/tcp` e `ufw allow 7718/udp`); conferir que o celular não está em rede de visitantes isolada.
+7717/tcp` e `ufw allow 7718/udp`; com outra `android_port`, essa porta em TCP e a seguinte em UDP); conferir que o celular não está em rede de visitantes isolada.
 A janela mostra em "Estado" os endereços em que o serviço está esperando.

@@ -1,6 +1,6 @@
 # 06 — Aplicativo Android
 
-`android/` — pacote `br.com.biglinux.bigscreen` (depuração: `.debug`), versão 5.5.2 (a mesma do programa no computador), **Android 5.0+**
+`android/` — pacote `br.com.biglinux.bigscreen` (depuração: `.debug`), a mesma versão do programa no computador, **Android 5.0+**
 (minSdk 21, targetSdk 36).
 
 ## Tecnologia escolhida
@@ -18,17 +18,19 @@ Desenho: `DisplayView` (View com aceleração de hardware) desenha o quadro com 
 * **Início**: logo oficial, "Como deseja conectar?" com **Wi-Fi ou rede**, **Cabo USB**, **Ler o
   código** e **Adicionar pelo endereço**; seus computadores (toque conecta, toque longo esquece);
   computadores encontrados nesta rede; Configurações; Ajuda.
-* **Display**: tela cheia imersiva (opcional), quadro escalado sem distorcer e centralizado, recortes
-  de câmera respeitados (modo padrão do sistema), orientação vinda do computador (travada ou
+* **Display**: tela cheia imersiva (opcional), quadro escalado sem distorcer e centralizado, fora do
+  recorte da câmera e, sem tela cheia, das barras do sistema; orientação vinda do computador (travada ou
   automática). Sobreposição de estado (conectando, código de pareamento, reconectando, motivo da
-  desconexão com ação: tentar de novo, parear de novo, escolher computador). Botão discreto de
+  desconexão com ação: tentar de novo, parear de novo, esquecer este computador, escolher computador). Botão discreto de
   menu que aparece ao tocar e some; **dois dedos** abrem o menu do app (menu do tema, tema anterior/
-  próximo, configurações, diagnóstico, desconectar).
-* **Configurações**: Conexão (nome do display, conectar automaticamente), Aparência (orientação,
-  tela cheia), Tela (manter ligada, burn-in, brilho pelo computador), Desempenho (perfil, qualidade,
+  próximo, configurações, diagnóstico, desconectar); com leitor de tela, a mesma ação está na imagem.
+  Sem conexão o menu traz só configurações, diagnóstico e desconectar.
+* **Configurações**: Conexão (nome do display, conectar automaticamente), Este celular (tela cheia,
+  apresentação, brilho pelo computador), Aparência (orientação), Tela (manter ligada, burn-in), Desempenho (perfil, qualidade,
   tamanho do desenho), Interação (toque, controles de mídia), Sistema (versão, licença, projeto).
   As opções do display vão ao computador como `set` (validadas lá, mesma regra das escolhas feitas
-  no toque) e só mudam conectado.
+  no toque) e só mudam conectado; as de Este celular ficam nele e mudam sempre. No Android 16+ em
+  telas grandes o sistema pode ignorar a orientação travada, e a tela avisa.
 * **Diagnóstico**: computador, conexão, tempo conectado, FPS real, quadros, decodificação, ida e
   volta, tráfego, resolução do quadro → tela, último problema, versões.
 
