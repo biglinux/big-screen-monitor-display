@@ -74,10 +74,14 @@ def drive(tmp_path, scenario, displays=None, extra=None):
                BSM_PREVIEW_ALWAYS="1", BSM_NO_TRAY_START="1", BSM_SYSFS=str(tmp_path / "sysfs"))
     os.makedirs(tmp_path / "run", mode=0o700, exist_ok=True)
     os.makedirs(tmp_path / "sysfs", exist_ok=True)       # no USB devices: the PC's own never leak in
-    proc = subprocess.run(["dbus-run-session", "--", sys.executable, os.path.join(HERE, "gui_driver.py"), APP,
-                           scenario], env=env, capture_output=True, text=True, timeout=240)
-    line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT ")), None)
-    assert line, proc.stdout[-2000:] + proc.stderr[-3000:]
+    log = tmp_path / "driver.log"
+    # A file, not a pipe: desktop portals started on this bus inherit it and outlive the driver.
+    with open(log, "wb") as output:
+        subprocess.run(["dbus-run-session", "--", sys.executable, os.path.join(HERE, "gui_driver.py"), APP, scenario],
+                       env=env, stdout=output, stderr=subprocess.STDOUT, timeout=240, check=False)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    line = next((ln for ln in text.splitlines() if ln.startswith("RESULT ")), None)
+    assert line, text[-5000:]
     result = json.loads(line[7:])
     assert result["errors"] == [], "\n".join(result["errors"])
     return result["checks"]
@@ -302,12 +306,12 @@ def test_add_android_option_opens_the_pairing_code(config_gui, monkeypatch):
 def test_kojiro_inspector_builds_on_every_supported_libadwaita(config_gui, monkeypatch, libadwaita):
     """Adw.InlineViewSwitcher only exists from libadwaita 1.7; the package asks for 1.6."""
     # Gtk.init_check() can report success without a display and the widgets then
-    # crash the whole run (segfault), so the environment is checked first.
+    # crash the whole run (segfault), so the display is checked too.
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         pytest.skip("no display for GTK")
     import kojiro_page
-    from gi.repository import Adw, Gtk
-    if not Gtk.init_check():
+    from gi.repository import Adw, Gdk, Gtk
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("no display for GTK")
 
     class Adw16:

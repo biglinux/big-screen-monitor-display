@@ -52,6 +52,13 @@ def pump(seconds):
         time.sleep(0.003)
 
 
+def pump_until(condition, timeout=10.0):
+    """Wait for work another thread finishes; the check that follows says whether it did."""
+    end = time.monotonic() + timeout
+    while not condition() and time.monotonic() < end:
+        pump(0.05)
+
+
 def applied(window):
     """Wait for Apply to finish: the settings are synced to the disk, which may be busy."""
     pump(0.2)
@@ -392,7 +399,7 @@ def run_android(window):
     check("android_state", group.state_row.get_subtitle())
     spool = os.path.join(os.path.dirname(os.environ["BSM_STATUS"]), "commands")
     group._decide("0011223344556677", True)
-    pump(1.0)
+    pump_until(lambda: glob.glob(os.path.join(spool, "*.json")))
     sent = [json.load(open(path)) for path in sorted(glob.glob(os.path.join(spool, "*.json")))]
     check("android_approve_sent", [c.get("action") for c in sent])
     for path in glob.glob(os.path.join(spool, "*.json")):

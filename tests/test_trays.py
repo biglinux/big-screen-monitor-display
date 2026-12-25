@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -285,6 +286,13 @@ def cooler(profile="deepcool_ak", alarm=False, temp=51.0, display_id="usb-1-3"):
             "capabilities": {"output": "segment"}, "device": {"model": "AK620 DIGITAL"}, "settings": {},
             "metrics": {"family": profile, "fields": {"temp": temp, "usage": 12.0}, "main": "temp",
                         "alarm": alarm, "fahrenheit": False, "missing": [], "updated": time.time()}}
+
+
+@pytest.fixture
+def socket_dir():
+    """A short path: a Unix socket's address holds 108 bytes, and pytest's directory may be longer."""
+    with tempfile.TemporaryDirectory(prefix="bsm-", dir="/tmp") as path:
+        yield path
 
 
 @pytest.fixture
@@ -659,11 +667,11 @@ def test_windows_never_overflow_horizontally(qt_env, width):
 # ------------------------------------------------------------------ configuration window integration
 
 
-def test_session_socket_show_and_quit(qt_env, monkeypatch):
+def test_session_socket_show_and_quit(qt_env, monkeypatch, socket_dir):
     """The GTK window talks to a running tray app through its socket (no Qt there)."""
     from screentray.app import ScreenTray
     from traykit import base, session
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(qt_env.path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
     qt_env.status([SCREEN])
     qt_env.settings()
     tray = make(qt_env, ScreenTray)
@@ -733,12 +741,12 @@ def test_kinds_present():
     assert session.kinds_present(None) == set()
 
 
-def test_session_commands_are_never_lost(qt_env, monkeypatch):
+def test_session_commands_are_never_lost(qt_env, monkeypatch, socket_dir):
     """Short clients (connect, write, close), servers created and dropped in a row:
     every command arrives and nothing aborts (PyQt6 aborts on an exception in a slot)."""
     import gc
     from traykit import base, session
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(qt_env.path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
     for _round in range(40):
         calls = []
         server = base.listen("bsm-test-commands", lambda c=calls: c.append("show"),
@@ -754,12 +762,12 @@ def test_session_commands_are_never_lost(qt_env, monkeypatch):
         gc.collect()
 
 
-def test_session_split_commands_are_kept(qt_env, monkeypatch):
+def test_session_split_commands_are_kept(qt_env, monkeypatch, socket_dir):
     """A command split across reads ("qu" + "it") still runs; the hang-up ends the last word."""
     import socket as sockets
     from screentray.app import ScreenTray
     from traykit import base, session
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(qt_env.path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
     qt_env.status([SCREEN])
     qt_env.settings()
     tray = make(qt_env, ScreenTray)
