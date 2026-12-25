@@ -253,6 +253,30 @@ def test_driver_refuses_unknown_client():
     assert error.value.kind == PROTOCOL
 
 
+@pytest.mark.parametrize("width,height", [(4097, 480), (65535, 65535), (800, 63)])
+def test_impossible_panel_size_is_refused(width, height):
+    class Giant(EmulatedDevice):
+        def _reply(self, kind, payload):
+            if kind == fsp.HELLO_ACK:
+                payload = payload[:2] + struct.pack("<HH", width, height) + payload[6:]
+            super()._reply(kind, payload)
+    panel = EmulatedPanel(Giant())
+    with pytest.raises(DisplayError) as error:
+        panel.open()
+    assert error.value.kind == PROTOCOL and panel.hello is None
+
+
+def test_short_touch_ends_the_link():
+    panel = EmulatedPanel()
+    panel.open()
+    panel.device._reply(fsp.TOUCH, bytes(5))
+    assert wait(lambda: panel._error is not None)
+    with pytest.raises(DisplayError) as error:
+        panel.present(busy_image(4))
+    assert error.value.kind == PROTOCOL
+    panel.close()
+
+
 def test_unplug_is_reported_as_disconnected():
     panel = EmulatedPanel()
     panel.open()
@@ -644,6 +668,36 @@ def test_credits_let_large_frames_through():
     panel.present(image)
     assert np.array_equal(panel.device.fb, frames.image_to_rgb565(image, "<"))
     assert panel._credited == panel._sent
+    panel.close()
+
+
+def test_credit_of_the_damaged_frame_does_not_reopen_the_window():
+    """A CREDIT sent before the device handled the repair HELLO counts from the old one."""
+    class LateCredit(EmulatedDevice):
+        def _handle_one(self, msg):
+            if msg.kind == fsp.HELLO:
+                self._reply(fsp.CREDIT, struct.pack("<I", 500_000_000))
+            super()._handle_one(msg)
+    panel = EmulatedPanel(LateCredit())
+    panel.open()
+    panel.device.withhold_credit = True
+    panel.PRESENT_TIMEOUT = 0.3
+    panel._resync()
+    panel._send(fsp.RECT, bytes(panel.WINDOW))
+    with pytest.raises(DisplayError) as error:
+        panel._send(fsp.RECT, bytes(1024))
+    assert error.value.kind == TIMEOUT
+    panel.close()
+
+
+def test_credit_counter_wraps_at_32_bits():
+    panel = EmulatedPanel()
+    panel.open()
+    panel._sent = panel._credited = panel.device.consumed = 2 ** 32 - 1000
+    panel.PRESENT_TIMEOUT = 0.5
+    panel.present(busy_image(5))
+    panel.present(busy_image(6))
+    assert panel._sent > 2 ** 32 and "resyncs" not in panel.stats
     panel.close()
 
 

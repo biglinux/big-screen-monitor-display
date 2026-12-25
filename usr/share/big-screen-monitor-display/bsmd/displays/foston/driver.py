@@ -49,6 +49,7 @@ class FostonDisplay(RasterDriver):
     # beyond ~1 KB when nobody reads, which is why the client drains it in a
     # dedicated thread and the host never runs ahead of it.
     WINDOW = 32 * 1024                # measured on the FS-707DC: most stable in the sweep; 256 KiB lost data
+    MAX_SIDE = 4096                   # pixels a client may announce per side
     MAX_RAW = 16 * 1024               # raw bytes per RECT message before compression
     HELLO_ATTEMPTS = 2
 
@@ -93,10 +94,13 @@ class FostonDisplay(RasterDriver):
                 self._sent += len(data)
             return len(data)
 
+    def _in_flight(self):
+        return (self._sent - self._credited) & 0xFFFFFFFF        # the device counts in 32 bits
+
     def _wait_window(self, size):
         deadline = self.clock() + self.PRESENT_TIMEOUT
         with self._cond:
-            while self._sent - self._credited > 0 and self._sent - self._credited + size > self.WINDOW:
+            while self._in_flight() > 0 and self._in_flight() + size > self.WINDOW:
                 if self._error is not None:
                     raise self._error
                 remaining = deadline - self.clock()
@@ -123,8 +127,12 @@ class FostonDisplay(RasterDriver):
             if not data:
                 continue
             now = self.clock()
-            for msg in parser.feed(data):
-                self._dispatch(msg, now)
+            try:
+                for msg in parser.feed(data):
+                    self._dispatch(msg, now)
+            except Exception as error:  # noqa: BLE001 - a message no client sends ends the link
+                self._fail(DisplayError(PROTOCOL, "invalid message from the device", error))
+                return
 
     def _dispatch(self, msg, now):
         if msg.kind == fsp.TOUCH:
@@ -153,6 +161,9 @@ class FostonDisplay(RasterDriver):
         if msg.kind == fsp.NAK:
             self.stats["naks"] += 1
         with self._cond:
+            if msg.kind == fsp.HELLO_ACK:
+                # Only now does the device count from zero: a CREDIT it sent before is not of this count.
+                self._credited = 0
             self._replies[msg.kind] = msg
             self._cond.notify_all()
 
@@ -225,7 +236,8 @@ class FostonDisplay(RasterDriver):
             self.close()
             raise DisplayError(PROTOCOL, f"bsmd-ce client {ack.strings.get('client', '?')} is too old: "
                                          "copy the bsmd-ce.exe of this version to the device")
-        if ack.protocol != fsp.VERSION or ack.width < 64 or ack.height < 64 or ack.bpp != 16:
+        if ack.protocol != fsp.VERSION or ack.bpp != 16 or \
+                not (64 <= ack.width <= self.MAX_SIDE and 64 <= ack.height <= self.MAX_SIDE):
             self.close()
             raise DisplayError(PROTOCOL, f"unsupported client: protocol {ack.protocol}, "
                                          f"{ack.width}x{ack.height}x{ack.bpp}")
