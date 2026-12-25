@@ -19,7 +19,7 @@ APP, SCENARIO = sys.argv[1], sys.argv[2]
 sys.path.insert(0, APP)
 
 import config_gui  # noqa: E402
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from bsmd import settings  # noqa: E402
 from bsmd.displays import discovery  # noqa: E402
@@ -97,6 +97,11 @@ def widgets(root):
 def row(root, title):
     """The preferences row called ``title``."""
     return next(w for w in widgets(root) if isinstance(w, Adw.PreferencesRow) and w.get_title() == title)
+
+
+def press(root, label):
+    """Click the button called ``label`` below ``root``."""
+    next(w for w in widgets(root) if isinstance(w, Gtk.Button) and w.get_label() == label).emit("clicked")
 
 
 def choice(combo):
@@ -612,9 +617,53 @@ def run_smartmonitor(window):
     window.close()
 
 
-SCENARIOS = {"smartmonitor": run_smartmonitor, "main": run_main, "stopped": run_stopped, "narrow": run_narrow, "deepcool": run_deepcool,
-             "android": run_android, "empty": run_empty, "shared_file": run_shared_file, "damaged": run_damaged,
-             "unreadable": run_unreadable}
+def run_closing(window):
+    """Closing with changes asks first; only a save that worked closes the window."""
+    pump(1.0)
+    window._set("std_scheme", "nord")
+    window.close()
+    pump(0.5)
+    dialog = window.get_visible_dialog()
+    check("asks", isinstance(dialog, Adw.AlertDialog) and not window._closed)
+    check("default", dialog.get_default_response())
+    dialog.close()                                     # what Escape does
+    pump(0.5)
+    check("escape_keeps", not window._closed and window.values["std_scheme"] == "nord")
+    window.close()
+    pump(0.3)
+    window.close()                                     # again, with the question on screen
+    pump(0.5)
+    check("second_close_cancels", not window._closed and window.get_visible_dialog() is None)
+
+    save = config_gui.save_changes
+    config_gui.save_changes = lambda *args: (False, "refused by the test")
+    window.close()
+    pump(0.3)
+    press(window.get_visible_dialog(), "Apply")
+    applied(window)
+    check("refused_save_keeps", not window._closed and window.values["std_scheme"] == "nord")
+    window.get_visible_dialog().close()                # the error
+    pump(0.5)
+    config_gui.save_changes = save
+    window.close()
+    pump(0.3)
+    press(window.get_visible_dialog(), "Apply")
+    pump_until(lambda: window._closed, 20)
+    check("saved_and_closed", window._closed and saved_value("std_scheme") == "nord")
+
+
+def run_discarding(window):
+    pump(1.0)
+    window._set("std_scheme", "nord")
+    window.close()
+    pump(0.5)
+    press(window.get_visible_dialog(), "Discard")
+    pump(0.5)
+    check("closed", window._closed and saved_value("std_scheme") == settings.defaults()["std_scheme"])
+
+
+SCENARIOS = {name.removeprefix("run_"): function for name, function in list(globals().items())
+             if name.startswith("run_")}
 original = config_gui.ConfigWindow.__init__
 
 

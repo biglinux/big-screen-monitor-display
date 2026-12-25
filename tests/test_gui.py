@@ -164,6 +164,19 @@ def test_smartmonitor_page_shows_its_own_values(tmp_path):
 
 
 @needs_gui
+def test_closing_with_changes_asks(tmp_path):
+    checks = drive(tmp_path, "closing", [simulated("simulated", (480, 320))])
+    for name in ("asks", "escape_keeps", "second_close_cancels", "refused_save_keeps", "saved_and_closed"):
+        assert checks[name] is True, name
+    assert checks["default"] == "cancel"
+
+
+@needs_gui
+def test_closing_discards_when_told(tmp_path):
+    assert drive(tmp_path, "discarding", [simulated("simulated", (480, 320))])["closed"] is True
+
+
+@needs_gui
 def test_first_use_without_displays(tmp_path):
     checks = drive(tmp_path, "empty", [])
     assert checks["empty_visible"] is True

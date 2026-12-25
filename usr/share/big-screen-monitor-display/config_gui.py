@@ -260,6 +260,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self._previews = []
         self._banners = {}
         self._closed = False
+        self._close_after_apply = False
         self.welcome_dismissed = False
         self.current_section = None
         self.sections = {}
@@ -1068,6 +1069,7 @@ class ConfigWindow(Adw.ApplicationWindow):
 
     def _applied(self, ok, message, values, restored):
         self.apply_spinner.set_visible(False)
+        closing, self._close_after_apply = self._close_after_apply, False
         if ok:
             theme_changed = values.get("theme") != self.saved.get("theme")
             self._reread(values)
@@ -1083,6 +1085,8 @@ class ConfigWindow(Adw.ApplicationWindow):
                 self.toast(_("Some values were corrected: {details}").format(details=message))
             if values.get("ui_sound_feedback"):
                 play_success_sound()
+            if closing:
+                self.close()
         else:
             self._replace_all = self._replace_all or restored
             self._refresh_dirty()
@@ -1371,7 +1375,42 @@ class ConfigWindow(Adw.ApplicationWindow):
                 GLib.idle_add(self._error, _("Could not save the report"), str(error))
         threading.Thread(target=worker, daemon=True).start()
 
+    def _ask_to_close(self):
+        """Keep the window open for what would be lost: True while the person or Apply decides."""
+        if self.apply_spinner.get_visible():
+            self._close_after_apply = True
+            return True
+        changes = len(settings.changes(self.saved, self.values))
+        if not changes:
+            return False
+        dialog = Adw.AlertDialog(
+            heading=_("Apply the changes before closing?"),
+            body=ngettext("{count} change was not applied and will be lost if you discard it.",
+                          "{count} changes were not applied and will be lost if you discard them.",
+                          changes).format(count=changes))
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("discard", _("Discard"))
+        dialog.add_response("apply", _("Apply"))
+        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_response_enabled("apply", not self._unreadable)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", self._close_answered)
+        dialog.present(self)
+        return True
+
+    def _close_answered(self, _dialog, answer):
+        if answer == "discard":
+            self._replace_all = False
+            self.values = copy.deepcopy(self.saved)
+            self.close()
+        elif answer == "apply":
+            self._close_after_apply = self._apply()
+
     def _on_close(self, *_args):
+        if self._ask_to_close():
+            return True
         self._closed = True
         GLib.source_remove(self._status_source)
         for entry in self._previews:
