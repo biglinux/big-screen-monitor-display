@@ -552,14 +552,23 @@ class AndroidHub:
             "sas_commit": bsdp.b64e(bsdp.commitment(code_nonce))}))
         msg = self._next(link, inbox, HANDSHAKE_TIMEOUT, {bsdp.AUTH, bsdp.PAIR})
         body = msg.json()
-        previous = self.store.token(hello.device_id)   # None too when it was removed meanwhile
+        paired = self.store.get(hello.device_id)       # again: it may have been removed meanwhile
+        previous = bsdp.b64d(paired["token"], 64) if paired else None
         token = None
+        bound = False                     # the app proved which channel it is on
         if msg.kind == bsdp.AUTH:
             if previous is None:
                 self.counters["auth_failed"] += 1
                 return self._reject(link, bsdp.R_UNKNOWN, "this device is not paired with the computer")
             expected = bsdp.auth_proof(previous, server_nonce, hello.nonce, hello.device_id)
-            if not hmac.compare_digest(expected, bsdp.b64d(body.get("proof"), 64)):
+            ok = hmac.compare_digest(expected, bsdp.b64d(body.get("proof"), 64))
+            bound = "channel" in body
+            if bound:
+                expected = bsdp.channel_proof(previous, server_nonce, hello.nonce, hello.device_id, cert_fp)
+                ok = hmac.compare_digest(expected, bsdp.b64d(body["channel"], 64)) and ok
+            elif paired.get("channel_proof"):
+                ok = False                # its app always sends one: somebody took it out
+            if not ok:
                 self.counters["auth_failed"] += 1
                 return self._reject(link, bsdp.R_AUTH)
         elif body.get("method") == "ticket":
@@ -609,7 +618,8 @@ class AndroidHub:
         if token is not None:
             self.counters["paired"] += 1
             log.info("android %s: %s paired", link.address, hello.name)
-        self.store.seen(hello.device_id, link.transport, hello.name, usb=getattr(link, "usb_hash", None))
+        self.store.seen(hello.device_id, link.transport, hello.name, usb=getattr(link, "usb_hash", None),
+                        channel_proof=bound)
         with self.lock:
             self.failures.pop(link.address, None)
         link.device_id = hello.device_id

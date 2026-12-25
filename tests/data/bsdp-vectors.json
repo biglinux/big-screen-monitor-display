@@ -2,6 +2,8 @@
  "app_code_nonce": "jI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqs",
  "auth_proof": "87lmKZ-xZRhtpnR8bobQTe0uAdBAqryw8et6v8PjgaA",
  "brightness": "425301520000000137",
+ "channel_proof": "PBHGC6Lwxy-S8yxDf4oT7mYnb9cwz36PC3BgBWNpqVE",
+ "channel_proof_cable": "Rn7737BENNWdIfYnTr0b2GpaQwrKHlw-xsxa8ES5Kmo",
  "client_nonce": "QEFCQ0RFRkdISUpLTE1OTw",
  "commitment": "IyGHEWNtgTkbBUdvG1daYSq8UfntQLGej5UsezMQoxM",
  "device_id": "00112233445566778899aabbccddeeff",

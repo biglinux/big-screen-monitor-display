@@ -134,6 +134,8 @@ def test_sas_and_proofs_are_bound_to_every_input():
     proof = bsdp.auth_proof(b"k" * 32, sn, cn, dev)
     assert proof != bsdp.auth_proof(b"k" * 32, sn, cn, dev + "0")
     assert proof != bsdp.pair_proof(b"k" * 32, sn, cn, dev)       # labels separate the two uses
+    channels = {bsdp.channel_proof(b"k" * 32, sn, cn, dev, seen) for seen in (b"", fp, b"g" * 32)}
+    assert len(channels) == 3 and proof not in channels
 
 
 def build_vectors():
@@ -148,6 +150,8 @@ def build_vectors():
         "device_id": dev, "token": bsdp.b64e(token), "server_nonce": bsdp.b64e(server_nonce),
         "client_nonce": bsdp.b64e(client_nonce), "fingerprint": bsdp.b64e(fp),
         "auth_proof": bsdp.b64e(bsdp.auth_proof(token, server_nonce, client_nonce, dev)),
+        "channel_proof": bsdp.b64e(bsdp.channel_proof(token, server_nonce, client_nonce, dev, fp)),
+        "channel_proof_cable": bsdp.b64e(bsdp.channel_proof(token, server_nonce, client_nonce, dev, b"")),
         "pair_proof": bsdp.b64e(bsdp.pair_proof(token, server_nonce, client_nonce, dev)),
         "app_code_nonce": bsdp.b64e(app_code_nonce), "server_code_nonce": bsdp.b64e(server_code_nonce),
         "commitment": bsdp.b64e(bsdp.commitment(app_code_nonce)),
@@ -584,6 +588,54 @@ def test_pairing_removed_during_the_handshake(hub, caplog):
         assert again.auth() is False and again.reject["reason"] == bsdp.R_UNKNOWN
     assert not caplog.records
     again.close()
+
+
+def relay_from_the_cable(made, app, legacy=False):
+    """What a hostile USB host does: the phone answers it on the cable, it answers the computer's
+    network door with that. Returns the client that stands at the door."""
+    door = Client(made.port, device_id=app.device_id, legacy=legacy).connect()
+    door.nonce = app.nonce
+    door.code_nonce = app.code_nonce
+    app.challenge = door.hello()                      # passed on as it came
+    body = app.auth_body()                            # app.cert_fp is empty: no TLS on the cable
+    if legacy:
+        body.pop("channel", None)
+    door.send_json(bsdp.AUTH, body)
+    door._finish()
+    return door
+
+
+def test_answers_of_a_phone_on_the_cable_are_useless_on_the_network(hub, tmp_path):
+    made = hub()
+    phone = Client(made.port)
+    assert phone.login(*open_ticket(made))
+    phone.close()
+    for stripped in (False, True):                    # with the proof of the channel, or without it
+        on_cable = Client(device_id=phone.device_id, token=phone.token, sock=object())
+        door = relay_from_the_cable(made, on_cable, legacy=stripped)
+        assert door.welcome is None and door.reject["reason"] == bsdp.R_AUTH, stripped
+        door.close()
+    honest = Client(made.port, device_id=phone.device_id, token=phone.token, pinned=phone.cert_fp)
+    assert honest.login()
+    honest.close()
+
+
+def test_an_updated_app_is_held_to_the_proof_of_the_channel(hub):
+    """An old app keeps its pairing; from the first time it sends the proof, it always must."""
+    made = hub()
+    old = Client(made.port, legacy=True)
+    assert old.login(*open_ticket(made))
+    old.close()
+
+    def login(legacy):
+        client = Client(made.port, device_id=old.device_id, token=old.token, legacy=legacy)
+        ok = client.login()
+        client.close()
+        return ok
+    assert login(legacy=True) and login(legacy=True) and login(legacy=False)
+    made.stop()
+    made = hub()                                      # remembered across a restart
+    assert login(legacy=True) is False and login(legacy=False)
 
 
 def ask_to_pair(made, client):

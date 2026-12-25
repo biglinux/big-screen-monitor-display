@@ -15,7 +15,7 @@ a UTF-8 JSON object; frames, touches and acknowledgements are binary.
 Session
     app -> HELLO (who it is, screen, formats, client nonce, commitment to its code nonce)
     pc  -> CHALLENGE (server id/name, server nonce, "auth" or "pair", commitment to its code nonce)
-    app -> AUTH (HMAC of the device token)       - known device
+    app -> AUTH (HMACs of the device token, one of them over this channel)  - known device
            PAIR (ticket from the QR code, or "confirm" with the app's code nonce: a
            code shown on both screens and approved on the computer)
     pc  -> PAIR_WAIT (the computer's code nonce and the code, while the computer decides)
@@ -70,6 +70,7 @@ R_VERSION, R_UNKNOWN, R_AUTH, R_DENIED, R_EXPIRED, R_BUSY, R_RATE, R_REVOKED, R_
     "disabled", "replaced")
 
 AUTH_LABEL = b"bsmd-auth-v1"
+CHANNEL_LABEL = b"bsmd-channel-v1"
 PAIR_LABEL = b"bsmd-pair-v1"
 COMMIT_LABEL = b"bsmd-commit-v1"
 SAS_LABEL = b"bsmd-sas-v2"
@@ -295,6 +296,12 @@ def _mac(key, label, *parts):
 
 def auth_proof(token, server_nonce, client_nonce, dev_id):
     return _mac(token, AUTH_LABEL, server_nonce, client_nonce, dev_id)
+
+
+def channel_proof(token, server_nonce, client_nonce, dev_id, cert_fingerprint):
+    """Sent beside :func:`auth_proof`: covers the certificate the app sees, empty on the USB
+    cable, so whoever the phone is plugged into cannot use its answer on the network."""
+    return _mac(token, CHANNEL_LABEL, server_nonce, client_nonce, dev_id, cert_fingerprint)
 
 
 def pair_proof(secret, server_nonce, client_nonce, dev_id):

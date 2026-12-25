@@ -7,7 +7,8 @@ Everything lives in the service's private state directory
   with ``openssl``; apps pin its SHA-256 at pairing time;
 * ``server.json`` - random server id (stable across restarts, no hardware id);
 * ``paired.json`` - one entry per device: a 256-bit token (the HMAC key of
-  its challenge-response), names and when/how it was last seen.
+  its challenge-response), whether its app proves the channel too, names and
+  when/how it was last seen.
 
 Pairing tickets (QR code) and confirmation requests are kept in memory only:
 a restart cancels them.
@@ -218,11 +219,14 @@ class DeviceStore:
             self.devices[hello.device_id] = {
                 "display_id": bsdp.display_id(hello.device_id), "token": bsdp.b64e(token),
                 "name": hello.name, "model": hello.model, "manufacturer": hello.manufacturer,
-                "paired_at": now, "last_seen": now, "last_transport": hello.transport}
+                "paired_at": now, "last_seen": now, "last_transport": hello.transport,
+                # The commitment and the proof of the channel came in the same version of the app.
+                "channel_proof": bool(hello.commit)}
             self._save()
         return token
 
-    def seen(self, dev_id, transport, name=None, usb=None):
+    def seen(self, dev_id, transport, name=None, usb=None, channel_proof=False):
+        """``channel_proof``: the app sent one, so from now on it always must."""
         with self.lock:
             entry = self.devices.get(dev_id)
             if entry is None:
@@ -231,6 +235,8 @@ class DeviceStore:
             entry["last_transport"] = transport
             if name:
                 entry["name"] = name
+            if channel_proof:
+                entry["channel_proof"] = True
             if usb:
                 entry["usb"] = usb          # hash of the USB serial (aoa.serial_hash): replug -> display again
             self._save()

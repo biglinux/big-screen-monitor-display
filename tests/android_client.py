@@ -28,7 +28,8 @@ class Client:
     def __init__(self, port=None, host="127.0.0.1", device_id=None, name="Pixel Test", transport="wifi",
                  view=(1280, 720), token=None, pinned=None, sock=None, formats=("fill", "rgb-zlib", "jpeg"),
                  legacy=False):
-        """``legacy``: an app of version 5.6.1 or older, without the commitment to its code nonce."""
+        """``legacy``: an app of version 5.6.1 or older, without the commitment to its code nonce
+        and without the proof of the channel."""
         self.host, self.port = host, port
         self.device_id = device_id or str(uuid.uuid4())
         self.name = name
@@ -126,9 +127,16 @@ class Client:
     def _client_nonce(self):
         return bsdp.b64d(self.nonce)
 
+    def auth_body(self):
+        """AUTH for the channel this phone sees: its certificate, or none on the cable."""
+        parts = self.token, self._server_nonce(), self._client_nonce(), self.device_id
+        body = {"proof": bsdp.b64e(bsdp.auth_proof(*parts))}
+        if not self.legacy:
+            body["channel"] = bsdp.b64e(bsdp.channel_proof(*parts, self.cert_fp))
+        return body
+
     def auth(self):
-        proof = bsdp.auth_proof(self.token, self._server_nonce(), self._client_nonce(), self.device_id)
-        self.send_json(bsdp.AUTH, {"proof": bsdp.b64e(proof)})
+        self.send_json(bsdp.AUTH, self.auth_body())
         return self._finish()
 
     def pair_ticket(self, ticket, secret):
