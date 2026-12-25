@@ -55,6 +55,15 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **SmartMonitor, player de música:** a posição da música, o volume, o mudo e o botão
   de tocar ou pausar se movem no painel nas 15 aparências; antes algumas ficavam
   paradas no momento em que o tema foi gravado.
+- **FOSTON FS-707DC:** depois de reparar um quadro danificado o envio volta a
+  respeitar o ritmo do navegador (podia danificar o quadro de novo e derrubar a
+  sessão), e o painel não congela mais 5 s a cada 4 GB enviados.
+- **WeAct 3.5":** a temperatura e a umidade da sala não mostram mais leituras
+  impossíveis, e somem quando o painel para de enviá-las.
+- **Coolers DeepCool:** um cooler LS sem nenhum valor disponível mostra 0 e avisa na
+  janela, em vez de manter a última temperatura como se fosse atual.
+- **AX206:** depois de um comando sem resposta, o display não fica mais lendo a
+  resposta do comando anterior até ser reaberto.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 

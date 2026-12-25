@@ -15,7 +15,7 @@ import pytest
 
 from bsmd import health, runtime, settings, telemetry
 from bsmd.displays import discovery, registry
-from bsmd.displays.base import DISCONNECTED, PERMISSION, TELEMETRY, DisplayError
+from bsmd.displays.base import DISCONNECTED, PERMISSION, TELEMETRY, TIMEOUT, DisplayError
 from bsmd.displays.deepcool import conflicts, drivers, hid, metrics, models, protocols
 from bsmd.displays.discovery import UsbDevice
 
@@ -387,6 +387,27 @@ def test_hid_write_errors_map_to_recovery_kinds(fake_hidraw, monkeypatch):
     with pytest.raises(DisplayError) as error:
         driver.present(metrics.build_frame(driver.family, {}, metrics.gather(stats(0.0), 0.0), 0.0))
     assert error.value.kind == DISCONNECTED
+
+    def stuck(fd, data):
+        raise OSError(errno.ETIMEDOUT, "Connection timed out")
+    monkeypatch.setattr(hid.os, "write", stuck)
+    with pytest.raises(DisplayError) as error:
+        driver.hid.write(bytes(64))
+    assert error.value.kind == TIMEOUT
+    driver.close()
+
+
+def test_a_cooler_without_any_value_gets_zero(fake_hidraw):
+    """It keeps the last number it received: an old temperature would look current."""
+    fake_hidraw.pid = 0x0006
+    driver = drivers.DeepCoolHid(FAMILY["deepcool_ls"], 0x0006, str(fake_hidraw.path), "", "1-2")
+    driver.open()
+    init = len(packets(fake_hidraw.path))
+    values = metrics.gather(stats(0.0, cpu_temp_at=-60.0, cpu_power_w=None), 0.0)
+    frame = metrics.build_frame(driver.family, {}, values, 0.0)
+    driver.present(frame)
+    assert frame.missing == (frame.main,)
+    assert list(packets(fake_hidraw.path)[init][3:6]) == [0, 0, 0]
     driver.close()
 
 

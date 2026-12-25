@@ -4,7 +4,8 @@
 Linux hidraw backend (which the reference projects use): byte 0 is the
 report id. Before anything is written, the node's identity is checked with
 HIDIOCGRAWINFO, so a node number reused by another device after a replug is
-never written to. Writes are non-blocking with a timeout.
+never written to. The kernel holds a write for up to 5 s when the device takes no
+data, even on a non-blocking descriptor.
 """
 
 import errno
@@ -32,6 +33,8 @@ def _error(error, what):
         return DisplayError(BUSY, f"{what}: device busy", error)
     if code in (errno.ENODEV, errno.ESHUTDOWN, errno.EIO):
         return DisplayError(DISCONNECTED, f"{what}: device gone", error)
+    if code == errno.ETIMEDOUT:
+        return DisplayError(TIMEOUT, f"{what}: the device took no data", error)
     return DisplayError(IO, f"{what}: {error}", error)
 
 
