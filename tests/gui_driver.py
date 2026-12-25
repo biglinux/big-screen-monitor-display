@@ -8,6 +8,7 @@ GSettings and private XDG directories. Never touches the desktop or /etc.
 """
 
 import copy
+import errno
 import json
 import os
 import sys
@@ -514,6 +515,13 @@ def run_unreadable(window):
     path = os.environ["BSM_CONFIG"]
     settings.save(dict(settings.defaults(), theme="planet"), path)
     until(lambda: window.values["theme"] == "planet")
+
+    def open_as_the_person(file, *args, **kwargs):       # the tests may run as root, which opens any file
+        if file == path and not os.stat(path).st_mode & 0o777:
+            raise PermissionError(errno.EACCES, "refused by the test", path)
+        return open(file, *args, **kwargs)
+
+    settings.open = open_as_the_person
     window._set("std_scheme", "nord")
     os.chmod(path, 0)
     check("banner_shown", until(window.damage_banner.get_revealed))

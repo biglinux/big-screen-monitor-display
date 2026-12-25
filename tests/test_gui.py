@@ -179,12 +179,11 @@ def test_damaged_settings_offer_the_good_copy(tmp_path):
 
 
 @needs_gui
-@pytest.mark.skipif(os.geteuid() == 0, reason="root opens any file")
 def test_unreadable_settings_are_not_replaced(tmp_path):
     checks = drive(tmp_path, "unreadable", [simulated("simulated", (480, 320))])
     for name in ("banner_shown", "apply_closed", "file_untouched", "banner_gone", "apply_open"):
         assert checks[name] is True, name
-    assert "Permission denied" in checks["banner_title"] and checks["banner_button"] == ""
+    assert "refused by the test" in checks["banner_title"] and checks["banner_button"] == ""
     assert checks["values_kept"] == ["planet", "nord"]
 
 

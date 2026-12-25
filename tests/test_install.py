@@ -163,12 +163,14 @@ def test_upgrade_removes_files_no_longer_shipped(tmp_path):
     assert (dest / "usr/bin/big-screen-monitor-tray").exists()
 
 
-@pytest.mark.skipif(shutil.which("msgfmt") is None, reason="needs gettext")
 def test_upgrade_without_gettext_keeps_the_translations(tmp_path):
     dest = tmp_path / "root"
     run(INSTALL, "--destdir", str(dest))
     catalog = dest / "usr/share/locale/pt/LC_MESSAGES/big-screen-monitor-display.mo"
-    assert catalog.exists()
+    catalog.parent.mkdir(parents=True, exist_ok=True)
+    catalog.write_bytes(b"compiled by the previous install")
+    with open(dest / MANIFEST, "a") as handle:
+        handle.write("/usr/share/locale/pt/LC_MESSAGES/big-screen-monitor-display.mo\n")
     tools = tmp_path / "bin"
     tools.mkdir()
     for folder in os.environ["PATH"].split(":"):
@@ -251,13 +253,14 @@ def test_bytecode_is_installed(tmp_path):
                             "/usr/share/big-screen-monitor-display/bsmd/settings.py")
 
 
-@pytest.mark.skipif(shutil.which("msgfmt") is None, reason="needs gettext")
 def test_package_holds_the_bytecode(tmp_path):
     pkgdir = tmp_path / "pkg"
     pkgdir.mkdir()
     recipe = os.path.join(ROOT, "pkgbuild")
+    tools = stubs(tmp_path / "bin", msgfmt='while [ "$1" != -o ]; do shift; done; : > "$2"')
     subprocess.run(["bash", "-ec", "source PKGBUILD; package"], cwd=recipe, check=True, capture_output=True,
-                   timeout=120, env=dict(os.environ, pkgdir=str(pkgdir), srcdir=str(tmp_path), startdir=recipe))
+                   timeout=120, env=dict(os.environ, pkgdir=str(pkgdir), srcdir=str(tmp_path), startdir=recipe,
+                                         PATH=f"{tools}:{os.environ['PATH']}"))
     loads_without_compiling(pkgdir / "usr/share/big-screen-monitor-display",
                             "/usr/share/big-screen-monitor-display/bsmd/settings.py")
 

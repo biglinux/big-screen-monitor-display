@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import subprocess
@@ -214,16 +215,27 @@ def test_file_that_cannot_be_opened_is_not_replaced(tmp_path, monkeypatch):
     assert path.read_text() == good and not (tmp_path / "s.json.damaged").exists()
 
 
-def test_store_reads_again_after_a_permission_change(tmp_path):
+def test_store_reads_again_after_a_permission_change(tmp_path, monkeypatch):
     path = tmp_path / "s.json"
     settings.save({"brightness": 30}, str(path))
     store = settings.SettingsStore(str(path))
-    os.chmod(path, 0)
-    if os.access(path, os.R_OK):
-        pytest.skip("this account reads any file")
-    store.refresh()
-    assert any("Permission" in problem for problem in store.problems)
-    os.chmod(path, 0o644)
+    real_open = open
+
+    def open_as_the_service(file, *args, **kwargs):      # the tests may run as root, which opens any file
+        if not os.stat(file).st_mode & 0o777:
+            raise PermissionError(errno.EACCES, "refused", file)
+        return real_open(file, *args, **kwargs)
+
+    def chmod(mode):
+        before = os.stat(path).st_ctime_ns
+        while os.stat(path).st_ctime_ns == before:       # the kernel stamps the change with a coarse clock
+            os.chmod(path, mode)
+
+    monkeypatch.setattr(settings, "open", open_as_the_service, raising=False)
+    chmod(0)
+    assert store.refresh() == set() and any("refused" in problem for problem in store.problems)
+    assert store.get()["brightness"] == 30
+    chmod(0o644)
     assert store.refresh() == set() and not store.problems
 
 
