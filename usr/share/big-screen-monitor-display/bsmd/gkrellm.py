@@ -331,12 +331,15 @@ def _cores_draw(cv, x, y, w, stats, s):
     cores = stats.get("cpu_cores_percent") or []
     x0, x1 = x + cv.pad, x + w - cv.pad
     h = cv.line * 2
-    width = (x1 - x0) / max(1, len(cores))
-    for index, value in enumerate(cores):
-        bx = x0 + index * width
-        cv.d.rectangle((bx + 1, y, bx + width - 1, y + h), fill=cv.c["chart_bottom"], outline=cv.c["bevel_lo"])
+    # A bar and its gap take 3 px: when the cores do not fit, each bar is the busiest of a group.
+    count, bars = len(cores), max(1, min(len(cores), (x1 - x0) // 3))
+    for index in range(bars):
+        left = x0 + (x1 - x0) * index // bars + 1
+        right = x0 + (x1 - x0) * (index + 1) // bars - 1
+        value = max(cores[count * index // bars:count * (index + 1) // bars])
+        cv.d.rectangle((left, y, right, y + h), fill=cv.c["chart_bottom"], outline=cv.c["bevel_lo"])
         top = y + h - h * min(1.0, value / 100)
-        cv.d.rectangle((bx + 1, top, bx + width - 1, y + h), fill=cv.c["accent"])
+        cv.d.rectangle((left, top, right, y + h), fill=cv.c["accent"])
     peak = max(cores) if cores else 0
     cores_text = ngettext("{count} core", "{count} cores", len(cores)).format(count=len(cores))
     cv.pair(x, y + h + 1, w, cores_text, _("max {value:.0f}%").format(value=peak),

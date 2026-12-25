@@ -83,6 +83,14 @@ def test_gkrellm_meters_at_zero_percent(monkeypatch):
         render("gkrellm", size)
 
 
+@pytest.mark.parametrize("columns", ["auto", "4"])
+def test_gkrellm_draws_any_number_of_cores(monkeypatch, columns):
+    for cores in (1, 16, 64, 96, 192, 512):
+        monkeypatch.setitem(telemetry.SYSTEM_STATS, "cpu_cores_percent", [5.0] * (cores - 1) + [100.0])
+        for size in ((320, 240), (480, 320), (320, 480)):
+            render("gkrellm", size, gk_columns=columns, gk_show_cores=True)
+
+
 def _fake_mounts(monkeypatch, mounts):
     parts = [SimpleNamespace(device=dev, mountpoint=mount, fstype=fstype, opts=opts)
              for dev, mount, fstype, opts in mounts]
