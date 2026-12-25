@@ -545,11 +545,11 @@ Erro transitório degrada; dois seguidos ou desconexão reabrem o driver, redete
 Type=notify · WatchdogSec=30 · Restart=on-failure · RestartSteps=6 · RestartMaxDelaySec=300
 DynamicUser=yes · SupplementaryGroups=big-screen-monitor · DevicePolicy=closed
 ProtectSystem=strict · ProtectHome=read-only · CapabilityBoundingSet= · SystemCallFilter=@system-service
-RestrictAddressFamilies=AF_UNIX AF_NETLINK · NoNewPrivileges=yes
-Nice=10 · CPUWeight=20 · IOSchedulingClass=idle · MemoryMax=320M
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET · IPAddressDeny=any · NoNewPrivileges=yes
+Nice=10 · CPUWeight=20 · IOSchedulingClass=idle · MemoryHigh=256M · MemoryMax=384M
 ```
 
-`ProtectHome=read-only` (o padrão do systemd para `DynamicUser`) deixa as montagens do `/home` visíveis para a lista de partições e os elementos de disco, sem permitir escrita. Sem sockets de rede, as interfaces são lidas do `/sys/class/net`.
+`ProtectHome=read-only` (o padrão do systemd para `DynamicUser`) deixa as montagens do `/home` visíveis para a lista de partições e os elementos de disco, sem permitir escrita. A rede serve ao FOSTON e aos celulares Android: por padrão o serviço escuta só em `127.0.0.1` (TCP 7717 e UDP 7718, para o celular no cabo com depuração USB), e nas interfaces da rede local só com **Conectar pela rede** ligado. `IPAddressAllow` limita as conversas a endereços locais, de redes privadas e de VPN; a Internet fica bloqueada nos dois casos.
 
 Sinais: `SIGTERM` encerra mostrando "Monitoramento parado" (em vez de uma imagem congelada), `SIGUSR1` reconecta, `SIGHUP` recarrega as configurações.
 
@@ -561,7 +561,7 @@ Sinais: `SIGTERM` encerra mostrando "Monitoramento parado" (em vez de uma imagem
 | Acesso ao display | udev `0666` (qualquer processo) | `0660` + grupo do serviço + `uaccess`, só nos IDs/seriais dos displays e coolers suportados (no SmartMonitor, só o `hidraw` de `0483:0065`) |
 | Dispositivos desconhecidos | — | nunca recebem comandos; só os identificadores USB são lidos |
 | Mídia (MPRIS, áudio) | — | agente na sessão do usuário, socket local autenticado, dados validados |
-| Operações administrativas | sudoers `NOPASSWD` | Polkit + `bsm-helper` com verbos fixos e JSON validado; alterações visuais sem senha para o usuário local ativo, controle do serviço só com administrador |
+| Operações administrativas | sudoers `NOPASSWD` | Polkit + `bsm-helper` com verbos fixos e JSON validado; pedem a senha de um administrador, menos para quem é do grupo `wheel` na sessão local ativa |
 | Imagens do usuário | — | decodificadas só sem privilégios; o root confere apenas a estrutura PNG |
 | Configurações | primeiro `/home/*` encontrado | `/etc/…/settings.json`, validado e gravado atomicamente |
 

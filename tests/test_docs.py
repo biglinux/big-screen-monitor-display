@@ -66,3 +66,38 @@ def test_workflows_run_code_without_a_writing_token():
         writers = [job for job in re.split(r"(?m)^  (?=[\w-]+:$)", text) if "contents: write" in job]
         assert [job.partition(":")[0] for job in writers] == (["release"] if name == "android" else []), name
         assert not any("gradle -p" in job for job in writers)
+
+
+def read(*path):
+    with open(os.path.join(ROOT, *path), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_security_page_lists_every_privileged_operation():
+    """docs/04 against the helper's verbs, the display commands, the polkit actions and the device list."""
+    import re
+
+    from bsmd import settings
+    page = read("docs", "04-seguranca-permissoes.md")
+    rows = dict(re.findall(r"(?m)^\| `([a-z-]+)[^`]*` \| (.*) \|$", page))
+    helper = read("usr", "lib", "big-screen-monitor-display", "bsm-helper")
+    assert set(rows) == set(re.findall(r'verb == "([a-z-]+)"', helper))
+    actions = rows["display-command"].partition("ações ")[2].partition(")")[0]
+    assert set(re.findall(r"`(\w+)`", actions)) == set(settings.SPOOL_ACTIONS)
+    for verb, limit in (("apply-settings", settings.MAX_FILE_SIZE), ("import-wallpaper", 8 << 20)):
+        assert f"≤ {limit >> 20} MiB" in rows[verb]
+    policy = read("usr", "share", "polkit-1", "actions", "br.com.biglinux.big-screen-monitor-display.policy")
+    text = page.partition("A política tem cinco ações")[2].partition("Todas pedem")[0]
+    named = set(re.findall(r"`([a-z-]+)`", text))
+    assert named == set(re.findall(r'<action id="br\.com\.[a-z.-]+-display\.([a-z-]+)"', policy))
+    unit = read("usr", "lib", "systemd", "system", "big-screen-monitor-display.service")
+    assert set(re.findall(r"`(char-[\w-]+)`", page)) == set(re.findall(r"(?m)^DeviceAllow=(\S+)", unit))
+
+
+def test_readme_quotes_the_real_unit():
+    import re
+    unit = read("usr", "lib", "systemd", "system", "big-screen-monitor-display.service").splitlines()
+    block = read("README.md").partition("```ini\nType=notify")[2].partition("```")[0]
+    quoted = re.split(r" · |\n", ("Type=notify" + block).strip())
+    assert len(quoted) > 15
+    assert not [line for line in quoted if line not in unit]
