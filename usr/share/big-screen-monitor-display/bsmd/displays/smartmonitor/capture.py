@@ -54,12 +54,11 @@ THEME_OPTIONS = {
     # Side panel: graphs (their numbers live, their lines left out); the process list
     # cannot be live: left out, or (sm_std_processes) a snapshot renewed every N minutes.
     "standard": {"settings": {}, "adjust": "_standard_settings"},
-    "gkrellm": {"settings": {}},
+    # What plays is text: it cannot be live.
+    "gkrellm": {"settings": {"gk_show_media": False}},
     # Every rate in "K": the fastest one that takes four digits.
     "planet": {"settings": {}, "rate_top": 79.9},
     "old_computer": {"settings": {}},
-    # The scene keeps its art; what moves (the castaway, the palm) becomes looping
-    # sprites of 24 frames, 4 per second. Speech is text: no bubbles on the panel.
     # The scene keeps its art; what moves (the castaway, the shark, a bubble) becomes
     # looping sprites of 24 frames, 4 per second. With a story scene (see layout) the
     # theme is put at that moment of the story, speech bubble included.
@@ -578,6 +577,8 @@ class Scene:
         ctx.state_dir = self._state_copy()    # the user's saved progress, read only
         ctx.media = lambda stats=stats: _media_state(stats, self.art)
         theme = self.themes.create(self.theme_id, ctx)
+        if hasattr(theme, "rng"):
+            theme.rng.seed(self.seed)         # Brother Away draws its own numbers
         if self.story is not None and hasattr(theme, "debug_seek"):
             # The moment of the story this scene shows, moving on with the frames.
             story, at = self.story
@@ -739,10 +740,13 @@ class Capture:
                 # Title, artist and cover cannot follow the songs live: left out.
                 sources["noise_track"] = (fields.track_noise(self.scene.base), None)
             self.variants = {}
+            shows = set()
             for name, (changes, when) in sources.items():
                 stats_b = dict(self.scene.base)
                 stats_b.update(changes)
-                _image, calls = self.scene.render(self.recorder, changes, when)
+                image, calls = self.scene.render(self.recorder, changes, when)
+                if image != self.base_image:
+                    shows.add(name)
                 pairs, unmatched = _match(self.base_calls, calls)
                 for i, j in pairs:
                     if self.base_calls[i].content() != calls[j].content():
@@ -750,6 +754,9 @@ class Capture:
                 for i in unmatched:
                     self.deps.setdefault(i, {})[name] = None
                 self.variants[name] = (stats_b, when or fields.T0)
+            for name in self.scene.absent:
+                if self.scene.render(self.recorder, fields.measured(name, self.scene.base))[0] != self.base_image:
+                    shows.add(name)
             self.usual = self._everyday_stats(sources)
             _image, calls = self.scene.render(self.recorder, self.usual)
             self.everyday = {i: calls[j] for i, j in _match(self.base_calls, calls)[0]}
@@ -777,7 +784,7 @@ class Capture:
         problems = theme[0].check()
         if problems:
             raise CaptureError("; ".join(problems))
-        return theme
+        return *theme, sorted(shows & fields.UNMEASURED.keys())
 
     # ------------------------------------------------------------ widgets
     @staticmethod
@@ -1765,10 +1772,11 @@ def story_moments(story, settings, parts=3, limit=90.0):
 
 
 def capture(theme_id, settings, stats, art=None, scene=None, spectrum=None, absent=None):
-    """``(imgdat.Theme, bindings, dropped)`` for ``theme_id`` with ``settings``
+    """``(imgdat.Theme, bindings, dropped, shows)`` for ``theme_id`` with ``settings``
     (``art``: the current cover, when the panel is flashed on every song;
     ``scene``: {"story", "part"} of a Brother Away story; ``absent``: fields left as
-    not measured, see fields.missing)."""
+    not measured, see fields.missing). ``shows``: the fields of fields.UNMEASURED this theme
+    draws, measured or not."""
     if theme_id not in THEME_OPTIONS:
         raise CaptureError(f"no adaptation for theme {theme_id}")
     story = None

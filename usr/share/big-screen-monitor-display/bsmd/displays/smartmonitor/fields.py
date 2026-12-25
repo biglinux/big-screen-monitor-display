@@ -38,6 +38,17 @@ def _gpu(stats):
     return gpus[index] if 0 <= index < len(gpus) else gpus[0]
 
 
+def chosen_card(settings):
+    """Index of the video card a Kojiro layout names; None where it is chosen automatically."""
+    layouts = (settings.get("kojiro") or {}).get("layouts") if settings.get("theme") == "kojiro" else None
+    return next((widget["index"] for widgets in (layouts or {}).values() for widget in widgets or []
+                 if widget.get("type") in ("gpu", "vram", "encdec") and widget.get("index", -1) >= 0), None)
+
+
+def _fahrenheit(celsius):
+    return 0.0 if celsius is None else celsius * 9 / 5 + 32
+
+
 def _uptime(stats, now):
     boot = stats.get("boot_time")
     return max(0.0, now - boot) if boot else 0.0
@@ -81,7 +92,7 @@ CANDIDATES = {
     "cpu_user": lambda s, t, d: s.get("cpu_user") or 0.0,
     "cpu_system": lambda s, t, d: s.get("cpu_system") or 0.0,
     "cpu_temp": lambda s, t, d: s.get("cpu_temp_value") or 0.0,
-    "cpu_temp_f": lambda s, t, d: (s.get("cpu_temp_value") or 0.0) * 9 / 5 + 32,
+    "cpu_temp_f": lambda s, t, d: _fahrenheit(s.get("cpu_temp_value")),
     "cpu_mhz": lambda s, t, d: s.get("cpu_freq_mhz") or 0.0,
     "cpu_power": lambda s, t, d: s.get("cpu_power_w") or 0.0,
     "ram_percent": lambda s, t, d: s.get("ram_percent") or 0.0,
@@ -101,7 +112,7 @@ CANDIDATES = {
     "net_tx_mbps": lambda s, t, d: s.get("net_tx_mbps") or 0.0,
     "gpu_percent": lambda s, t, d: _gpu(s).get("percent") or 0.0,
     "gpu_temp": lambda s, t, d: _gpu(s).get("temp_value") or 0.0,
-    "gpu_temp_f": lambda s, t, d: (_gpu(s).get("temp_value") or 0.0) * 9 / 5 + 32,
+    "gpu_temp_f": lambda s, t, d: _fahrenheit(_gpu(s).get("temp_value")),
     "gpu_mem_used_mb": lambda s, t, d: _gpu(s).get("mem_used_mb") or 0.0,
     "gpu_mem_percent": lambda s, t, d: (100.0 * (_gpu(s).get("mem_used_mb") or 0) / _gpu(s)["mem_total_mb"]
                                         if _gpu(s).get("mem_total_mb") else 0.0),
@@ -305,6 +316,16 @@ UNMEASURED = {
     "gpu_enc": lambda s: _with_gpu(s, enc_percent=None),
     "uptime": lambda s: {"boot_time": None},
 }
+
+# The size a value is a part of, which goes with it.
+_SIZES = {"swap_percent": lambda s: {"swap_total_mb": 8192}, "swap_used": lambda s: {"swap_total_mb": 8192},
+          "gpu_mem": lambda s: _with_gpu(s, mem_total_mb=8192), "gpu_percent": lambda s: _with_gpu(s, usage_known=True)}
+
+
+def measured(name, stats):
+    """The telemetry changes that give ``name``, a field ``stats`` lacks, a value."""
+    changes = _SIZES[name](stats) if name in _SIZES else {}
+    return {**changes, **FIELDS[name][1][1]({**stats, **changes})}
 
 
 CLOCK_PRIORITY = 0
@@ -595,7 +616,7 @@ def candidate_value(name, stats, now=None):
 
 def _digits(value, decimals):
     """``(integer, decimals)`` of ``value`` as the themes print it, both as integers."""
-    integer, _point, fraction = f"{abs(value):.{decimals}f}".partition(".")
+    integer, _point, fraction = f"{value:.{decimals}f}".partition(".")
     return int(integer), int(fraction or 0)
 
 
@@ -615,7 +636,8 @@ def binding_value(binding, stats, now=None):
         index = int(binding["cand"][4:])
         value = 100.0 * (bands[index] if index < len(bands) else 0.0)
     else:
-        value = candidate_value(binding["cand"], stats, now) * binding.get("scale", 1.0)
+        # The panel has no minus sign.
+        value = max(0.0, candidate_value(binding["cand"], stats, now) * binding.get("scale", 1.0))
     part = binding.get("part", "whole")
     decimals = binding.get("decimals", 0)
     if part == "state":
@@ -639,11 +661,11 @@ def binding_value(binding, stats, now=None):
     elif part == "int":
         result = _digits(value, decimals)[0]
     elif part == "tens":
-        result = (round(abs(value)) // 10) % 10
+        result = (round(value) // 10) % 10
     elif part == "ones":
-        result = round(abs(value)) % 10
+        result = round(value) % 10
     else:
-        result = abs(value)
+        result = value
     if part == "pct":
         result = max(0.0, min(100.0, result))
         curve = binding.get("curve")

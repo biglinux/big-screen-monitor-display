@@ -115,7 +115,7 @@ def spans(job, call):
 
 def readouts(theme_id, track=0):
     job = capture.Capture(theme_id, dict(settings_mod.defaults(), theme=theme_id), telemetry(track))
-    theme, bindings, _dropped = job.run()
+    theme, bindings, *_report = job.run()
     records = [r for r in imgdat.parse(imgdat.compile_theme(theme)) if r["type"] == imgdat.NUMBER]
     records = [r for r in records if bindings[str(r["channel"])].get("part") not in
                ("level", "state", "word", "word_chunk")]
