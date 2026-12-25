@@ -89,7 +89,8 @@ class LegacyTheme:
         settings = dict(settings, theme=self.info.id)
         if self.info.id == "gkrellm":
             from . import gkrellm
-            return gkrellm.render(width, height, settings)
+            media = getattr(ctx, "media", None) if settings.get("gk_show_media", True) else None
+            return gkrellm.render(width, height, settings, media() if media else None)
         factor = self.MIN_SCALE[self.info.id](width, height)
         draw_w, draw_h = (width, height) if factor <= 1.0 else (math.ceil(width * factor), math.ceil(height * factor))
         if self.info.id == "planet":

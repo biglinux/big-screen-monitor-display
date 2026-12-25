@@ -225,6 +225,16 @@ def test_agent_control_interface_single_instance(bus_address, monkeypatch, tmp_p
         proc.wait(timeout=5)
 
 
+@pytest.mark.parametrize("values,expected", [
+    ({"theme": "big_media_player"}, True), ({"theme": "planet"}, False), ({"theme": "gkrellm"}, True),
+    ({"theme": "gkrellm", "gk_show_media": False}, False),
+    ({"theme": "planet", "displays": {"a": {"theme": "gkrellm"}}}, True),
+    ({"theme": "planet", "displays": {"a": {"theme": "gkrellm", "enabled": False}}}, False),
+    ({"theme": "planet", "displays": {"a": {"theme": "gkrellm", "gk_show_media": False}}}, False)])
+def test_media_agent_works_for_every_theme_that_shows_the_media(values, expected):
+    assert agent.theme_in_use(dict(settings.defaults(), **values)) is expected
+
+
 def test_agent_goes_dormant_and_wakes_up_with_the_theme(bus_address, monkeypatch, tmp_path):
     """The agent used to exit when the theme was unused; if the theme came back
     any other way than the window's Apply (or that launch failed), nothing fed the

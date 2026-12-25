@@ -19,6 +19,7 @@ from . import fonts
 from . import legacy_themes as legacy
 from .dashboard import MONTHS, WEEKDAYS, fit, format_uptime, text_height
 from .i18n import _, ngettext
+from .settings import GK_DEFAULT_OFF
 from .telemetry import (CPU_SYSTEM_HISTORY, CPU_USAGE_HISTORY, DISK_IO_HISTORY, GPU_MEM_HISTORY, STATS_LOCK,
                         SYSTEM_STATS, gpu_percent_text)
 
@@ -304,7 +305,7 @@ def _uptime_height(cv, w, stats, s):
 
 
 def _uptime_draw(cv, x, y, w, stats, s):
-    uptime = format_uptime(stats.get("boot_time")) or "--"
+    uptime = format_uptime(stats.get("boot_time")) or "—"
     text = fit(_("up {time}").format(time=uptime), cv.font, w - cv.pad * 2)
     cv.d.text((x + (w - cv.font.getlength(text)) / 2, y), text, font=cv.font, fill=cv.c["text"])
 
@@ -319,8 +320,8 @@ def _cpu_draw(cv, x, y, w, stats, s):
         total, system = list(CPU_USAGE_HISTORY), list(CPU_SYSTEM_HISTORY)
     y = cv.chart(x, y, w, total, 100, system, stats.get("cpu_percent", 0))
     temp = stats.get("cpu_temp_value")
-    left = f"u {stats.get('cpu_user', 0):.0f}% s {stats.get('cpu_system', 0):.0f}%"
-    cv.pair(x, y, w, left, f"{temp:.0f}°C" if temp else "--", cv.c["text"], cv.thermal(temp))
+    left = f"u {stats.get('cpu_user', 0):.0f}% s {stats.get('cpu_system', 0):.0f}%" if stats.get("valid") else "—"
+    cv.pair(x, y, w, left, f"{temp:.0f}°C" if temp else "—", cv.c["text"], cv.thermal(temp))
 
 
 def _cores_height(cv, w, stats, s):
@@ -356,8 +357,8 @@ def _proc_draw(cv, x, y, w, stats, s):
     cores = max(1, len(stats.get("cpu_cores_percent") or []))
     y = cv.chart(x, y, w, list(stats.get("load_history") or []), float(cores), current=load[0])
     count = stats.get("proc_count")
-    cv.pair(x, y, w, ngettext("{count} proc", "{count} procs", count).format(count=count) if count else "-- procs",
-            f"{load[0]:.2f} {load[1]:.2f}", cv.c["text"], cv.c["dim"])
+    cv.pair(x, y, w, ngettext("{count} proc", "{count} procs", count).format(count=count) if count else "—",
+            f"{load[0]:.2f} {load[1]:.2f}" if stats.get("valid") else "—", cv.c["text"], cv.c["dim"])
 
 
 def _temps(stats):
@@ -401,7 +402,7 @@ def _temp_draw(cv, x, y, w, stats, s):
     y = cv.title(x, y, w, _("Sensors"))
     rows = _temp_rows(stats, s)
     if not rows:
-        cv.pair(x, y, w, _("no sensors"), "", cv.c["dim"])
+        cv.pair(x, y, w, _("no sensors") if stats.get("valid") else "—", "", cv.c["dim"])
         return
     for label, value in rows:
         cv.pair(x, y, w, label, f"{value:.1f}°C", cv.c["accent"], cv.thermal(value))
@@ -421,7 +422,7 @@ def _hda_draw(cv, x, y, w, stats, s):
         history = list(DISK_IO_HISTORY)
     io = stats.get("disk_io_kbs", 0.0)
     y = cv.chart(x, y, w, history, 512.0, current=io)
-    cv.pair(x, y, w, "r+w", f"{human_rate(io)}/s", cv.c["dim"], cv.c["text"])
+    cv.pair(x, y, w, "r+w", f"{human_rate(io)}/s" if stats.get("valid") else "—", cv.c["dim"], cv.c["text"])
 
 
 def _net_entries(stats, main=True):
@@ -441,7 +442,7 @@ def _net_draw(cv, x, y, w, stats, s):
     entries = _net_entries(stats)
     if not entries:
         y = cv.title(x, y, w, _("Network"))
-        cv.pair(x, y, w, _("no connection"), "", cv.c["dim"])
+        cv.pair(x, y, w, _("no connection") if stats.get("valid") else "—", "", cv.c["dim"])
         return
     name, data = entries[0]
     blink = int(time.time() * 2) % 2 == 0
@@ -470,7 +471,8 @@ def _meter_height(cv, w, stats, s):
 def _mem_draw(cv, x, y, w, stats, s):
     y = cv.title(x, y, w, "Mem")
     used, total = stats.get("ram_used_mb", 0) / 1024, stats.get("ram_total_mb", 0) / 1024
-    cv.meter(x, y, w, stats.get("ram_percent", 0), f"{stats.get('ram_percent', 0):.0f}%  {used:.1f}/{total:.1f}G")
+    cv.meter(x, y, w, stats.get("ram_percent", 0),
+             f"{stats.get('ram_percent', 0):.0f}%  {used:.1f}/{total:.1f}G" if total else "—")
 
 
 def _swap_height(cv, w, stats, s):
@@ -531,7 +533,7 @@ def _gpu_draw(cv, x, y, w, stats, s):
         y = cv.chart(x, y, w, history, 100, mem_history, gpu.get("percent", 0))
         temp = gpu.get("temp_value")
         mem = f"VRAM {gpu.get('mem_used_mb', 0) / 1024:.1f}G" if gpu.get("mem_total_mb") else ""
-        y = cv.pair(x, y, w, f"{gpu_percent_text(gpu)} {mem}".strip(), f"{temp:.0f}°C" if temp else "--",
+        y = cv.pair(x, y, w, f"{gpu_percent_text(gpu)} {mem}".strip(), f"{temp:.0f}°C" if temp else "—",
                     cv.c["text"], cv.thermal(temp))
 
 
@@ -578,21 +580,6 @@ def _single_line_height(cv, w, stats, s):
     return Canvas.title_height(cv) + cv.line + 2
 
 
-def _docker_draw(cv, x, y, w, stats, s):
-    y = cv.title(x, y, w, "docker")
-    argv = ["docker", "ps", "-q"]
-    output = legacy.cached_command(argv, ttl=10)
-    ok = legacy.cached_command_ok(argv)
-    if ok is False:
-        text = _("unavailable")
-    elif ok is None:
-        text = "..."
-    else:
-        text = ngettext("{count} container", "{count} containers", len(output.splitlines())).format(
-            count=len(output.splitlines()))
-    cv.pair(x, y, w, text, "", cv.c["text"])
-
-
 def _devices_height(cv, w, stats, s):
     return Canvas.title_height(cv) + max(1, len(cached("removable", 10, removable_mounts) or [])) * cv.line + 2
 
@@ -613,13 +600,17 @@ def _devices_draw(cv, x, y, w, stats, s):
 
 def _media_draw(cv, x, y, w, stats, s):
     y = cv.title(x, y, w, _("Media"))
-    status = legacy.cached_command(["playerctl", "status"])
-    if legacy.cached_command_ok(["playerctl", "status"]) is False or not status:
+    state = stats["media"]
+    if state is not None and not state.connected:
+        cv.pair(x, y, w, _("unavailable"), "", cv.c["dim"])         # no agent in the user's session
+        return
+    players = state.players if state is not None else []
+    player = next((p for p in players if p["bus"] == state.snapshot["active"]), None)
+    if player is None:
         cv.pair(x, y, w, _("no player"), "", cv.c["dim"])
         return
-    title = legacy.cached_command(["playerctl", "metadata", "title"]) if "Playing" in status else ""
-    icon = {"Playing": "(>)", "Paused": "(II)"}.get(status, "( )")
-    cv.pair(x, y, w, title or status, icon, cv.c["text"], cv.c["accent"])
+    icon = {"Playing": "(>)", "Paused": "(II)"}.get(player["status"], "( )")
+    cv.pair(x, y, w, player["title"] or player["identity"], icon, cv.c["text"], cv.c["accent"])
 
 
 MODULES = [
@@ -639,7 +630,6 @@ MODULES = [
     ("gk_show_gpu", _gpu_height, _gpu_draw),
     ("gk_show_battery", _battery_height, _battery_draw),
     ("gk_show_sys", _sys_height, _sys_draw),
-    ("gk_show_docker", _single_line_height, _docker_draw),
     ("gk_show_devices", _devices_height, _devices_draw),
     ("gk_show_media", _single_line_height, _media_draw),
 ]
@@ -647,21 +637,13 @@ MODULES = [
 SHRINK = {"gk_show_disk": _fs_shrink, "gk_show_temp": _temp_shrink}
 
 
-def column_count(width, height, s):
-    choice = s.get("gk_columns", "auto")
-    if choice != "auto":
-        return int(choice)
-    return max(1, min(4, round(width / 200)))
-
-
-DEFAULT_OFF = ("gk_show_cores", "gk_show_docker", "gk_show_inet", "gk_show_battery")
 MIN_FONT = 9            # below this the panel is unreadable: modules are dropped instead
 MIN_COLUMN = 150        # narrowest automatic column, in pixels
 _LAYOUTS = {}
 
 
 def _enabled(s):
-    return [module for module in MODULES if module[0] == "clock" or s.get(module[0], module[0] not in DEFAULT_OFF)]
+    return [module for module in MODULES if module[0] == "clock" or s.get(module[0], module[0] not in GK_DEFAULT_OFF)]
 
 
 def _font_cap(col_w, height, s):
@@ -712,11 +694,8 @@ def _layout(width, height, s, stats, style):
     key = (width, height, tuple(sorted((k, v) for k, v in s.items() if k.startswith("gk_"))), signature)
     if key in _LAYOUTS:
         return _LAYOUTS[key]
-    base = column_count(width, height, s)
-    if s.get("gk_columns", "auto") == "auto":
-        columns = list(range(base, max(base, min(4, width // MIN_COLUMN)) + 1))
-    else:
-        columns = [base]
+    choice = s.get("gk_columns", "auto")
+    columns = range(1, max(1, min(4, width // MIN_COLUMN)) + 1) if choice == "auto" else [int(choice)]
     preferred = CHART_LINES.get(s.get("gk_chart_height", "normal"), 2.4)
     charts = sorted({preferred, *(lines for lines in (1.6, 1.2) if lines < preferred)}, reverse=True)
     top = max(_font_cap(width // cols, height, s) for cols in columns)
@@ -735,11 +714,11 @@ def _layout(width, height, s, stats, style):
     return result
 
 
-def render(width, height, s):
+def render(width, height, s, media=None):
     style = STYLES.get(s.get("gk_theme_color", "urlicht"), STYLES["urlicht"])
     image = Image.new("RGB", (width, height), (0, 0, 0))
     with STATS_LOCK:
-        stats = dict(SYSTEM_STATS)
+        stats = dict(SYSTEM_STATS, media=media)
     cols, font_px, chart_lines = _layout(width, height, s, stats, style)
     col_w = width // cols
     cv = Canvas(image, style, font_px, chart_lines)

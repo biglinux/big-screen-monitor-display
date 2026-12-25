@@ -97,6 +97,11 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   cima do volume; o Big Stage diz quando a música está pausada; as barras da tela de
   espera seguem a placa de vídeo mostrada; e os painéis minúsculos mostram a
   temperatura.
+- **GKrellM:** o módulo *Reprodutor de mídia* mostra a música que está tocando (antes
+  dizia sempre "nenhum reprodutor"): o agente de mídia da sua sessão passa a servir
+  também este tema. O módulo do Docker saiu, porque o serviço não tem, de propósito,
+  acesso ao Docker e ele nunca mostrava nada. As letras ficam maiores nas telas em que
+  a última coluna sobrava vazia, e o que ainda não foi medido aparece como traço.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

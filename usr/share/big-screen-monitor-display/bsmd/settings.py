@@ -66,11 +66,11 @@ BMP_SKINS = BMP_CLASSIC + BMP_MODERN
 GK_KEYS = (
     "gk_show_host", "gk_show_date", "gk_show_time", "gk_show_gpu", "gk_show_cpu",
     "gk_show_cores", "gk_show_temp", "gk_show_proc", "gk_show_disk", "gk_show_eth0",
-    "gk_show_mem", "gk_show_swap", "gk_show_docker",
+    "gk_show_mem", "gk_show_swap",
     "gk_show_sys", "gk_show_hda", "gk_show_inet", "gk_show_devices", "gk_show_media",
     "gk_show_uptime", "gk_show_battery",
 )
-GK_DEFAULT_OFF = {"gk_show_cores", "gk_show_docker", "gk_show_inet", "gk_show_battery"}
+GK_DEFAULT_OFF = {"gk_show_cores", "gk_show_inet", "gk_show_battery"}
 
 THEME_IDS = ("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player")
 # 3.x themes that are now colour schemes of "standard" (migrated on load).
@@ -435,6 +435,12 @@ def merged(settings, display_id):
     result.update(entry)
     result["display_id"] = display_id
     return result
+
+
+def shows_media(values):
+    """Whether the theme chosen in ``values`` (global, or :func:`merged`) draws what is playing."""
+    theme = values.get("theme")
+    return theme == "big_media_player" or (theme == "gkrellm" and values.get("gk_show_media", True))
 
 
 def _coerce(key, value):

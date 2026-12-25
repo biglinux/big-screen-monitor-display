@@ -19,9 +19,9 @@ seriais — por isso o serviço não precisa mais de `uucp` e não alcança
 outras portas seriais. Dispositivos permitidos no cgroup: apenas
 `char-usb_device`, `char-ttyACM` e `char-ttyUSB`, e mesmo nesses só abre os
 nós com o grupo certo. Nada além disso é necessário:
-psutil lê `/proc` e `/sys`; o tema GKrellM perde o acesso ao socket do Docker
-(antes funcionava por ser root) — o módulo mostra 0 containers. Isso é
-intencional: dar acesso ao Docker equivale a dar root.
+psutil lê `/proc` e `/sys`. O serviço não acessa o socket do Docker de
+propósito (dar acesso ao Docker equivale a dar root); por isso o tema GKrellM
+não conta contêineres. A música que ele mostra vem do agente de mídia da sessão.
 
 Validado na máquina real com uma unit de runtime equivalente (veja 09):
 `Type=notify`, watchdog, filtro de syscalls e `DevicePolicy=closed`

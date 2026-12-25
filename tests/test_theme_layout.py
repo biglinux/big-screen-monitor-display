@@ -9,13 +9,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import ImageDraw
 
-from bsmd import dashboard, legacy_themes, settings, telemetry, themes
+from bsmd import dashboard, gkrellm, legacy_themes, settings, telemetry, themes
 
 SIZES = [(320, 240), (480, 320), (320, 480), (240, 320), (800, 480), (1920, 480)]
 GPU = {"path": "/x", "name": "NVIDIA GeForce RTX 4090 Laptop GPU", "usage_known": True, "percent": 100.0,
        "temp": "108 °C", "temp_value": 108.0, "mem_used_mb": 24000, "mem_total_mb": 24576, "power_w": 450.0,
        "clock_mhz": 2900, "usage_history": [100.0] * 30, "mem_history": [97.0] * 30}
-FULL = {"valid": True, "cpu_percent": 100.0, "cpu_temp": "108 °C", "cpu_temp_value": 108.0, "cpu_power_w": 253.0,
+FULL = {"valid": True, "cpu_percent": 100.0, "cpu_user": 70.0, "cpu_system": 30.0, "disk_io_kbs": 900000.0,
+        "cpu_temp": "108 °C", "cpu_temp_value": 108.0, "cpu_power_w": 253.0,
         "cpu_freq_mhz": 5800.0, "ram_total_mb": 128000, "ram_used_mb": 125400, "ram_percent": 100.0,
         "swap_total_mb": 64000, "swap_used_mb": 62000, "swap_percent": 100.0, "disk_used_gb": 1890.0,
         "disk_total_gb": 1906.0, "disk_percent": 100.0, "net_rx_mbps": 7992.0, "net_tx_mbps": 7992.0,
@@ -53,6 +54,8 @@ def written(monkeypatch):
 def draw(monkeypatch, theme, size, machine="full", shape="rect", **overrides):
     for key, value in dict(FULL, boot_time=time.time() - 86400 * 120, **MACHINES[machine]).items():
         monkeypatch.setitem(telemetry.SYSTEM_STATS, key, value)
+    monkeypatch.setattr(gkrellm, "partitions", lambda: [("/home", 45.0, 900.0, 2000.0)])
+    gkrellm._CACHE.pop("partitions", None)
     values = dict(settings.defaults(), theme=theme, **overrides)
     return themes.render_for_panel(themes.create(theme), *size, values, SimpleNamespace(shape=shape))
 
@@ -67,7 +70,7 @@ def assert_readable(texts, where):
 
 
 @pytest.mark.parametrize("machine", ["full", "no_gpu", "no_gpu_no_swap", "intel"])
-@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer"])
+@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer", "gkrellm"])
 def test_texts_stay_apart(monkeypatch, written, theme, machine):
     for size in SIZES:
         written.clear()
@@ -91,14 +94,14 @@ def test_graph_and_figure_show_the_same_card(monkeypatch):
     assert [91.0] * 30 in charts and [45.0] * 30 not in charts
 
 
-@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer"])
+@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer", "gkrellm"])
 def test_unknown_readings_are_dashes(monkeypatch, written, theme):
     """Before the first sample, and for a GPU that reports neither its use nor its memory."""
     draw(monkeypatch, theme, (800, 480), "starting")
     assert not [text for text, _box, _size in written if re.search(r"\b0(\.0)?(%|K| ?GB?| KB/s| kb/s)", text)]
     written.clear()
     draw(monkeypatch, theme, (800, 480), "intel")
-    assert not [text for text, _box, _size in written if "0%" in text.replace("100%", "")]
+    assert not [text for text, _box, _size in written if re.search(r"\b0%", text)]
     assert any("\u2014" in text for text, _box, _size in written)
 
 

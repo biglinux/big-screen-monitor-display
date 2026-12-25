@@ -1,13 +1,12 @@
 """Planet and Old Computer renderers from the 3.x ``main.py``, plus shared
-helpers (icons, distro logo, cached external commands).
+helpers (icons, distro logo).
 
 Dark, Light, Neon and Cyberpunk became colour schemes of the Standard theme
 (``dashboard.py``) and GKrellM was rebuilt in ``gkrellm.py``.
 
 Changes compared with 3.x:
-* external commands (docker, playerctl, amixer) go through
-  :func:`cached_command`, which never blocks the render thread - a hung
-  ``docker ps`` used to freeze the whole display loop;
+* no external command runs while drawing: a hung ``docker ps`` used to freeze
+  the whole display loop;
 * fonts are cached instead of being loaded from disk on every frame;
 * bare ``except:`` clauses became ``except Exception:``.
 """
@@ -19,7 +18,6 @@ import os
 import platform
 import re
 import subprocess
-import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -52,43 +50,6 @@ class _FontCache:
 
     load_default = staticmethod(ImageFont.load_default)
 
-
-_COMMAND_CACHE = {}
-_COMMAND_LOCK = threading.Lock()
-
-
-def cached_command(argv, ttl=5.0, timeout=2.0):
-    """Return the last stdout of ``argv`` without ever blocking the caller.
-
-    Stale entries are refreshed by a short-lived background thread with a
-    hard timeout. Failures yield an empty string.
-    """
-    key = tuple(argv)
-    now = time.monotonic()
-    with _COMMAND_LOCK:
-        entry = _COMMAND_CACHE.setdefault(key, {"value": "", "at": -1e9, "running": False, "ok": None})
-        if entry["running"] or now - entry["at"] < ttl:
-            return entry["value"]
-        entry["running"] = True
-
-    def refresh():
-        try:
-            result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-            value, ok = result.stdout.strip(), result.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            value, ok = "", False
-        with _COMMAND_LOCK:
-            entry.update(value=value, at=time.monotonic(), running=False, ok=ok)
-
-    threading.Thread(target=refresh, name="cmd-cache", daemon=True).start()
-    return entry["value"]
-
-
-def cached_command_ok(argv):
-    """Whether the last run of ``argv`` succeeded (None while unknown)."""
-    with _COMMAND_LOCK:
-        entry = _COMMAND_CACHE.get(tuple(argv))
-        return None if entry is None else entry["ok"]
 
 def get_theme_colors(theme_name):
     themes = {
