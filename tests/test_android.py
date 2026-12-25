@@ -4,13 +4,18 @@ The phone is played by tests/android_client.py, which speaks BSDP like the
 app does (TLS, HELLO/CHALLENGE, rectangles, PRESENTED, touches).
 """
 
+import contextlib
 import json
+import operator
 import os
+import queue
 import secrets
 import socket
+import ssl
 import threading
 import time
 import zlib
+from functools import partial
 
 import pytest
 from PIL import Image, ImageChops, ImageDraw
@@ -19,8 +24,15 @@ from android_client import Client, decode, discover, free_port_pair
 from bsmd import health, settings, touch
 from bsmd.displays.android import protocol as bsdp
 from bsmd.displays.android.driver import AndroidDisplay, render_size
-from bsmd.displays.android.hub import AndroidHub
+from bsmd.displays.android.hub import (
+    FAILURES_BEFORE_BAN,
+    MAX_ADDRESSES_COUNTED,
+    MAX_HANDSHAKES,
+    MAX_HANDSHAKES_PER_ADDRESS,
+    AndroidHub,
+)
 from bsmd.displays.android.link import Link
+from bsmd.displays.android.security import CODES_PER_MINUTE, MAX_PAIRED, DeviceStore, PairingRefused, PairingWindow
 from bsmd.displays.base import DisplayError
 from test_runtime import FakeNotifier, FastRuntime, wait_for
 
@@ -70,6 +82,16 @@ def test_hello_is_validated():
         with pytest.raises(bsdp.ProtocolError):
             bsdp.Hello.parse(hello_body(**bad))
     assert bsdp.Hello.parse(hello_body(transport="satellite")).transport == "other"
+    assert bsdp.Hello.parse(hello_body(formats=[[], {}, 1, "jpeg"])).formats == (bsdp.FMT_JPEG,)
+
+
+def test_impossible_numbers_and_deep_nesting_are_refused():
+    for number in ("1e999", "-1e999", "NaN", "1" + "0" * 400):
+        body = json.dumps(hello_body()).replace('"w": 2340', f'"w": {number}')
+        with pytest.raises(bsdp.ProtocolError):
+            bsdp.Hello.parse(bsdp.Message(bsdp.HELLO, body.encode()).json())
+    with pytest.raises(bsdp.ProtocolError):
+        bsdp.Message(bsdp.HELLO, b"[" * 60000).json()
 
 
 def sample_image(size=(320, 200)):
@@ -107,19 +129,27 @@ def test_encode_rect_respects_the_formats_the_app_has():
 
 def test_sas_and_proofs_are_bound_to_every_input():
     fp, sn, cn, dev = b"f" * 32, b"s" * 32, b"c" * 16, "0123456789abcdef"
-    code = bsdp.sas_code(fp, sn, cn, dev)
+    an, pn = b"a" * 32, b"p" * 32
+    code = bsdp.sas_code(fp, sn, cn, dev, an, pn)
     assert len(code) == 6 and code.isdigit()
-    assert code != bsdp.sas_code(b"g" * 32, sn, cn, dev)          # another certificate (a MITM)
+    assert code != bsdp.sas_code(b"g" * 32, sn, cn, dev, an, pn)          # another certificate (a MITM)
+    assert code != bsdp.sas_code(fp, sn, cn, dev, pn, an)
+    welcome = bsdp.welcome_proof(b"k" * 32, sn, cn, dev, "new", "fp")
+    assert welcome not in (bsdp.welcome_proof(b"j" * 32, sn, cn, dev, "new", "fp"),
+                           bsdp.welcome_proof(b"k" * 32, sn, cn, dev, "newf", "p"),
+                           bsdp.auth_proof(b"k" * 32, sn, cn, dev))
     proof = bsdp.auth_proof(b"k" * 32, sn, cn, dev)
     assert proof != bsdp.auth_proof(b"k" * 32, sn, cn, dev + "0")
     assert proof != bsdp.pair_proof(b"k" * 32, sn, cn, dev)       # labels separate the two uses
+    channels = {bsdp.channel_proof(b"k" * 32, sn, cn, dev, seen) for seen in (b"", fp, b"g" * 32)}
+    assert len(channels) == 3 and proof not in channels
 
 
 def build_vectors():
     """Byte-exact vectors the Kotlin tests check (android/app/src/test)."""
     token, server_nonce, client_nonce, dev = bytes(range(32)), bytes(range(32, 64)), bytes(range(64, 80)), \
         "00112233445566778899aabbccddeeff"
-    fp = bytes(range(100, 132))
+    fp, app_code_nonce, server_code_nonce = bytes(range(100, 132)), bytes(range(140, 172)), bytes(range(180, 212))
     image = Image.new("RGB", (4, 2), (1, 2, 3))
     image.putpixel((3, 1), (250, 128, 7))
     rect = bsdp.encode_rect(image, (0, 0, 4, 2), (4, 2), "lossless")
@@ -127,8 +157,14 @@ def build_vectors():
         "device_id": dev, "token": bsdp.b64e(token), "server_nonce": bsdp.b64e(server_nonce),
         "client_nonce": bsdp.b64e(client_nonce), "fingerprint": bsdp.b64e(fp),
         "auth_proof": bsdp.b64e(bsdp.auth_proof(token, server_nonce, client_nonce, dev)),
+        "channel_proof": bsdp.b64e(bsdp.channel_proof(token, server_nonce, client_nonce, dev, fp)),
+        "channel_proof_cable": bsdp.b64e(bsdp.channel_proof(token, server_nonce, client_nonce, dev, b"")),
         "pair_proof": bsdp.b64e(bsdp.pair_proof(token, server_nonce, client_nonce, dev)),
-        "sas": bsdp.sas_code(fp, server_nonce, client_nonce, dev),
+        "app_code_nonce": bsdp.b64e(app_code_nonce), "server_code_nonce": bsdp.b64e(server_code_nonce),
+        "commitment": bsdp.b64e(bsdp.commitment(app_code_nonce)),
+        "sas": bsdp.sas_code(fp, server_nonce, client_nonce, dev, app_code_nonce, server_code_nonce),
+        "welcome_proof": bsdp.b64e(bsdp.welcome_proof(token, server_nonce, client_nonce, dev, "",
+                                                      bsdp.b64e(fp))),
         "display_id": bsdp.display_id(dev),
         "ping": bsdp.message(bsdp.PING, bsdp.TOKEN_BODY.pack(0x01020304)).hex(),
         "touch": bsdp.touch(bsdp.TOUCH_MOVE, 513, 260, 123456789).hex(),
@@ -163,14 +199,29 @@ def test_render_size_follows_profile_and_choice():
 
 # ------------------------------------------------------------------ hub
 
+class LanListener:
+    """The hub's listener as it would be on a home network: 127.0.0.7 connects as 192.168.0.7.
+    The rest of 127.0.0.0/8 stays what it is, programs of this computer."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.fileno, self.close = sock.fileno, sock.close
+
+    def accept(self):
+        sock, (address, port) = self.sock.accept()
+        return sock, (address.replace("127.0.0.", "192.168.0."), port)
+
+
 @pytest.fixture
 def hub(tmp_path):
     hubs = []
 
-    def make(**kwargs):
+    def make(lan=False, **kwargs):
         made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False, **kwargs)
         port = free_port_pair()
         assert made.listen(port, host="127.0.0.1"), made.error
+        if lan:
+            made.listener = LanListener(made.listener)
         hubs.append(made)
         return made
     yield make
@@ -225,7 +276,7 @@ def test_pairing_by_ticket_then_authentication(hub):
 
 
 def test_wrong_secrets_are_refused_and_rate_limited(hub):
-    made = hub()
+    made = hub(lan=True)
     ticket, secret = open_ticket(made)
     client = Client(made.port)
     assert client.login(ticket, secret)
@@ -242,11 +293,26 @@ def test_wrong_secrets_are_refused_and_rate_limited(hub):
             attempt.login()
         except (OSError, ConnectionError, TimeoutError):
             break
+        assert wait_for(lambda: not handshake_threads())      # each one is counted before the next
     # Banned now: even the right token is turned away for a while.
     blocked = Client(made.port, device_id=client.device_id, token=client.token)
     with pytest.raises((OSError, ConnectionError, TimeoutError)):
         blocked.login()
-    assert made.counters["auth_failed"] >= 5
+    # Not the phone nobody knows, nor the old ticket: the five wrong proofs.
+    assert made.counters["auth_failed"] == 6 and made.failures["192.168.0.1"][0] == FAILURES_BEFORE_BAN
+
+
+def test_local_programs_cannot_ban_the_phones_over_adb(hub):
+    """All of them, and any program of this computer, connect from 127.0.0.1."""
+    made = hub()
+    phone = Client(made.port, transport="usb-adb")
+    assert phone.login(*open_ticket(made))
+    phone.close()
+    for _ in range(FAILURES_BEFORE_BAN + 1):
+        assert not Client(made.port, device_id=phone.device_id, token=b"x" * 32).login()
+    again = Client(made.port, device_id=phone.device_id, token=phone.token)
+    assert again.login()
+    again.close()
 
 
 def test_pairing_by_confirmation(hub):
@@ -258,14 +324,77 @@ def test_pairing_by_confirmation(hub):
     thread.start()
     assert wait_for(lambda: made.status()["requests"])
     request = made.status()["requests"][0]
-    assert request["code"] == bsdp.sas_code(client.cert_fp, bsdp.b64d(client.challenge["nonce"]),
-                                            bsdp.b64d(client.nonce), client.device_id)
+    assert wait_for(lambda: client.pair_wait) and request["code"] == client.pair_wait["code"]
     assert request["name"] == "Pixel Test"
     made.decide(request["request"], True)
     thread.join(5)
     assert result["ok"] and client.token is not None
     assert made.status()["requests"] == []
     client.close()
+
+
+def test_code_nonces_are_revealed_only_after_both_commitments(hub):
+    """A machine in the middle that knows one side's code cannot look for a nonce that gives
+    the other side the same one: what it would try is fixed, or hidden, until too late."""
+    made = hub(lan=True)
+    client = Client(made.port).connect()
+    challenge = client.hello()
+    assert "sas_nonce" not in challenge and made.status()["requests"] == []
+    client.code_nonce = secrets.token_bytes(32)              # another nonce than the committed one
+    client.send_json(bsdp.PAIR, client.confirm_body())
+    with pytest.raises(OSError):
+        client.recv()
+    assert made.status()["requests"] == [] and wait_for(
+        lambda: made.failures.get("192.168.0.1", (0,))[0] == 1)
+    client.close()
+
+
+def test_old_app_is_told_to_update_before_pairing_by_code(hub):
+    made = hub()
+    client = Client(made.port, legacy=True).connect()
+    client.hello()
+    assert client.pair_confirm() is False and client.reject["reason"] == bsdp.R_VERSION
+    assert made.status()["requests"] == [] and made.status()["paired"] == []
+    client.close()
+
+
+@pytest.mark.parametrize("transport", ["wifi", "usb-accessory"])
+def test_old_app_keeps_its_pairing(tmp_path, transport):
+    """Paired by QR code with an old app, it stays paired, with the old app and the new one."""
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    made.prepare()
+
+    def connect(**kwargs):
+        pc_end, phone_end = socket.socketpair()
+        link = Link(pc_end, transport="network" if transport == "wifi" else transport, address="phone").start()
+        threading.Thread(target=made.handshake, args=(link, b""), daemon=True).start()
+        client = Client(sock=phone_end, transport=transport, **kwargs).connect()
+        client.hello()
+        return client
+    first = connect(legacy=True)
+    assert first.pair_ticket(*open_ticket(made))
+    for legacy in (True, False):
+        again = connect(legacy=legacy, device_id=first.device_id, token=first.token)
+        assert again.challenge["need"] == "auth" and again.auth()
+        assert again.welcome["fp"] == made.identity.fingerprint_b64 and "token" not in again.welcome
+        again.close()
+    first.close()
+    made.stop()
+
+
+def test_known_phone_pairs_again_and_gets_a_proof(hub):
+    """A phone that holds no pin confirms with the codes: the answer proves the old token."""
+    made = hub()
+    first = Client(made.port)
+    assert first.login(*open_ticket(made)) and "proof" not in first.welcome
+    first.close()
+    again = Client(made.port, device_id=first.device_id, token=first.token).connect()
+    assert again.hello()["need"] == "auth"
+    thread, result = ask_to_pair(made, again)                # the client checks the proof
+    made.decide(made.status()["requests"][0]["request"], True)
+    thread.join(5)
+    assert result.get("ok") and again.token != first.token
+    again.close()
 
 
 def test_pairing_by_confirmation_can_be_refused(hub):
@@ -292,7 +421,6 @@ def test_other_protocol_version_is_told_to_update(hub):
 
 def test_handshake_rejects_garbage_and_silence(hub):
     made = hub()
-    import ssl
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
     with socket.create_connection(("127.0.0.1", made.port)) as raw, context.wrap_socket(raw) as sock:
@@ -321,6 +449,785 @@ def test_revoking_drops_the_connection(hub):
     client.close()
     again = Client(made.port, device_id=client.device_id, token=client.token)
     assert not again.login() and again.reject["reason"] == bsdp.R_UNKNOWN
+
+
+def test_a_fault_of_the_computer_closes_the_link_without_blaming_the_phone(hub, monkeypatch):
+    made = hub(lan=True)
+    ticket, secret = open_ticket(made)
+
+    def broken(*_args):
+        raise KeyError("a bug")
+    monkeypatch.setattr(made.store, "add", broken)
+    client = Client(made.port)
+    with pytest.raises(OSError):                      # closed at once, not left open
+        client.login(ticket, secret)
+    assert wait_for(lambda: not made.slots) and made.failures == {}
+
+
+def test_silent_handshakes_count_and_never_take_every_slot(hub, monkeypatch):
+    from bsmd.displays.android import hub as hub_module
+    monkeypatch.setattr(hub_module, "HANDSHAKE_TIMEOUT", 1.0)
+    made = hub(lan=True)
+    silent = [Client(made.port) for _ in range(hub_module.MAX_HANDSHAKES_PER_ADDRESS)]
+    try:
+        for client in silent:
+            client.connect()
+        assert wait_for(lambda: len(made.slots) == len(silent))
+        other = made._take_slot("192.168.0.9", None)  # another phone still gets in
+        made._free_slot(other)
+        assert made._take_slot("192.168.0.1", None) is None
+        assert wait_for(lambda: made.failures.get("192.168.0.1", (0,))[0] == len(silent))
+    finally:
+        for client in silent:
+            client.close()
+
+
+def test_pending_requests_belong_to_one_address():
+    clock = [0.0]
+    window = PairingWindow(lambda: clock[0])
+    first, second = (bsdp.Hello.parse(hello_body(device_id=letter * 20)) for letter in "ab")
+
+    def ask(hello, code, address):
+        try:
+            return window.request(hello, code, address, "wifi")
+        except PairingRefused as refusal:
+            return refusal.reason
+    old = ask(first, "111111", "192.168.0.7")
+    assert ask(second, "222222", "192.168.0.7") == bsdp.R_BUSY
+    assert ask(first, "222222", "192.168.0.9") == bsdp.R_BUSY and old.wait(0) is None     # not taken over
+    assert ask(first, "333333", "192.168.0.7").code == "333333" and old.wait(0) is False
+    assert ask(second, "222222", "192.168.0.8").code == "222222"
+    assert sorted(entry["code"] for entry in window.public()) == ["222222", "333333"]
+
+
+def test_the_network_cannot_use_up_the_codes_of_the_cable():
+    clock = [0.0]
+    window = PairingWindow(lambda: clock[0])
+
+    def ask(number, address, transport):
+        hello = bsdp.Hello.parse(hello_body(device_id=f"{number:020d}"))
+        return window.request(hello, "111111", address, transport)
+    for number in range(CODES_PER_MINUTE - 4):
+        window.forget(ask(number, f"192.168.0.{number}", "wifi"))
+    for number in range(20, 24):                      # these stay on the screen
+        ask(number, f"192.168.0.{number}", "wifi")
+    with pytest.raises(PairingRefused):
+        ask(30, "192.168.0.30", "wifi")
+    for number in range(40, 40 + CODES_PER_MINUTE):
+        window.forget(ask(number, "usb:3-1", "usb-accessory"))
+    with pytest.raises(PairingRefused) as refusal:    # and the cable has a limit too
+        ask(50, "usb:3-1", "usb-accessory")
+    assert refusal.value.reason == bsdp.R_RATE
+
+
+def test_codes_per_minute_are_limited_for_all_addresses():
+    clock = [0.0]
+    window = PairingWindow(lambda: clock[0])
+
+    def ask(number):
+        hello = bsdp.Hello.parse(hello_body(device_id=f"{number:020d}"))
+        window.forget(window.request(hello, "111111", f"192.168.0.{number}", "wifi"))
+    for number in range(CODES_PER_MINUTE):
+        ask(number)
+        clock[0] += 1
+    with pytest.raises(PairingRefused) as refusal:
+        ask(99)
+    assert refusal.value.reason == bsdp.R_RATE
+    clock[0] = 60.5                                   # the first of them is a minute old
+    ask(99)
+
+
+def test_every_code_nobody_approved_counts(hub):
+    """Asking again and again would show enough codes to find the one on the phone."""
+    made = hub(lan=True)
+    device_id = "0123456789abcdef"
+    shown = []
+    failures = 0
+    try:
+        for failures in range(FAILURES_BEFORE_BAN + 3):
+            client = Client(made.port, device_id=device_id)
+            shown.append(client)
+            client.connect()
+            client.hello()
+            client.send_json(bsdp.PAIR, client.confirm_body())
+            assert client.recv().kind == bsdp.PAIR_WAIT
+            # The one before is replaced, and counted, as soon as its thread wakes up.
+            assert wait_for(lambda n=failures: made.failures.get("192.168.0.1", (0,))[0] == n)
+    except OSError:                                   # turned away: no more codes
+        pass
+    finally:
+        for client in shown:
+            client.close()
+    assert len(shown) == FAILURES_BEFORE_BAN + 2 and shown[-1].challenge is None
+
+
+def test_refused_pairing_counts_once(hub):
+    made = hub(lan=True)
+    client = Client(made.port).connect()
+    client.hello()
+    thread, result = ask_to_pair(made, client)
+    made.decide(made.status()["requests"][0]["request"], False)
+    thread.join(5)
+    assert result["ok"] is False and wait_for(lambda: not handshake_threads())
+    assert made.failures["192.168.0.1"][0] == 1
+    client.close()
+
+
+def after_hello(made):
+    client = Client(made.port).connect()
+    client.hello()
+    client.send(b"GET / HTTP/1.1\r\n\r\n")
+    return client
+
+
+def raw(data):
+    def start(made):
+        sock = socket.create_connection(("127.0.0.1", made.port))
+        sock.sendall(data)
+        return sock
+    return start
+
+
+@pytest.mark.parametrize("start", [after_hello, raw(b"GET / HTTP/1.1\r\n\r\n"), raw(b""), raw(b"\x16\x03\x01")],
+                         ids=["garbage after HELLO", "no TLS", "silence", "silence inside TLS"])
+def test_garbage_and_silence_are_failures(hub, monkeypatch, start):
+    monkeypatch.setattr("bsmd.displays.android.hub.HANDSHAKE_TIMEOUT", 0.5)
+    made = hub(lan=True)
+    peer = start(made)
+    try:
+        assert wait_for(lambda: made.failures.get("192.168.0.1", (0,))[0] == 1)
+    finally:
+        peer.close()
+
+
+def test_what_ends_with_the_listener_is_no_failure(hub, monkeypatch):
+    monkeypatch.setattr("bsmd.displays.android.hub.HANDSHAKE_TIMEOUT", 0.5)
+    made = hub(lan=True)
+    silent = raw(b"")(made)
+    assert wait_for(lambda: made.slots)
+    made.stop_listening()
+    assert wait_for(lambda: not handshake_threads()) and made.failures == {}
+    silent.close()
+
+
+def test_refusals_a_phone_meets_by_itself_are_no_failure(hub):
+    """An app that tries again after each of them must not ban its address, which may be the
+    whole home behind another router."""
+    made = hub(lan=True)
+    waiting = Client(made.port, source="127.0.0.5").connect()
+    waiting.hello()
+    thread, _result = ask_to_pair(made, waiting)
+    neighbor = Client(made.port, source="127.0.0.6")
+    assert neighbor.login(*open_ticket(made))
+    neighbor.close()
+
+    def refused(**kwargs):
+        return Client(made.port, source="127.0.0.6", **kwargs)
+    for _ in range(FAILURES_BEFORE_BAN + 1):
+        busy = refused(device_id=waiting.device_id).connect()     # its request is open on another address
+        busy.hello()
+        assert busy.pair_confirm() is False and busy.reject["reason"] == bsdp.R_BUSY
+        old = refused(legacy=True).connect()
+        old.hello()
+        assert old.pair_confirm() is False and old.reject["reason"] == bsdp.R_VERSION
+        stranger = refused(token=b"y" * 32)
+        assert not stranger.login() and stranger.reject["reason"] == bsdp.R_UNKNOWN
+        late = refused()
+        assert not late.login("0123456789abcdef", bsdp.b64e(b"s" * 16)) and late.reject["reason"] == bsdp.R_EXPIRED
+        left = refused().connect()                    # the link broke before anything was proven
+        left.hello()
+        for client in (busy, old, stranger, late, left):
+            client.close()
+    again = refused(device_id=neighbor.device_id, token=neighbor.token)
+    assert again.login() and made.failures == {}
+    again.close()
+    waiting.close()
+    thread.join(5)
+
+
+def handshake_threads():
+    return [thread for thread in threading.enumerate() if thread.name.startswith("android-hs")]
+
+
+def test_connections_a_phone_did_not_need_are_no_failure(hub):
+    """The app tries every address at once and closes the ones that lost before it sends anything."""
+    made = hub(lan=True)
+    for _ in range(FAILURES_BEFORE_BAN + 1):
+        accepted = made.counters["accepted"]
+        socket.create_connection(("127.0.0.1", made.port)).close()
+        assert wait_for(lambda n=accepted: made.counters["accepted"] == n + 1 and not handshake_threads())
+    client = Client(made.port)
+    assert client.login(*open_ticket(made))
+    client.close()
+
+
+@pytest.mark.parametrize("start", [b"", b"\x16\x03\x01"])
+def test_the_address_with_most_connections_makes_room(hub, start):
+    """Connections that say nothing, or stop inside the TLS handshake, keep nobody out; the only
+    connection of an address stays, however old."""
+    made = hub(lan=True)
+    greeted = Client(made.port).connect()
+    silent = []
+
+    def crowd(last):
+        silent.append(socket.create_connection(("127.0.0.1", made.port), source_address=(f"127.0.0.{last}", 0)))
+        silent[-1].sendall(start)
+        accepted = len(silent) + 1
+        assert wait_for(lambda: made.counters["accepted"] == accepted)
+    try:
+        assert greeted.hello()["need"] == "pair"
+        for last in (4, 2, 2, 2, 3, 3, 3):
+            crowd(last)
+        time.sleep(0.2)
+        client = Client(made.port, source="127.0.0.9")
+        assert client.login(*open_ticket(made)), client.reject
+        client.close()
+        for index, closed in ((1, True), (0, False), (2, False), (4, False)):
+            silent[index].settimeout(3 if closed else 0.2)
+            with contextlib.nullcontext() if closed else pytest.raises(TimeoutError):
+                assert silent[index].recv(1) == b""
+        assert wait_for(lambda: len(handshake_threads()) == MAX_HANDSHAKES - 1)
+        assert made.failures == {}                    # it did nothing wrong: the computer chose
+        assert greeted.pair_ticket(*open_ticket(made))
+    finally:
+        greeted.close()
+        for sock in silent:
+            sock.close()
+
+
+def test_only_connections_make_no_room_for_more(hub):
+    made = hub(lan=True)
+    singles = [made._take_slot(f"10.0.0.{number}", None) for number in range(MAX_HANDSHAKES)]
+    assert all(singles) and made._take_slot("10.0.0.99", None) is None and made.slots == singles
+    for slot in singles[:2]:
+        made._free_slot(slot)
+    pair = [made._take_slot("10.0.0.50", None) for _ in range(2)]
+    assert made._take_slot("10.0.0.50", None) is None and made._take_slot("10.0.0.7", None) is None
+    assert not any(slot.evicted for slot in singles + pair)
+
+
+def test_all_of_loopback_is_one_address(hub):
+    """A local program has 127.0.0.0/8 for itself: eight connections keep no phone out, and one
+    pairing request is all it shows."""
+    made = hub(lan=True)
+    phone = Client(made.port, source="127.0.0.7")
+    assert phone.login(*open_ticket(made))
+    phone.close()
+    idle = [socket.create_connection(("127.0.0.1", made.port), source_address=(f"127.0.1.{last}", 0))
+            for last in range(20, 28)]
+    try:
+        assert wait_for(lambda: made.counters["accepted"] + made.counters["rejected"] == 1 + len(idle))
+        assert len(made.slots) == MAX_HANDSHAKES_PER_ADDRESS
+        again = Client(made.port, source="127.0.0.7", device_id=phone.device_id, token=phone.token)
+        assert again.login()
+        again.close()
+    finally:
+        for sock in idle:
+            sock.close()
+    assert wait_for(lambda: not made.slots)
+    asking = [Client(made.port, transport="usb-adb", source=f"127.0.1.{last}").connect() for last in (30, 31)]
+    for client in asking:
+        client.hello()
+    thread, _result = ask_to_pair(made, asking[0])
+    assert asking[1].pair_confirm() is False and asking[1].reject["reason"] == bsdp.R_BUSY
+    for client in asking:
+        client.close()
+    thread.join(5)
+
+
+@pytest.mark.parametrize("ending", ["left after HELLO", "unknown device", "old ticket"])
+def test_connections_without_a_login_have_a_budget(hub, monkeypatch, caplog, ending):
+    """None of these endings is a failure, but each costs a TLS handshake and lines in the log."""
+    clock = [1000.0]
+    monkeypatch.setattr("bsmd.displays.android.hub.HANDSHAKES_PER_MINUTE", 6)
+    made = hub(lan=True, clock=lambda: clock[0])
+    phone = Client(made.port, source="127.0.0.7")
+    assert phone.login(*open_ticket(made))
+    phone.close()
+
+    def come_and_go():
+        client = Client(made.port, source="127.0.0.66", token=b"y" * 32 if ending == "unknown device" else None)
+        if ending == "left after HELLO":
+            client.connect().hello()
+            client.close()
+        else:
+            client.login("0123456789abcdef", bsdp.b64e(b"s" * 16))
+
+    def login():
+        again = Client(made.port, source="127.0.0.7", device_id=phone.device_id, token=phone.token)
+        ok = again.login()
+        again.close()
+        return ok
+    accepted = made.counters["accepted"]
+    with caplog.at_level("INFO", logger="bsmd"):
+        for _ in range(12):
+            with contextlib.suppress(OSError):
+                come_and_go()
+            assert wait_for(lambda: not handshake_threads())
+    assert made.counters["accepted"] - accepted == 6 and made.failures == {}
+    assert len([r for r in caplog.records if "no more for now" in r.getMessage()]) == 1
+    assert all(login() for _ in range(8))             # logins do not count, and others are not affected
+    clock[0] += 61
+    come_and_go()
+    assert wait_for(lambda: made.counters["accepted"] - accepted == 6 + 8 + 1)
+
+
+def test_an_address_cannot_make_the_hub_forget_what_it_spent(hub):
+    clock = [1000.0]
+    made = hub(clock=lambda: clock[0])
+    for table in (made.failures, made.unfinished):
+        for _ in range(5):
+            made._count(table, "10.0.0.1")
+        for number in range(3 * MAX_ADDRESSES_COUNTED):
+            clock[0] += 0.01
+            assert made._count(table, f"10.1.{number // 256}.{number % 256}") == 1
+        assert len(table) == MAX_ADDRESSES_COUNTED and table["10.0.0.1"][0] == 5
+    clock[0] += 61
+    made._count(made.failures, "10.0.0.2")            # its minute is over: it leaves first
+    assert "10.0.0.2" in made.failures and len(made.failures) == MAX_ADDRESSES_COUNTED
+
+
+@contextlib.contextmanager
+def crowding(made, attack):
+    """Two other addresses that keep four connections each, opening a new one as soon as one ends."""
+    stop = threading.Event()
+
+    def run(source):
+        while not stop.is_set():
+            with contextlib.suppress(OSError):
+                attack(source, stop)
+    threads = [threading.Thread(target=run, args=(f"127.0.0.{66 + number % 2}",)) for number in range(8)]
+    accepted = made.counters["accepted"]
+    for thread in threads:
+        thread.start()
+    try:
+        assert wait_for(lambda: made.counters["accepted"] >= accepted + MAX_HANDSHAKES)
+        yield
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(10)
+
+
+def attempts_to_connect(made, phone, delay):
+    """How many times a paired phone had to try, for each of its connections."""
+    needed = []
+    for _ in range(12):
+        for attempt in range(1, 4):
+            client = Client(made.port, source="127.0.0.7", device_id=phone.device_id, token=phone.token)
+            with contextlib.suppress(OSError):
+                client.sock = socket.create_connection(("127.0.0.1", made.port), source_address=("127.0.0.7", 0))
+                time.sleep(delay)
+                client.sock = tls_client(client.sock)
+                client.cert_fp = made.identity.fingerprint
+                client.hello()
+                if client.auth():
+                    needed.append(attempt)
+                    break
+            client.close()
+        else:
+            needed.append(None)
+        client.close()
+    return needed
+
+
+def tls_client(raw):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    raw.settimeout(5)
+    return context.wrap_socket(raw)
+
+
+def hold_silently(made):
+    def attack(source, stop):
+        with socket.create_connection(("127.0.0.1", made.port), source_address=(source, 0)) as sock:
+            sock.settimeout(0.05)
+            while not stop.is_set():
+                with contextlib.suppress(TimeoutError):
+                    if not sock.recv(1):
+                        return
+    return attack
+
+
+def leave_after_hello(made):
+    def attack(source, _stop):
+        client = Client(made.port, source=source)
+        try:
+            client.connect().hello()
+        finally:
+            client.close()
+    return attack
+
+
+@pytest.mark.parametrize("delay", [0, 0.02])
+@pytest.mark.parametrize("attack", [hold_silently, leave_after_hello])
+def test_two_addresses_cannot_keep_a_paired_phone_out(hub, attack, delay):
+    made = hub(lan=True)
+    phone = Client(made.port, source="127.0.0.7")
+    assert phone.login(*open_ticket(made))
+    phone.close()
+    with crowding(made, attack(made)):
+        needed = attempts_to_connect(made, phone, delay)
+    assert all(attempt in (1, 2) for attempt in needed), needed
+
+
+def test_pairing_removed_during_the_handshake(hub, caplog):
+    made = hub()
+    client = Client(made.port)
+    assert client.login(*open_ticket(made))
+    client.close()
+    again = Client(made.port, device_id=client.device_id, token=client.token).connect()
+    assert again.hello()["need"] == "auth"
+    made.revoke(client.welcome["display_id"])
+    with caplog.at_level("ERROR", logger="bsmd"):
+        assert again.auth() is False and again.reject["reason"] == bsdp.R_UNKNOWN
+    assert not caplog.records
+    again.close()
+
+
+def relay_from_the_cable(made, app, legacy=False):
+    """What a hostile USB host does: the phone answers it on the cable, it answers the computer's
+    network door with that. Returns the client that stands at the door."""
+    door = Client(made.port, device_id=app.device_id, legacy=legacy).connect()
+    door.nonce = app.nonce
+    door.code_nonce = app.code_nonce
+    app.challenge = door.hello()                      # passed on as it came
+    body = app.auth_body()                            # app.cert_fp is empty: no TLS on the cable
+    if legacy:
+        body.pop("channel", None)
+    door.send_json(bsdp.AUTH, body)
+    door._finish()
+    return door
+
+
+def test_answers_of_a_phone_on_the_cable_are_useless_on_the_network(hub, tmp_path):
+    made = hub()
+    phone = Client(made.port)
+    assert phone.login(*open_ticket(made))
+    phone.close()
+    for stripped in (False, True):                    # with the proof of the channel, or without it
+        on_cable = Client(device_id=phone.device_id, token=phone.token, sock=object())
+        door = relay_from_the_cable(made, on_cable, legacy=stripped)
+        assert door.welcome is None and door.reject["reason"] == bsdp.R_AUTH, stripped
+        door.close()
+    honest = Client(made.port, device_id=phone.device_id, token=phone.token, pinned=phone.cert_fp)
+    assert honest.login()
+    honest.close()
+
+
+def test_an_updated_app_is_held_to_the_proof_of_the_channel(hub):
+    """An old app keeps its pairing; from the first time it sends the proof, it always must."""
+    made = hub()
+    old = Client(made.port, legacy=True)
+    assert old.login(*open_ticket(made))
+    old.close()
+
+    def login(legacy):
+        client = Client(made.port, device_id=old.device_id, token=old.token, legacy=legacy)
+        ok = client.login()
+        client.close()
+        return ok
+    assert login(legacy=True) and login(legacy=True) and login(legacy=False)
+    made.stop()
+    made = hub()                                      # remembered across a restart
+    assert login(legacy=True) is False and login(legacy=False)
+
+
+def ask_to_pair(made, client):
+    """``client`` (after HELLO) waits for the decision in a thread; returns (thread, result)."""
+    result = {}
+
+    def run():
+        try:
+            result["ok"] = client.pair_confirm()
+        except OSError as error:                      # the computer closed the link
+            result["error"] = error
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert wait_for(lambda: made.status()["requests"])
+    return thread, result
+
+
+def test_abandoned_pairing_counts_as_a_failure(hub):
+    made = hub(lan=True)
+    client = Client(made.port).connect()
+    client.hello()
+    client.send_json(bsdp.PAIR, client.confirm_body())
+    assert wait_for(lambda: made.status()["requests"])
+    client.close()
+    assert wait_for(lambda: made.failures.get("192.168.0.1", (0,))[0] == 1)
+    assert made.status()["requests"] == []
+
+
+def pair_by_code(made, client):
+    client.connect()
+    client.hello()
+    thread, result = ask_to_pair(made, client)
+    made.decide(made.status()["requests"][0]["request"], True)
+    thread.join(5)
+    assert result.get("ok"), result
+    return client
+
+
+def stored_devices(made):
+    with open(made.store.path, encoding="utf-8") as handle:
+        return json.load(handle)["devices"]
+
+
+def test_pairing_cancelled_on_the_phone_is_undone(hub):
+    """The computer allowed first; then the person at the phone saw another code there."""
+    made = hub()
+    stranger = pair_by_code(made, Client(made.port))
+    stranger.send_json(bsdp.BYE, {"reason": "cancelled"})
+    assert wait_for(lambda: stored_devices(made) == {})
+    stranger.close()
+
+    phone = Client(made.port)
+    assert phone.login(*open_ticket(made))
+    phone.close()
+    before = stored_devices(made)
+    again = pair_by_code(made, Client(made.port, device_id=phone.device_id))
+    assert stored_devices(made) != before
+    again.send_json(bsdp.BYE, {"reason": "cancelled"})
+    assert wait_for(lambda: stored_devices(made) == before)
+    again.close()
+    back = Client(made.port, device_id=phone.device_id, token=phone.token)
+    assert back.login()
+    back.close()
+
+
+@pytest.mark.parametrize("messages", [[(bsdp.BYE, {"reason": "paused"})],
+                                      [(bsdp.VIEW, {"w": 1280, "h": 720}), (bsdp.BYE, {"reason": "cancelled"})]])
+def test_a_pairing_in_use_is_not_undone(hub, messages):
+    made = hub()
+    client = pair_by_code(made, Client(made.port))
+    for kind, body in messages:
+        client.send_json(kind, body)
+    assert wait_for(lambda: not made.available(client.device_id))
+    assert list(stored_devices(made)) == [client.device_id]
+    client.close()
+
+
+def test_a_full_list_gets_back_the_phone_a_cancelled_pairing_pushed_out(tmp_path):
+    store = DeviceStore(str(tmp_path / "paired.json"), clock=iter(range(1000)).__next__)
+    hellos = [bsdp.Hello.parse(hello_body(device_id=f"{number:020d}")) for number in range(MAX_PAIRED + 1)]
+    for hello in hellos[:-1]:
+        store.add(hello)
+    before = dict(store.devices)
+    _token, undo = store.add(hellos[-1])
+    assert hellos[0].device_id not in store.devices
+    undo()
+    undo()                                            # said twice: nothing more happens
+    assert store.devices == before
+
+    token, undo = store.add(hellos[-1])               # and one that found its way back meanwhile
+    again, _undo = store.add(hellos[0])
+    undo()
+    assert store.token(hellos[0].device_id) == again != token
+    assert hellos[-1].device_id not in store.devices
+
+
+def test_only_the_pairing_that_was_cancelled_is_undone(tmp_path):
+    """Its BYE may come after the window removed the phone, or after it paired by other means."""
+    store = DeviceStore(str(tmp_path / "paired.json"))
+    hello = bsdp.Hello.parse(hello_body())
+    store.add(hello)
+    _token, undo = store.add(hello)
+    store.revoke(bsdp.display_id(hello.device_id))
+    undo()
+    assert store.devices == {}
+    _token, undo = store.add(hello)
+    newer, _undo = store.add(hello)
+    undo()
+    assert store.token(hello.device_id) == newer
+
+
+def test_pairings_wait_for_the_disk_and_logins_do_not(hub, monkeypatch):
+    from bsmd.displays.android import security
+    made = hub()
+    write, waited = security.atomic_write_json, []
+
+    def writing(*args, durable=False, **kwargs):
+        waited.append(durable)
+        write(*args, durable=durable, **kwargs)
+    monkeypatch.setattr(security, "atomic_write_json", writing)
+
+    def written():
+        done, waited[:] = list(waited), []
+        return done
+    phone = Client(made.port)
+    assert phone.login(*open_ticket(made)) and written() == [True]
+    phone.close()
+    again = Client(made.port, device_id=phone.device_id, token=phone.token)
+    assert again.login() and written() == [False]
+    again.close()
+    _token, undo = made.store.add(bsdp.Hello.parse(hello_body()))
+    undo()
+    assert written() == [True, True]
+    made.revoke(phone.welcome["display_id"])
+    assert written() == [True]
+
+
+def test_a_cancel_that_arrives_while_the_pairing_is_stored(hub, monkeypatch):
+    made = hub()
+    add = made.store.add
+
+    def slow_disk(*args):
+        link = made.slots[0].link
+        result = add(*args)
+        client.send_json(bsdp.BYE, {"reason": "cancelled"})
+        assert wait_for(lambda: link.bye_reason == "cancelled" and not link.alive)
+        return result
+    monkeypatch.setattr(made.store, "add", slow_disk)
+    client = Client(made.port).connect()
+    client.hello()
+    thread, result = ask_to_pair(made, client)
+    made.decide(made.status()["requests"][0]["request"], True)
+    thread.join(5)
+    assert not result.get("ok") and wait_for(lambda: not handshake_threads())
+    assert stored_devices(made) == {}
+    client.close()
+
+
+def test_switching_the_network_off_ends_a_pairing_in_progress(hub):
+    made = hub()
+    client = Client(made.port, transport="wifi").connect()
+    client.hello()
+    thread, result = ask_to_pair(made, client)
+    request = made.status()["requests"][0]["request"]
+    made.stop_listening()
+    made.decide(request, True)                        # too late
+    thread.join(5)
+    assert not result.get("ok") and made.devices() == []
+    client.close()
+
+
+def test_a_link_of_a_closed_listener_is_not_registered(hub):
+    made = hub()
+    pc_end, phone_end = socket.socketpair()
+    link = Link(pc_end, transport="network", address="192.168.0.7").start()
+    stop = threading.Event()
+    thread = threading.Thread(target=made.handshake, args=(link, b"", stop), daemon=True)
+    thread.start()
+    ticket, secret = open_ticket(made)
+    client = Client(sock=phone_end, transport="wifi").connect()
+    try:
+        client.hello()
+        stop.set()
+        with contextlib.suppress(OSError):            # the answer may still arrive before the link closes
+            client.pair_ticket(ticket, secret)
+        thread.join(5)
+        assert not link.alive and made.devices() == []
+    finally:
+        made.stop()
+        phone_end.close()
+
+
+def test_ticket_needs_its_secret(hub):
+    """The ticket id alone (seen over a shoulder, in a log) pairs nothing and stays usable."""
+    made = hub()
+    ticket, secret = open_ticket(made)
+    client = Client(made.port)
+    assert not client.login(ticket, bsdp.b64e(b"x" * 16)) and client.reject["reason"] == bsdp.R_AUTH
+    assert made.status()["paired"] == [] and made.pairing.peek(ticket) == bsdp.b64d(secret)
+
+
+def test_repeated_errors_are_logged_once(hub, caplog):
+    made = hub()
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        with caplog.at_level("WARNING", logger="bsmd"):
+            for _ in range(3):
+                assert made.listen(taken.getsockname()[1], host="127.0.0.1") is False
+    assert made.error and len(caplog.records) == 1
+
+
+@pytest.mark.parametrize("name", ["server.key", "server.crt"])
+@pytest.mark.parametrize("content", [b"", b"garbage \xff", None])
+def test_damaged_certificate_is_made_again(tmp_path, hub, caplog, name, content):
+    first = hub()
+    old = first.identity.fingerprint
+    first.stop()
+    path = tmp_path / "state" / "android" / name
+    path.unlink() if content is None else path.write_bytes(content)
+    with caplog.at_level("WARNING", logger="bsmd"):
+        again = hub()
+    assert again.identity.fingerprint != old and "pair again" in caplog.text
+    client = Client(again.port)
+    assert client.login(*open_ticket(again)) and client.cert_fp == again.identity.fingerprint
+    client.close()
+
+
+def test_paired_phones_survive_a_read_error(tmp_path, hub, monkeypatch):
+    made = hub()
+    client = Client(made.port)
+    assert client.login(*open_ticket(made))
+    client.close()
+    made.stop()
+    state = tmp_path / "state" / "android"
+    for name in ("paired.json", "server.json"):
+        before = (state / name).read_bytes()
+
+        def denied(path, *args, _name=name, **kwargs):
+            if str(path).endswith(_name):
+                raise PermissionError(13, "Permission denied", str(path))
+            return open(path, *args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr("bsmd.displays.android.security.open", denied, raising=False)
+            other = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+            assert other.prepare() is False and "Permission denied" in other.error
+        assert (state / name).read_bytes() == before
+        assert other.prepare() and len(other.status()["paired"]) == 1      # it heals by itself
+
+
+def test_damaged_list_of_phones_is_kept_aside(tmp_path, hub, caplog):
+    made = hub()
+    made.stop()
+    path = tmp_path / "state" / "android" / "paired.json"
+    path.write_text('{"devices": {"half')
+    with caplog.at_level("WARNING", logger="bsmd"):
+        again = hub()
+    assert again.status()["paired"] == [] and "pair again" in caplog.text
+    client = Client(again.port)
+    assert client.login(*open_ticket(again))
+    client.close()
+    assert (path.parent / "paired.json.damaged").read_text() == '{"devices": {"half'
+
+
+def test_damaged_entries_are_dropped_and_kept_aside(tmp_path, hub, caplog):
+    made = hub()
+    client = Client(made.port)
+    assert client.login(*open_ticket(made))
+    client.close()
+    made.stop()
+    state = tmp_path / "state" / "android"
+    data = json.loads((state / "paired.json").read_text())
+    data["devices"]["fedcba9876543210"] = {"token": "short", "name": "Broken"}
+    text = json.dumps(data)
+    (state / "paired.json").write_text(text)
+    with caplog.at_level("WARNING", logger="bsmd"):
+        again = hub()
+    assert [entry["name"] for entry in again.status()["paired"]] == ["Pixel Test"]
+    assert "1 of 2" in caplog.text and "short" not in caplog.text
+    assert (state / "paired.json.damaged").read_text() == text
+    assert "Broken" not in (state / "paired.json").read_text()
+    again.stop()
+    caplog.clear()
+    hub()                                             # said once, not at every start
+    assert "damaged" not in caplog.text
+
+
+@pytest.mark.parametrize("content", ['{"server_id": "XYZ"}', '{"server_id": 5}', "[]", "{"])
+def test_damaged_server_id_is_reported_and_kept_aside(tmp_path, hub, caplog, content):
+    old = hub()
+    old.stop()
+    path = tmp_path / "state" / "android" / "server.json"
+    path.write_text(content)
+    with caplog.at_level("WARNING", logger="bsmd"):
+        again = hub()
+    assert again.identity.server_id != old.identity.server_id and "pair again" in caplog.text
+    assert (path.parent / "server.json.damaged").read_text() == content
 
 
 # ------------------------------------------------------------------ remote access (Tailscale / VPN)
@@ -428,6 +1335,53 @@ def test_link_answers_pings_and_bounds_its_backlog():
         assert reply[0].kind == bsdp.PONG and bsdp.parse_token(reply[0].payload) == 99
         b.sendall(bsdp.json_message(bsdp.STATS, {}) * 80)     # nobody handles them yet
         assert wait_for(lambda: not link.alive, timeout=3)
+    finally:
+        link.close()
+        b.close()
+
+
+@pytest.mark.parametrize("message", [bsdp.message(bsdp.PING, bsdp.TOKEN_BODY.pack(7)),
+                                     bsdp.message(bsdp.PONG, bsdp.TOKEN_BODY.pack(7)),
+                                     bsdp.json_message(bsdp.STATS, {"fps": 2}),
+                                     bsdp.json_message(bsdp.VIEW, {"w": 1280, "h": 720})])
+def test_a_phone_left_in_an_earlier_session_is_told_over_the_network(hub, message):
+    made = hub(lan=True)
+    client = Client(made.port).connect()
+    client.send(message)
+    answer = client.recv()
+    assert (answer.kind, answer.json()) == (bsdp.BYE, {"reason": "closed"})
+    with pytest.raises(OSError):
+        client.recv()
+    assert made.failures == {}
+    client.close()
+
+
+def test_goodbye_is_answered_over_the_accessory():
+    for transport, answered in (("usb-accessory", [bsdp.BYE]), ("wifi", [])):
+        a, b = socket.socketpair()
+        link = Link(a, transport=transport, address="x").start()
+        try:
+            b.settimeout(3)
+            b.sendall(bsdp.json_message(bsdp.BYE, {"reason": "background"}))
+            assert [msg.kind for msg in bsdp.Parser().feed(b.recv(100))] == answered, transport
+            assert wait_for(lambda link=link: not link.alive, timeout=3)
+        finally:
+            link.close()
+            b.close()
+
+
+def test_pings_of_a_peer_that_never_reads_are_bounded(monkeypatch):
+    from bsmd.displays.android import link as link_module
+    monkeypatch.setattr(link_module, "OUTBOX_LIMIT", 4096)
+    a, b = socket.socketpair()
+    link = Link(a, transport="wifi", address="x").start()
+    ping = bsdp.message(bsdp.PING, bsdp.TOKEN_BODY.pack(1)) * 1000
+    try:
+        a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        for _ in range(200):
+            b.sendall(ping)
+        assert wait_for(lambda: link.bytes_in == 200 * len(ping))
+        assert link.alive and link.queued() < 8192
     finally:
         link.close()
         b.close()
@@ -732,13 +1686,17 @@ def test_android_phones_are_recognised_by_their_interfaces(tmp_path):
     assert phones[0]["serial"] == "R58M" and phones[0]["bus"] == 3 and phones[0]["address"] == 7
 
 
-class FakeTimeout(Exception):
+class FakeUsbError(Exception):
+    pass
+
+
+class FakeTimeout(FakeUsbError):
     pass
 
 
 class FakeUsb:
     """Just enough of pyusb (usb.core + usb.util) for AOA."""
-    USBTimeoutError = FakeTimeout
+    USBTimeoutError, USBError = FakeTimeout, FakeUsbError
     ENDPOINT_IN, ENDPOINT_OUT = 0x80, 0x00
 
     def __init__(self, device):
@@ -757,6 +1715,7 @@ class FakeUsb:
 
     def release_interface(self, device, _interface):
         device.claimed = False
+        device.in_use_at_release = device.in_use
 
     def dispose_resources(self, _device):
         pass
@@ -767,21 +1726,28 @@ class FakeUsb:
 
 
 class Endpoint:
-    def __init__(self, sock, address):
+    wMaxPacketSize = 512
+
+    def __init__(self, sock, address, device=None):
         self.sock = sock
         self.bEndpointAddress = address
+        self.device = device
 
     def read(self, size, timeout=500):
         self.sock.settimeout(timeout / 1000)
+        self.device.in_use += 1
         try:
             data = self.sock.recv(size)
         except socket.timeout:
             raise FakeTimeout() from None
+        finally:
+            self.device.in_use -= 1
         if not data:
             raise OSError("unplugged")
         return data
 
     def write(self, data, timeout=3000):
+        self.device.writes.append(len(data))
         self.sock.sendall(bytes(data))
         return len(data)
 
@@ -793,6 +1759,10 @@ class AccessoryDevice:
         self.protocol = protocol
         self.transfers = []
         self.claimed = False
+        self.configured = True
+        self.in_use = 0                    # transfers in progress
+        self.in_use_at_release = None
+        self.writes = []
         self.pc_end, self.phone_end = socket.socketpair()
 
     def ctrl_transfer(self, request_type, request, value, index, data=None, timeout=None):
@@ -805,10 +1775,166 @@ class AccessoryDevice:
         return False
 
     def set_configuration(self):
-        pass
+        if self.configured:
+            raise FakeUsbError("Resource busy")            # adb holds the other interface
+        self.configured = True
 
     def get_active_configuration(self):
-        return {(0, 0): [Endpoint(self.pc_end, 0x81), Endpoint(self.pc_end, 0x01)]}
+        if not self.configured:
+            raise FakeUsbError("Configuration not set")
+        return {(0, 0): [Endpoint(self.pc_end, 0x81, self), Endpoint(self.pc_end, 0x01, self)]}
+
+    def unplug(self):
+        self.pc_end.close()
+        self.phone_end.close()
+
+
+@pytest.fixture
+def bridge():
+    made = []
+
+    def start(configured=True):
+        device = AccessoryDevice()
+        device.configured = configured
+        opened = aoa.AccessoryBridge(device, FakeUsb(device), FakeUsb(device))
+        made.append((device, opened, opened.open()))
+        return made[-1]
+    yield start
+    for device, opened, sock in made:
+        opened.close()
+        assert opened.released.wait(5)
+        sock.close()
+        device.unplug()
+
+
+def test_accessory_writes_end_with_a_short_packet(bridge):
+    device, _bridge, sock = bridge()
+    device.phone_end.settimeout(5)
+    for writes in ([512, 0], [100], [16384], [16384, 1024, 0]):
+        device.writes.clear()
+        sock.sendall(b"x" * sum(writes))
+        got = 0
+        while got < sum(writes):
+            got += len(device.phone_end.recv(65536))
+        assert wait_for(partial(operator.eq, device.writes, writes)), (writes, device.writes)
+
+
+def test_accessory_is_configured_only_when_needed(bridge):
+    assert bridge(configured=True)[0].claimed
+    assert bridge(configured=False)[0].claimed
+
+
+def test_accessory_is_released_after_its_last_transfer(bridge):
+    device, opened, _sock = bridge()
+    assert wait_for(lambda: device.in_use == 1)
+    opened.close()
+    assert opened.released.wait(5)
+    assert device.in_use_at_release == 0 and device.claimed is False
+
+
+def test_idle_accessory_stays_claimed_until_the_app_opens(tmp_path, monkeypatch):
+    from bsmd.displays.android import hub as hub_module
+    monkeypatch.setattr(hub_module, "HANDSHAKE_TIMEOUT", 0.3)
+    device = AccessoryDevice()
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    made.prepare()
+    info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
+    clock = [100.0]
+    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device),
+                                   clock=lambda: clock[0])
+    made.aoa = watcher
+
+    def step(**kwargs):
+        clock[0] += 2
+        watcher.step({"android_usb": True, **kwargs})
+    try:
+        step()
+        _bridge, link = watcher.bridges["3-1"]
+        time.sleep(0.8)
+        step()
+        assert watcher.bridges["3-1"][1] is link and link.alive
+        client = Client(sock=device.phone_end, transport="usb-accessory").connect()
+        assert client.hello()["need"] == "pair"
+        step(android_usb=False)                       # nobody is connected through it: let it go
+        assert wait_for(lambda: not device.claimed)
+    finally:
+        made.stop()
+        device.unplug()
+
+
+def test_idle_accessory_costs_no_wakeups_of_ours(tmp_path, monkeypatch):
+    """A phone may sit on the cable for hours with the app closed."""
+    device = AccessoryDevice()
+    waits = []
+    real_get = queue.Queue.get
+
+    def get(self, block=True, timeout=None):
+        if threading.current_thread().name.startswith("android-hs"):
+            waits.append(timeout)
+        return real_get(self, block, timeout)
+    monkeypatch.setattr(queue.Queue, "get", get)
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    bridge = aoa.AccessoryBridge(device, FakeUsb(device), FakeUsb(device))
+    link = Link(bridge.open(), transport="usb-accessory", address="usb:3-1").start()
+    try:
+        made.adopt(link)
+        assert wait_for(lambda: waits)
+        time.sleep(0.8)
+        assert waits == [None] and bridge.theirs.gettimeout() is None
+        device.unplug()                               # and the end of the cable still ends everything
+        assert bridge.released.wait(3) and wait_for(lambda: not link.alive)
+        assert wait_for(lambda: not handshake_threads())
+    finally:
+        bridge.close()
+        link.close()
+        made.stop()
+
+
+def test_a_phone_left_in_an_earlier_session_connects_again_over_the_cable(tmp_path):
+    """The service was restarted: the app on the cable cannot see it, and goes on with its PING
+    and STATS every five seconds."""
+    device = AccessoryDevice()
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    made.prepare()
+    info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
+    clock = [100.0]
+    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device),
+                                   clock=lambda: clock[0])
+    made.aoa = watcher
+    try:
+        watcher.step({"android_usb": True})
+        app = Client(sock=device.phone_end, transport="usb-accessory").connect()
+        app.send(bsdp.message(bsdp.PING, bsdp.TOKEN_BODY.pack(7)) + bsdp.json_message(bsdp.STATS, {"fps": 2}))
+        assert [app.recv().kind] == [bsdp.BYE]
+        app.send_json(bsdp.BYE, {"reason": "closed"})             # what the app answers to it
+        assert watcher.bridges["3-1"][0].released.wait(5)
+        clock[0] += 2
+        watcher.step({"android_usb": True})
+        again = Client(sock=device.phone_end, transport="usb-accessory").connect()
+        assert again.hello()["need"] == "pair"
+    finally:
+        made.stop()
+        device.unplug()
+
+
+def test_usb_error_goes_away_with_the_phone(tmp_path):
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    device = AccessoryDevice()
+    usb = FakeUsb(device)
+
+    def denied(*_args):
+        raise FakeUsbError("Access denied")
+    usb.claim_interface = denied
+    found = [UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)]
+    clock = [100.0]
+    watcher = aoa.AccessoryWatcher(made, scan=lambda: found, usb_core=usb, usb_util=usb, clock=lambda: clock[0])
+    watcher.step({"android_usb": True})
+    assert "Access denied" in watcher.error
+    found.clear()
+    clock[0] += 2
+    watcher.step({"android_usb": True})
+    assert watcher.error is None
+    device.unplug()
 
 
 def test_switch_sends_the_aoa_sequence():

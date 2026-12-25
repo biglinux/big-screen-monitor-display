@@ -30,9 +30,13 @@ class FrameCanvas {
     @Volatile var hasFrame = false
         private set
 
+    /** Longest side of the screen, as announced: a larger picture is refused before it takes memory. */
+    @Volatile var maxSide = 0
+
     /** Session thread. */
     fun apply(payload: ByteArray) {
         val header = Bsdp.rectHeader(payload)
+        if (maxOf(header.canvasW, header.canvasH) > maxSide) throw Bsdp.ProtocolException("picture larger than the screen")
         if (decodeStart == 0L) decodeStart = SystemClock.elapsedRealtime()
         ensure(header.canvasW, header.canvasH)
         val canvas = workCanvas ?: return
@@ -51,8 +55,15 @@ class FrameCanvas {
             }
             Bsdp.FMT_JPEG, Bsdp.FMT_PNG, Bsdp.FMT_WEBP -> {
                 val options = BitmapFactory.Options()
+                val size = payload.size - Bsdp.RECT_HEADER
+                options.inJustDecodeBounds = true
+                BitmapFactory.decodeByteArray(payload, Bsdp.RECT_HEADER, size, options)
+                if (options.outWidth != header.w || options.outHeight != header.h) {
+                    throw Bsdp.ProtocolException("picture of another size")
+                }
+                options.inJustDecodeBounds = false
                 options.inPreferredConfig = Bitmap.Config.ARGB_8888
-                val part = BitmapFactory.decodeByteArray(payload, Bsdp.RECT_HEADER, payload.size - Bsdp.RECT_HEADER,
+                val part = BitmapFactory.decodeByteArray(payload, Bsdp.RECT_HEADER, size,
                     options) ?: throw Bsdp.ProtocolException("undecodable picture")
                 canvas.drawBitmap(part, header.x.toFloat(), header.y.toFloat(), null)
                 part.recycle()
