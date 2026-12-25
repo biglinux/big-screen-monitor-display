@@ -48,16 +48,25 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   como no tema (1,5 MB/s, 940 Mb/s); e o que o computador não mede (sensor que não
   existe, placa suspensa, sem swap) fica com o traço do tema, não com 0. O painel é
   gravado de novo uma vez depois da atualização.
-- **SmartMonitor, menos gravações:** com duas placas de vídeo o painel fica com a que
-  é medida, em vez de alternar; uma placa que acorda por menos de 5 min não troca o
-  tema, uma que dorme por 10 min ganha o traço, e um sensor que o tema não mostra não
-  regrava nada. Uma temperatura abaixo de zero aparece como 0.
+- **SmartMonitor, menos gravações:** o que muda sozinho no computador (uma placa que
+  acorda, outra placa, um total de disco) regrava o painel no máximo uma vez a cada
+  24 h, também depois de reiniciar o serviço ou religar o cabo, e só se o tema mostra
+  a diferença. Um valor que já foi medido não volta a ser traço: com a placa suspensa
+  aparece 0, até você reconectar ou trocar de tema. Com duas placas de vídeo o painel
+  fica com uma, em vez de alternar. Uma temperatura abaixo de zero aparece como 0.
+- **SmartMonitor, relógio de 12 horas:** aparece no Standard e no Kojiro, com AM e PM;
+  antes sumia. No Kojiro digital os dois-pontos ficam no lugar certo.
+- **SmartMonitor, GKrellM e Brother Away:** o GKrellM mostra a ocupação do disco ao
+  vivo (parava no valor da gravação), e só a dos discos que o programa acompanha. As
+  cenas do Brother Away não ficam mais com números de exemplo.
 - **SmartMonitor, gravações:** uma gravação interrompida é refeita (o painel podia
   ficar sem tema até a próxima troca); um painel que falha em toda gravação espera
   de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar: a janela e a
   bandeja mostram que o tema não foi enviado e a janela diz quando tenta de novo.
-  "Reconectar" envia o tema na hora, mesmo com o painel fora do ar. O serviço só adapta os outros temas depois que
-  você troca de tema (cerca de 23 s de CPU a menos a cada início).
+  "Reconectar" envia o tema na hora, mesmo com o painel fora do ar, e é o que o
+  Diagnóstico oferece nesse caso. Um painel que cai do USB sem parar é tentado antes
+  da hora no máximo uma vez a cada 10 min. O serviço só adapta os outros temas depois
+  que você troca de tema (cerca de 23 s de CPU a menos a cada início).
 - **SmartMonitor, player de música:** a posição da música, o volume, o mudo e o botão
   de tocar ou pausar se movem no painel nas 15 aparências; antes algumas ficavam
   paradas no momento em que o tema foi gravado.
