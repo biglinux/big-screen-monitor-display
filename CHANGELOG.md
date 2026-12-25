@@ -65,6 +65,20 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   serviço de aceitar conexões, e uma cópia deles é guardada.
 - **Big Media Player:** a transição e o fundo usam a capa certa ao trocar de música,
   e as cores da capa não se perdem depois de muitas músicas.
+- **Big Media Player, capas:** voltam a aparecer numa lista com mais de 16 álbuns; a
+  capa certa aparece quando o player grava todas no mesmo arquivo; e uma que falhou
+  com a rede fora do ar é tentada de novo.
+- **Big Media Player, som:** o volume volta com o nome da saída quando o PipeWire
+  demora a iniciar ou a tela com som é desligada, e o espectro real volta depois que
+  o som reinicia.
+- **Troca de usuário:** a música, a capa e os botões do outro usuário saem do painel
+  na hora, em vez de até 20 s depois.
+- **Agente de mídia:** acorda o processador cerca de quatro vezes menos quando nada
+  muda, usa menos de um quarto da memória ao abrir capas enormes e não é mais derrubado por valores
+  estranhos de um player; um programa da sessão não consegue mais parar a recepção
+  de mídia do serviço. As capas da internet só são baixadas de endereços públicos
+  conferidos na conexão, sem passar por proxy.
+- **Brother Away, sons:** continuam depois que o tema ou o serviço reinicia.
 - **GKrellM:** os gráficos dos núcleos aparecem inteiros em processadores com muitas
   threads.
 - **Tema padrão de volta:** só falhas seguidas do tema escolhido fazem o painel
