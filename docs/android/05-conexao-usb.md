@@ -23,7 +23,8 @@ Uma conexão física USB não dá, sozinha, um canal de dados com um app Android
    na próxima vez (o número em si não é guardado nem publicado).
    O celular ligado fica reivindicado, à espera do app, pelo tempo que for.
 3. **App.** O acessório é aberto de novo a cada conexão, então apagar e acender a tela não exige
-   religar o cabo. Sem resposta em 15 s (serviço parado), o app tenta a rede e depois o cabo outra vez.
+   religar o cabo. Sem resposta em 15 s (serviço parado), o app tenta a rede e depois o cabo outra vez, mesmo
+   que a rede o recuse. O código de 6 dígitos é confirmado nos dois lados, como na rede.
 4. **Identidade.** Pelo cabo o computador informa a impressão digital do certificado, e o app a guarda
    para a rede. Se o app já tinha um token desse computador, só aceita trocá-lo, ou trocar a
    impressão digital, com a prova de que o computador conhece o token (ver [03](03-protocolo.md#prova-do-pc)).

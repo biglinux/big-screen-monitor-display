@@ -25,6 +25,10 @@ Desenho: `DisplayView` (View com aceleração de hardware) desenha o quadro com 
   menu que aparece ao tocar e some; **dois dedos** abrem o menu do app (menu do tema, tema anterior/
   próximo, configurações, diagnóstico, desconectar); com leitor de tela, a mesma ação está na imagem.
   Sem conexão o menu traz só configurações, diagnóstico e desconectar.
+* **Código de pareamento**: o código, "O computador mostra este mesmo código" e cancelar; o foco do
+  teclado ou controle começa em cancelar. Depois da confirmação, a tela pede para permitir no computador.
+* **Computador novo por link**: pergunta com o nome e o endereço antes de conectar (ver
+  [04](04-conexao-rede.md#pareamento)).
 * **Configurações**: Conexão (nome do display, conectar automaticamente), Este celular (tela cheia,
   apresentação, brilho pelo computador), Aparência (orientação), Tela (manter ligada, burn-in), Desempenho (perfil, qualidade,
   tamanho do desenho), Interação (toque, controles de mídia), Sistema (versão, licença, projeto).
@@ -43,7 +47,8 @@ de seção marcados (Android 9+), áreas de toque ≥ 48 dp.
   wake lock**: a tela fica ligada pela flag da janela, só enquanto o tema aparece e só se "Manter a
   tela ligada" estiver ativo; ao sair, volta ao comportamento normal do aparelho.
 * "Conectar automaticamente": abrir o app vai direto ao último computador; com o aparelho na
-  tomada, vira display permanente.
+  tomada, vira display permanente. Se a tela apagou enquanto o computador estava fora, o display **não
+  volta sozinho**: é preciso acender a tela e abrir o app de novo.
 * Brilho: só da janela do app (`screenBrightness`), sem permissão de sistema.
 * Burn-in: desloca o quadro até 4 dp a cada 2 min.
 * Rede/escrita fora da thread de UI; buffers de quadro reutilizados (dois bitmaps do tamanho do

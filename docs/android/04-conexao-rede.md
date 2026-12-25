@@ -67,9 +67,14 @@ endereço** (`192.168.1.20` ou `192.168.1.20:7717`). O broadcast vai só à UDP 
   janela e vai ao serviço só pelo spool root (`bsm-helper display-command`), nunca pelo status.
 * **Confirmação**: escolher o computador na lista; os dois lados mostram o mesmo código de 6 dígitos
   (derivado do certificado visto pelo app e de nonces com que os dois lados se comprometem antes de
-  revelar, ver [03](03-protocolo.md#código-de-confirmação)); a pessoa compara e permite na janela.
+  revelar, ver [03](03-protocolo.md#código-de-confirmação)); a pessoa compara, confirma no celular e
+  permite na janela, em qualquer ordem. Sem as duas confirmações nada é guardado no celular.
   Com um intermediário os códigos são diferentes. App e computador precisam ter o compromisso: com
   um dos dois antigo, este pareamento é recusado e a mensagem pede para atualizar; o QR Code funciona.
+* **Computador novo por link**: antes de conectar, o app pergunta "Conectar a NOME (ENDEREÇO)?" quando
+  um link `bsmd://` (o do QR Code também) ou outro aplicativo o abre para um computador que o celular
+  não conhece. Sem a resposta, nada é enviado. Um link aceita até 8 endereços; um incompleto só mostra
+  um aviso e não derruba a conexão em andamento.
 
 ## Reconexão
 
@@ -78,6 +83,8 @@ endereço** (`192.168.1.20` ou `192.168.1.20:7717`). O broadcast vai só à UDP 
   e o motivo sobre fundo preto — **o último quadro não fica na tela como se fosse atual**.
 * Computadores conhecidos guardam até 8 endereços; o app tenta todos. Se outro computador
   responde em um deles (o mesmo IP privado na rede de outra pessoa), só esse endereço é descartado.
+  A recusa só é definitiva quando todos recusam; se algum apenas não respondeu, o app tenta de novo.
+* Com o cabo ligado, uma recusa pela rede não encerra as tentativas: a próxima é pelo cabo.
 * Certificado diferente do fixado: não conecta ("A identidade do computador mudou"); só esquecer o
   computador (botão na própria mensagem) e parear de novo resolve (reinstalação do PC). Vale também
   para um link ou endereço digitado que leve a um computador já conhecido.
