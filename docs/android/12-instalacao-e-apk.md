@@ -59,10 +59,10 @@ GitHub; perdê-la impede atualizar o app por cima (os aparelhos teriam de desins
 `.github/workflows/android.yml` roda JUnit, lint, `assembleDebug` e `assembleRelease` a cada mudança
 em `android/` ou nos vetores do protocolo, e publica os APKs e relatórios como artefato. Numa tag
 `v*` (por exemplo `v5.5.2`, igual ao `versionName`), o mesmo workflow cria a release e anexa
-`big-screen-monitor-display.apk`, a cópia com versão e o `SHA256SUMS`: o APK assinado quando os
-segredos existem, senão o de depuração — nunca um APK sem assinatura. Para
-assinar no CI, cadastrar os segredos `BSMD_KEYSTORE_BASE64` (keystore em base64),
-`BSMD_KEYSTORE_PASSWORD`, `BSMD_KEY_ALIAS` e `BSMD_KEY_PASSWORD`.
+`big-screen-monitor-display.apk`, a cópia com versão e o `SHA256SUMS`. Só o APK assinado com a
+chave oficial é publicado: sem os segredos `BSMD_KEYSTORE_BASE64` (keystore em base64),
+`BSMD_KEYSTORE_PASSWORD`, `BSMD_KEY_ALIAS` e `BSMD_KEY_PASSWORD` a compilação da tag falha, porque
+um celular com o APK de depuração não poderia mais ser atualizado.
 
 ### Ícones
 
