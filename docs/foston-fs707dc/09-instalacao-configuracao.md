@@ -4,17 +4,19 @@
 
 O pacote instala a regra udev (só `045e:00ce` com a string de produto deste
 firmware; `uaccess` + grupo `big-screen-monitor`; ModemManager ignora a porta).
-Em desenvolvimento, sem o pacote novo:
+Em desenvolvimento, sem o pacote novo, a partir da raiz do repositório (apague a cópia
+ao instalar o pacote, porque a de `/etc` vale mais que a dele):
 
 ```bash
-sudo install -m644 foston-monitor/udev/70-bsmd-foston-dev.rules /etc/udev/rules.d/
+sudo install -m644 usr/lib/udev/rules.d/70-big-screen-monitor-display.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=tty
 ```
 
 ## 2. Copiar o cliente para o navegador
 
-1. Conecte o FOSTON pelo USB (ele aparece como armazenamento).
-2. Na janela: **Meus Displays → FOSTON → Instalar o cliente no navegador**
+1. Conecte o FOSTON pelo USB (ele aparece como armazenamento) e copie todo o volume
+   para o computador: é a única forma de voltar aos arquivos originais.
+2. Na janela: **Meus Displays → FOSTON → Instalar o cliente no GPS**
    (ou copie `/usr/share/big-screen-monitor-display/device-clients/wince/bsmd-ce.exe`
    para a pasta `BigScreen` do volume).
 3. Ejete o volume, desconecte o cabo e **dê reset no FOSTON** (o WinCE guarda em
@@ -24,7 +26,7 @@ sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsy
 
 **Configurações → Caminho da navegação → BigScreen → bsmd-ce.exe.**
 A partir daí o botão **Navegação** abre o Big Screen. O canto superior direito
-mostra a versão (ex.: `bsmd-ce 1.1.0`).
+mostra a versão (ex.: `bsmd-ce 1.2.1`).
 
 ## 4. Usar
 

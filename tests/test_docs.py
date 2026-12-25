@@ -101,3 +101,10 @@ def test_readme_quotes_the_real_unit():
     quoted = re.split(r" · |\n", ("Type=notify" + block).strip())
     assert len(quoted) > 15
     assert not [line for line in quoted if line not in unit]
+
+
+def test_foston_udev_rule_is_in_the_tree():
+    import re
+    page = read("docs", "foston-fs707dc", "09-instalacao-configuracao.md")
+    rule = re.search(r"sudo install -m644 (\S+) /etc/udev/rules\.d/", page).group(1)
+    assert "045e" in read(rule)

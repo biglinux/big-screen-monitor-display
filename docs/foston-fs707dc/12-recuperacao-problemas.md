@@ -7,7 +7,7 @@
 | "Porta COMx ocupada" | ActiveSync (`repllog.exe`) segurou a porta | o cliente encerra `repllog.exe` e tenta de novo |
 | Serviço: "the bsmd-ce client is not running" | cliente fechado no aparelho | abrir pela Navegação |
 | Serviço: "client … is too old" | cliente 1.0.x (sem controle de fluxo) | instalar o cliente do pacote |
-| `/dev/ttyUSB0` sem permissão | regra udev ausente | instalar o pacote ou a regra de desenvolvimento |
+| `/dev/ttyUSB0` sem permissão | regra udev ausente | instalar o pacote ou a regra dele ([Instalação](09-instalacao-configuracao.md)) |
 | "frame damaged on the link … resynchronising" no log | perda de bytes no driver serial do WinCE | nada: o quadro é refeito; se for frequente, perfil de desempenho "economia" |
 | Volume não aparece no PC | cliente aberto (modo serial) | Sair no aparelho |
 | Tela parece travada, relógio parado | o PC parou de enviar (serviço parado ou antigo, PC suspenso) | o cliente 1.1.1 volta sozinho à tela de espera após 30 s sem dados; o serviço instalado precisa ter o suporte ao FOSTON |
@@ -29,4 +29,6 @@
 
 1. Configurações → Caminho da navegação → apontar de novo para o navegador original.
 2. Apagar a pasta `BigScreen` do volume (opcional).
-3. Os arquivos originais estão em `foston-monitor/backup/2026-11-18-volume/` com SHA-256.
+3. Para voltar aos arquivos originais, copie de volta a cópia do volume feita antes de
+   instalar o cliente ([Instalação](09-instalacao-configuracao.md), passo 2). O pacote
+   não traz os arquivos do fabricante.
