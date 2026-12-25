@@ -9,7 +9,8 @@ Sources
              goes to an address that was checked: never loopback, private,
              shared (100.64.0.0/10), link-local or multicast, so a player cannot
              make the agent probe the local network. Proxies are not used: they
-             would resolve the name themselves.
+             would resolve the name themselves. The system resolver keeps its own
+             time limit: a lookup in course is not interrupted by ours.
 Processing
     Decoded with Pillow under a pixel limit, only common still-image formats,
     reduced to ``MAX_SIDE`` and converted to raw RGB. The service receives
@@ -40,19 +41,19 @@ import urllib.parse
 
 from PIL import Image
 
-from . import model
-
 log = logging.getLogger("bsmd.media")
 
 MAX_SIDE = 240
 MAX_BYTES = 6 * 1024 * 1024
 MAX_URL = MAX_BYTES * 4 // 3 + 200     # a data: URL carries the image itself
+MAX_ADDRESS = 16384                    # a file or http(s) URL; the longest path, percent-encoded, fits
 MAX_PIXELS = 40_000_000
 MAX_WEBP_PIXELS = 4096 * 4096          # its decoder holds four copies of the image
 TIMEOUT = 6.0             # one answer of the server
-DEADLINE = 20.0           # the whole download, redirects included
+DEADLINE = 20.0           # the whole download, redirects included, except the name lookups
 FAILED_FOR = 60.0         # a cover that failed is asked for again after this
 MAX_REDIRECTS = 3
+MAX_ERROR = 200           # an error may quote the address, up to MAX_URL long
 FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP")
 DISK_FILES = 300
 DISK_BYTES = 40 * 1024 * 1024
@@ -96,9 +97,15 @@ def public_addresses(host):
     return addresses
 
 
+def split_address(url):
+    if len(url) > MAX_ADDRESS:             # urlsplit remembers the last 128 addresses whole
+        raise ArtError("address too long")
+    return urllib.parse.urlsplit(url)
+
+
 def check_remote_url(url):
     try:
-        parsed = urllib.parse.urlsplit(url)
+        parsed = split_address(url)
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError as error:
         raise ArtError(f"bad URL: {error}") from None
@@ -165,7 +172,7 @@ def _get(parsed, port, addresses, deadline):
             sock.settimeout(_time_left(deadline))
             sock = _tls_context().wrap_socket(sock, server_hostname=parsed.hostname)
         connection.sock = _Wire(sock, deadline)
-        target = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+        target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
         connection.request("GET", urllib.parse.quote(target, safe="/?&=%:@!$'()*+,;~[]"),
                            headers={"User-Agent": USER_AGENT, "Accept": "image/*", "Connection": "close"})
         with connection.getresponse() as response:
@@ -202,7 +209,7 @@ def fetch_remote(url, resolve=public_addresses):
 
 def local_file(url):
     """(path, identifier) of a ``file://`` cover."""
-    parsed = urllib.parse.urlsplit(url)
+    parsed = split_address(url)
     if parsed.netloc not in ("", "localhost"):
         raise ArtError("the file is on another computer")
     path = urllib.parse.unquote(parsed.path)
@@ -223,7 +230,10 @@ def local_file(url):
 
 def read_local(path):
     try:
-        with open(path, "rb") as handle:
+        # Without blocking: the file may have become a pipe since local_file looked at it.
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ArtError("not a regular file")
             return handle.read(MAX_BYTES)
     except OSError as error:
         raise ArtError(f"cannot read {path}: {error.strerror}") from None
@@ -246,7 +256,7 @@ def is_local(url):
 
 
 def fetch(url):
-    scheme = urllib.parse.urlsplit(url).scheme
+    scheme = url.partition(":")[0][:20].lower()
     if scheme == "file":
         return read_local(local_file(url)[0])
     if scheme == "data":
@@ -279,9 +289,6 @@ def normalize(data, max_side=MAX_SIDE):
 
 
 def to_message(identifier, image):
-    image = image.convert("RGB")
-    if max(image.size) > model.MAX_ART_SIDE:
-        image.thumbnail((model.MAX_ART_SIDE, model.MAX_ART_SIDE))
     return {"type": "art", "id": identifier, "w": image.width, "h": image.height,
             "rgb": base64.b64encode(image.tobytes()).decode("ascii")}
 
@@ -388,7 +395,7 @@ class ArtLoader:
         self.schedule = schedule
         self.pending = collections.OrderedDict()      # url -> None
         self.running = set()
-        self.failed = {}                              # remote url -> (error, when)
+        self.failed = {}                              # id of a remote cover -> (error, when)
         self.lock = threading.Lock()
 
     def _post(self, *args):
@@ -398,11 +405,19 @@ class ArtLoader:
             from gi.repository import GLib
             GLib.idle_add(lambda: self.on_done(*args) and False)
 
-    def request(self, url):
+    def keep(self, urls):
+        """Forget the covers that wait for a worker and are not in ``urls``: nobody
+        shows them any more, and each address may carry the image itself."""
         with self.lock:
-            error, when = self.failed.get(url, ("", 0.0))
+            for url in self.pending.keys() - urls:
+                del self.pending[url]
+
+    def request(self, url):
+        identifier = art_id(url)
+        with self.lock:
+            error, when = self.failed.get(identifier, ("", 0.0))
             if error and time.monotonic() - when > FAILED_FOR:
-                del self.failed[url]
+                del self.failed[identifier]
                 error = ""
             if not error:
                 # A local file may have changed since the read in course began: read it once more.
@@ -411,7 +426,7 @@ class ArtLoader:
                     self.pending.move_to_end(url, last=False)
                     self._start_workers()
                 return
-        self._post(url, art_id(url), None, error)
+        self._post(url, identifier, None, error)
 
     def _start_workers(self):
         for url in list(self.pending):
@@ -447,16 +462,18 @@ class ArtLoader:
             error = str(problem)
         except Exception as problem:  # noqa: BLE001 - a broken image must not kill the agent
             error = repr(problem)
+        error = error[:MAX_ERROR]
+        if error:
+            log.info("album art unavailable (%s): %s", url[:120], error)
         with self.lock:
             self.running.discard(url)
             if error and not is_local(url):
-                self.failed[url] = (error, time.monotonic())
+                self.failed[identifier] = (error, time.monotonic())
                 if len(self.failed) > 200:
                     self.failed.pop(next(iter(self.failed)))
+            # Before the next worker starts: a newer read of the same file must answer last.
+            self._post(url, identifier, image, error)
             self._start_workers()
-        if error:
-            log.info("album art unavailable (%s): %s", url[:120], error)
-        self._post(url, identifier, image, error)
 
     def retry_failed(self):
         with self.lock:

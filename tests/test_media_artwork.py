@@ -14,11 +14,12 @@ import ssl
 import subprocess
 import threading
 import time
+import urllib.parse
 
 import pytest
 from PIL import Image
 
-from bsmd.media import artwork, model
+from bsmd.media import artwork
 from test_media import png_bytes, spin_until
 
 
@@ -57,8 +58,9 @@ def web():
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            seen.append((self.headers["Host"], self.path))
-            routes[self.path.partition("?")[0]](self)
+            path = self.requestline.split()[1]           # self.path has the first slashes joined
+            seen.append((self.headers["Host"], path))
+            routes[path.partition("?")[0]](self)
 
         def log_message(self, *_args):
             pass
@@ -114,6 +116,14 @@ def test_redirect_to_this_computer_is_refused(web, target):
     with pytest.raises(artwork.ArtError):
         artwork.fetch_remote(f"http://cover.example:{port}/a", resolve)
     assert [path for _host, path in seen] == ["/a"]
+
+
+@pytest.mark.parametrize("asked", ["//covers//a", "/a?size=640&x=1", "/a%20b", "/"])
+def test_path_is_asked_as_written(web, asked):
+    port, seen, routes = web
+    routes[asked.partition("?")[0]] = body(b"picture")
+    assert artwork.fetch_remote(f"http://cover.example:{port}{asked}", resolve) == b"picture"
+    assert [path for _host, path in seen] == [asked]
 
 
 def test_endless_redirects_stop(web):
@@ -258,9 +268,19 @@ def test_transparency_is_shown_over_black(mode, size):
     assert min(image.getpixel((image.width * 3 // 4, middle))) > 240
 
 
-def test_cover_sent_fits_the_service():
-    message = artwork.to_message("id", Image.new("RGB", (model.MAX_ART_SIDE + 200, 40)))
-    assert model.clean_art(message)[1] == model.MAX_ART_SIDE
+def test_large_cover_is_reduced_before_transparency(monkeypatch):
+    """Guards: memory: the whole picture is never converted."""
+    converted = []
+    convert = Image.Image.convert
+
+    def record(image, mode=None, *args, **kwargs):
+        converted.append(image.size)
+        return convert(image, mode, *args, **kwargs)
+    data = io.BytesIO()
+    Image.new("RGBA", (3000, 3000), (9, 9, 9, 255)).save(data, "PNG")
+    monkeypatch.setattr(Image.Image, "convert", record)
+    artwork.normalize(data.getvalue())
+    assert converted and max(max(size) for size in converted) <= 4 * artwork.MAX_SIDE
 
 
 # ---------------------------------------------------------------- cache and loader
@@ -353,3 +373,34 @@ def test_two_covers_load_at_once(tmp_path, monkeypatch):
     release.set()
     assert spin_until(lambda: len(results) == 6)
     assert max(peak) <= artwork.ArtLoader.WORKERS
+
+
+def test_covers_that_wait_are_only_those_in_use(tmp_path, monkeypatch):
+    release = threading.Event()
+
+    def fetch(_url):
+        release.wait(5)
+        return png_bytes()
+    monkeypatch.setattr(artwork, "fetch", fetch)
+    loader, results = loader_for(tmp_path)
+    urls = [f"https://cover.example/{index}.png" for index in range(20)]
+    for index, url in enumerate(urls):
+        loader.keep({urls[2], url} if index > 2 else set(urls[:3]))        # one player keeps the third
+        loader.request(url)
+    assert set(loader.pending) == {urls[2], urls[-1]}
+    release.set()
+    assert spin_until(lambda: {result[0] for result in results} == {*urls[:3], urls[-1]})
+
+
+def test_failed_covers_are_remembered_without_their_address(tmp_path, monkeypatch):
+    """Guards: memory: a data: address carries the picture itself, and urlsplit keeps what it splits."""
+    loader, results = loader_for(tmp_path)
+    split, urlsplit = [], urllib.parse.urlsplit
+    monkeypatch.setattr(urllib.parse, "urlsplit", lambda url, *args: split.append(len(url)) or urlsplit(url, *args))
+    for scheme in ("file://", "https://cover.example"):
+        assert load(loader, results, f"{scheme}/{'a' * 100_000}")[2] == "address too long"
+    url = "data:image/png;base64," + "A" * 100_000
+    assert load(loader, results, url)[2]
+    assert load(loader, results, url)[2]
+    assert max(len(key) + len(error) for key, (error, _when) in loader.failed.items()) < 300
+    assert max(split, default=0) <= artwork.MAX_ADDRESS

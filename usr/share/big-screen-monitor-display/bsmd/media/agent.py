@@ -185,6 +185,7 @@ class MediaCore:
                 self.loader.request(url)
             return
         self.art[bus] = (url, None, "loading" if url else "none")
+        self.loader.keep({used for used, _id, _state in self.art.values()})
         if url:
             self.loader.request(url)
 

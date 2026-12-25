@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -22,8 +23,9 @@ if not shutil.which("dbus-daemon"):
     pytest.skip("dbus-daemon not installed", allow_module_level=True)
 
 from bsmd import runtime, settings, themes  # noqa: E402
-from bsmd.media import agent, hub, ipc, model, mpris, volume  # noqa: E402
+from bsmd.media import agent, artwork, hub, ipc, model, mpris, volume  # noqa: E402
 from mpris_fake import FakePlayer  # noqa: E402
+from test_media import png_bytes  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -314,6 +316,50 @@ def test_covers_return_after_a_long_list(display, tmp_path):
         fake.art_url = (tmp_path / f"{index}.png").as_uri()
         fake.set_track(index)
         assert spin(lambda wanted=colors[index]: shown_cover(service_hub) == wanted), f"cover {index}"
+
+
+def test_player_running_through_covers_waits_for_the_last(display, monkeypatch):
+    core, fake, service_hub = display
+    release = threading.Event()
+
+    def fetch(url):
+        release.wait(5)
+        return png_bytes((4, 4), (int(url.rpartition("/")[2]), 0, 0), "BMP")
+    monkeypatch.setattr(artwork, "fetch", fetch)
+    player = core.watcher.players[fake.name]
+    for index in range(200):
+        player.meta["art_url"] = f"https://cover.example/{index}"
+        core._update_art(fake.name, player, True)
+    assert list(core.loader.pending) == ["https://cover.example/199"]
+    release.set()
+    assert spin(lambda: shown_cover(service_hub) == (199, 0, 0))
+
+
+def test_cover_that_failed_is_tried_on_the_next_track(display, monkeypatch):
+    core, fake, service_hub = display
+    network = []
+
+    def fetch(_url):
+        if not network:
+            raise artwork.ArtError("network down")
+        return png_bytes((4, 4), (90, 0, 0), "BMP")
+    monkeypatch.setattr(artwork, "fetch", fetch)
+    monkeypatch.setattr(artwork, "FAILED_FOR", 0.0)
+    fake.art_url = "https://cover.example/album"
+    fake.set_track(1)
+    assert spin(lambda: core.art[fake.name][2] == "error")
+    network.append("up")
+    fake.set_track(2)                            # another track of the same album
+    assert spin(lambda: shown_cover(service_hub) == (90, 0, 0))
+
+
+def test_long_cover_address_does_not_fill_the_snapshot(display):
+    core, fake, service_hub = display
+    fake.art_url = "file:///" + "x" * 15_000
+    fake.set_track(1)
+    assert spin(lambda: core.art[fake.name][2] == "error")
+    assert len(ipc.encode(core.snapshot())) < 10_000
+    assert spin(lambda: service_hub.view().agent["errors"])
 
 
 def test_cover_in_use_outlives_the_covers_of_another_player(display, bus_address, tmp_path):
