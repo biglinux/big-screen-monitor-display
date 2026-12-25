@@ -1555,7 +1555,7 @@ msgstr "Čierna (kontrast)"
 msgid "TOP"
 msgstr "HORE"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "Monitorovanie zastavené"
 

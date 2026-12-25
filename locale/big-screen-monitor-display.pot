@@ -1645,7 +1645,7 @@ msgstr ""
 msgid "TOP"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr ""
 

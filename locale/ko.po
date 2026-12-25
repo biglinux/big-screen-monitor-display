@@ -1547,7 +1547,7 @@ msgstr "검은색(명암비)"
 msgid "TOP"
 msgstr "위쪽"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "모니터링 정지됨"
 

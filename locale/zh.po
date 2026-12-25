@@ -1548,7 +1548,7 @@ msgstr "黑色（对比度）"
 msgid "TOP"
 msgstr "顶部"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "监控已停止"
 

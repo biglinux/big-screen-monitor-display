@@ -1555,7 +1555,7 @@ msgstr "Negru (contrast)"
 msgid "TOP"
 msgstr "SUS"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "Monitorizare oprită"
 

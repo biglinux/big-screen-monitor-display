@@ -1555,7 +1555,7 @@ msgstr "Crna (kontrast)"
 msgid "TOP"
 msgstr "VRH"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "Nadzor je zaustavljen"
 

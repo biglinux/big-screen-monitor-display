@@ -1559,7 +1559,7 @@ msgstr "שחור (ניגודיות)"
 msgid "TOP"
 msgstr "למעלה"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "הניטור נעצר"
 

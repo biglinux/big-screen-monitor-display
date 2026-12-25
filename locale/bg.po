@@ -1551,7 +1551,7 @@ msgstr "Черно (контраст)"
 msgid "TOP"
 msgstr "ГОРЕ"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "Наблюдението е спряно"
 

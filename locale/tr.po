@@ -1547,7 +1547,7 @@ msgstr "Siyah (karşıtlık)"
 msgid "TOP"
 msgstr "ÜST"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "İzleme durduruldu"
 

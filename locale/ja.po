@@ -1547,7 +1547,7 @@ msgstr "黒 (コントラスト)"
 msgid "TOP"
 msgstr "上"
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1720
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1721
 msgid "Monitoring stopped"
 msgstr "監視を停止しました"
 
