@@ -4,11 +4,13 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import os
+import signal
 import subprocess
 import sys
 import threading
 import time
 import tty
+import types
 
 import pytest
 
@@ -25,7 +27,10 @@ def guard(tmp_path, monkeypatch):
     loader.exec_module(module)
     monkeypatch.setattr(module, "SYSFS", str(tmp_path))
     monkeypatch.setattr(module.os, "geteuid", lambda: 0)
-    return module
+    handlers = {number: signal.getsignal(number) for number in (signal.SIGALRM, signal.SIGTERM)}
+    yield module
+    for number, handler in handlers.items():
+        signal.signal(number, handler)
 
 
 def device(root, name, vendor, product, authorized="1"):
@@ -177,6 +182,62 @@ def test_slow_panel_does_not_use_up_the_time_of_the_unit(guard, panel, monkeypat
     assert guard.main(["sleep"]) == 0
     assert time.monotonic() - started < 6
     assert firmware.default_during_restart == "0" and firmware.hub.read_text().strip() == "1"
+
+
+@pytest.mark.parametrize("number", [signal.SIGALRM, signal.SIGTERM])
+def test_signal_at_any_line_of_park_restores_the_bus(guard, tmp_path, monkeypatch, number):
+    """Guards: recovery: with authorized_default left at 0 the computer accepts no USB device until a restart."""
+    path = device(tmp_path, "1-2", "0483", "0065")
+    hub = tmp_path / "usb1" / "authorized_default"
+    hub.parent.mkdir()
+    monkeypatch.setattr(guard, "acks", lambda _fd, _timeout: [b"\x06\x43"])
+
+    def restarted(_seconds):
+        if hub.read_text() == "0":
+            (path / "devnum").write_text("8")
+            (path / "authorized").write_text("0")
+
+    monkeypatch.setattr(guard, "time", types.SimpleNamespace(sleep=restarted, monotonic=time.monotonic))
+    restart_reached = False
+
+    def park(interrupted_line):
+        """True when the signal was sent, before the given line run inside the guard."""
+        lines = 0
+
+        def trace(frame, event, _arg):
+            nonlocal lines, restart_reached
+            if frame.f_code.co_filename != guard.__file__ or frame.f_code.co_name in ("read", "write"):
+                return None                    # interrupted between open and with, a file would stay open
+            if event == "line":
+                lines += 1
+                if lines == interrupted_line:
+                    restart_reached = restart_reached or hub.read_text() == "0"
+                    signal.raise_signal(number)
+            return trace
+
+        signal.signal(number, guard.end_once(guard.OutOfTime("now")))
+        hub.write_text("1")
+        node = tmp_path / f"node-{interrupted_line}"      # its own: an interrupted run may leave one locked
+        node.write_text("")
+        monkeypatch.setattr(guard, "hidraw", lambda _path: str(node))
+        (path / "devnum").write_text("7")
+        (path / "authorized").write_text("1")
+        previous = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            guard.park("1-2", protocol)
+        except guard.OutOfTime:
+            pass
+        finally:
+            sys.settrace(previous)
+        return lines >= interrupted_line
+
+    line = 1
+    while park(line):
+        assert hub.read_text() == "1", line
+        line += 1
+    assert restart_reached
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == set()
 
 
 def test_failed_preparation_still_lets_wake_run_after_the_sleep(guard, tmp_path, monkeypatch):
