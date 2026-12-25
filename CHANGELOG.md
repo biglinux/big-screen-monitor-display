@@ -106,6 +106,9 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   temperatura, o relógio de 12 h e as métricas desligadas; textos e barras não se
   encostam mais, a placa de vídeo é a mesma das telas maiores e o que ainda não foi
   medido aparece como traço.
+- **`--benchmark`:** compara desenhos feitos com um segundo de telemetria entre
+  eles, estima o Turing rev. A pela vazão medida, e tamanho, contagem ou tema
+  inválido na linha de comando é recusado com o motivo.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 
