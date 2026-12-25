@@ -344,6 +344,87 @@ def test_c_core_survives_a_full_buffer(host_decoder, tmp_path):
     assert stats["messages"] == 3 and stats["naks"] == 2 and fb[3, 3] == 0x1234
 
 
+CE_SHIM = r"""
+#include <stdio.h>
+#include <string.h>
+#include "fsp.h"
+typedef unsigned int DWORD;
+typedef int LONG;
+typedef unsigned short WCHAR;
+#define CP_UTF8 65001
+#define WM_CLOSE 16
+#define WM_APP_CALIBRATE 32769
+#define InterlockedExchange(target, value) (*(target) = (value))
+#define EnterCriticalSection(lock) ((void)0)
+#define LeaveCriticalSection(lock) ((void)0)
+#define PostMessageW(window, message, w, l) ((void)0)
+#define GetTickCount() 0
+#define log_line(...) ((void)0)
+#define set_status(text) puts("waiting screen")
+#define backlight_set(percent) ((void)0)
+static int MultiByteToWideChar(int page, int flags, const char *in, int len, WCHAR *out, int room)
+{
+    (void)page; (void)flags; (void)in; (void)len; (void)out; (void)room;
+    return 0;
+}
+static LONG g_connected, g_touch_enabled;
+static DWORD g_move_interval;
+static WCHAR g_host[64];
+static uint16_t pixels[16];
+static fsp_surface g_surface = {pixels, 4, 4, 4};
+static uint8_t *g_scratch;
+static size_t g_scratch_len;
+static void send_hello_ack(void) { puts("HELLO_ACK"); }
+static void blit_box(const fsp_box *box) { printf("draw %d\n", box->x1 - box->x0); }
+static int send_msg(uint8_t type, const uint8_t *p, uint32_t len)
+{
+    printf("%02x %d\n", type, type == FSP_NAK && len == 3 ? p[2] : -1);
+    return 1;
+}
+"""
+
+CE_MAIN = r"""
+int main(void)
+{
+    static uint8_t buf[FSP_HEADER + FSP_MAX_PAYLOAD], in[4096];
+    fsp_parser parser;
+    fsp_msg msg;
+    fsp_box dirty = {0, 0, 0, 0};
+    DWORD decode_ms = 0;
+    fsp_parser_init(&parser, buf, sizeof(buf));
+    fsp_feed(&parser, in, fread(in, 1, sizeof(in), stdin));
+    while (fsp_next(&parser, &msg) == FSP_GOT_MSG) {
+        handle_message(&msg, &dirty, &decode_ms);
+        fsp_consume(&parser);
+    }
+    return 0;
+}
+"""
+
+
+def test_disconnected_client_asks_for_a_whole_frame(tmp_path):
+    """After 30 s of silence the client is on its waiting screen: a computer that goes on with the same
+    session (back from suspend) must not draw over it, and learns that it has to start again."""
+    with open(os.path.join(CLIENT, "src", "main.c"), encoding="utf-8") as fh:
+        source = fh.read()
+    handler = source[source.index("static void handle_message("):source.index("/* Reader thread:")]
+    (tmp_path / "handler.c").write_text(CE_SHIM + handler + CE_MAIN, encoding="utf-8")
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    if not compiler:
+        pytest.skip("no host C compiler")
+    subprocess.run([compiler, "-std=c99", "-Wall", "-Werror", "-I", os.path.join(CLIENT, "src"), "-o",
+                    str(tmp_path / "handler"), str(tmp_path / "handler.c"), os.path.join(CLIENT, "src", "fsp.c")],
+                   check=True)
+    frame = (fsp.message(fsp.FILL, struct.pack("<HHHHH", 0, 0, 4, 4, 1)) + fsp.message(fsp.PRESENT, fsp.present(1)) +
+             fsp.message(fsp.PING, b"1234"))
+    stream = (fsp.message(fsp.HELLO, fsp.hello("pc")) + frame + fsp.message(fsp.BYE, bytes([fsp.BYE_WAIT])) + frame +
+              fsp.message(fsp.HELLO, fsp.hello("pc")) + frame)
+    out = subprocess.run([str(tmp_path / "handler")], input=stream, capture_output=True, check=True).stdout
+    resync = next(code for code, name in fsp.NAK_REASONS.items() if name == "resync")
+    drawn = ["HELLO_ACK", "draw 4", f"{fsp.PRESENTED:02x} -1", f"{fsp.PONG:02x} -1"]
+    assert out.decode().splitlines() == [*drawn, "waiting screen", *[f"{fsp.NAK:02x} {resync}"] * 3, *drawn]
+
+
 # ------------------------------------------------------------------- driver
 
 class EmulatedPanel(FostonDisplay):

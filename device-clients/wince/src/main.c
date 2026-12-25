@@ -33,8 +33,8 @@
 #include "fsp.h"
 #include "splash_data.h"
 
-#define CLIENT_VERSION "bsmd-ce 1.2.1"
-#define CLIENT_VERSION_W L"bsmd-ce 1.2.1"
+#define CLIENT_VERSION "bsmd-ce 1.2.2"
+#define CLIENT_VERSION_W L"bsmd-ce 1.2.2"
 #define WM_APP_CALIBRATE (WM_APP + 1)
 #define WM_APP_STATUS    (WM_APP + 2)
 #define CORNER 64                 /* top-left exit corner, pixels */
@@ -56,6 +56,7 @@ static volatile LONG g_connected;      /* host said HELLO */
 static volatile LONG g_quit;
 static volatile LONG g_quit_reader;
 static volatile LONG g_touch_enabled = 1;
+static volatile LONG g_tx_stalled;     /* a write failed and nothing has arrived since */
 static DWORD g_move_interval = 25;
 static uint16_t g_tx_seq;
 static WCHAR g_origin_dir[MAX_PATH];  /* directory the user launched the client from */
@@ -66,6 +67,7 @@ static WCHAR g_prev_client[128];      /* USB function client to restore */
 static int g_switched_usb;
 static int g_backlight_kind;          /* 0 none, 1 registry */
 static int g_backlight_level = 255;
+static int g_backlight_full = 100;    /* registry value of 100 % (100 or 255) */
 static DWORD g_last_move;
 static int g_last_x = -1, g_last_y = -1;
 static DWORD g_corner_since;
@@ -149,23 +151,33 @@ static FARPROC core_proc(const WCHAR *name)
     return g_coredll ? GetProcAddressW(g_coredll, name) : NULL;
 }
 
-static void keep_awake_init(void)
-{
-    SetPowerRequirement_t set_req = (SetPowerRequirement_t)core_proc(L"SetPowerRequirement");
-    p_idle_reset = (SystemIdleTimerReset_t)core_proc(L"SystemIdleTimerReset");
-    if (set_req)
-        g_power_req = set_req((PVOID)L"BKL1:", 0 /* D0 */, 1 /* POWER_NAME */, NULL, 0);
-    log_line("keep awake: idle reset %s, backlight requirement %s",
-             p_idle_reset ? "yes" : "no", g_power_req ? "yes" : "no");
-}
-
-static void keep_awake_done(void)
+static void sleep_again(void)
 {
     typedef DWORD (WINAPI *ReleasePowerRequirement_t)(HANDLE);
     ReleasePowerRequirement_t rel = (ReleasePowerRequirement_t)core_proc(L"ReleasePowerRequirement");
     if (g_power_req && rel)
         rel(g_power_req);
     g_power_req = NULL;
+}
+
+/* Called every few seconds. The serial port exists only while the cable leads to
+ * a computer that is on: without one the device sleeps on its own settings
+ * instead of emptying its battery on the waiting screen. */
+static void keep_awake(void)
+{
+    if (g_port == INVALID_HANDLE_VALUE) {
+        sleep_again();
+        return;
+    }
+    if (!p_idle_reset)
+        p_idle_reset = (SystemIdleTimerReset_t)core_proc(L"SystemIdleTimerReset");
+    if (p_idle_reset)
+        p_idle_reset();
+    if (!g_power_req) {
+        SetPowerRequirement_t set_req = (SetPowerRequirement_t)core_proc(L"SetPowerRequirement");
+        if (set_req)
+            g_power_req = set_req((PVOID)L"BKL1:", 0 /* D0 */, 1 /* POWER_NAME */, NULL, 0);
+    }
 }
 
 /* -------------------------------------------------------- USB function */
@@ -241,7 +253,7 @@ static HANDLE ufn_open(FILE *report)
     }
     errors[199] = 0;
     if (h == INVALID_HANDLE_VALUE)
-        diag(DIAG_UFN, L"USB fn: nao abriu:%ls", errors);
+        diag(DIAG_UFN, L"USB fn: não abriu:%ls", errors);
     else
         diag(DIAG_UFN, L"USB fn: %ls (%ls)", used_name, di.szDeviceKey[0] ? di.szDeviceKey : L"-");
     if (report)
@@ -342,6 +354,9 @@ static int ensure_serial_client(void)
     if (ufn_current(h, current, 128)) {
         if (!_wcsicmp(current, L"Serial_Class")) {
             diag(DIAG_CLIENT, L"Cliente USB: Serial_Class (ativo)");
+            /* left active by a client that was killed: the boot default is what to go back to */
+            if (!g_switched_usb && read_default_client(g_prev_client, 128) && _wcsicmp(g_prev_client, current))
+                g_switched_usb = 1;
             ok = 1;
         } else if (ufn_change(h, L"Serial_Class")) {
             WCHAR saved[128];
@@ -375,9 +390,9 @@ static int ensure_serial_client(void)
                 _snwprintf(text + used, 159 - used, L"%ls%ls", i ? L", " : L"", list[i].szName);
             }
             text[159] = 0;
-            diag(DIAG_LIST, L"Disponiveis: %ls", text[0] ? text : L"(nenhum)");
+            diag(DIAG_LIST, L"Disponíveis: %ls", text[0] ? text : L"(nenhum)");
         } else {
-            diag(DIAG_LIST, L"Disponiveis: consulta falhou (erro %lu)", GetLastError());
+            diag(DIAG_LIST, L"Disponíveis: consulta falhou (erro %lu)", GetLastError());
         }
     }
     CloseHandle(h);
@@ -489,8 +504,10 @@ static int find_usb_serial_port(WCHAR *out, size_t out_chars)
     }
     RegCloseKey(active);
     diag(DIAG_USBDRV, L"Drivers USB: %ls", usb_keys[0] ? usb_keys : L"(nenhum)");
-    diag(DIAG_PORT, found ? L"Porta serial USB: %ls" : L"Porta serial USB: nenhuma (%d drivers ativos)",
-         found ? out : (WCHAR *)L"", count);
+    if (found)
+        diag(DIAG_PORT, L"Porta serial USB: %ls", out);
+    else
+        diag(DIAG_PORT, L"Porta serial USB: nenhuma (%d drivers ativos)", count);
     return found;
 }
 
@@ -505,7 +522,9 @@ static int backlight_probe(void)
     if (RegQueryValueExW(key, L"ACBacklightLevel", NULL, &type, (BYTE *)&value, &len) == ERROR_SUCCESS &&
         type == REG_DWORD) {
         g_backlight_kind = 1;
-        g_backlight_level = value > 100 ? (int)(value * 100 / 255) : (int)value;
+        if (value > 100)
+            g_backlight_full = 255;
+        g_backlight_level = (int)(value * 100 / g_backlight_full);
     }
     RegCloseKey(key);
     return g_backlight_kind;
@@ -514,7 +533,7 @@ static int backlight_probe(void)
 static void backlight_set(int percent)
 {
     HKEY key;
-    DWORD value, len = sizeof(value), type, current = 0;
+    DWORD value;
     HANDLE event;
     if (!g_backlight_kind)
         return;
@@ -524,8 +543,7 @@ static void backlight_set(int percent)
         percent = 100;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"ControlPanel\\Backlight", 0, 0, &key) != ERROR_SUCCESS)
         return;
-    RegQueryValueExW(key, L"ACBacklightLevel", NULL, &type, (BYTE *)&current, &len);
-    value = current > 100 ? (DWORD)(percent * 255 / 100) : (DWORD)percent;
+    value = (DWORD)(percent * g_backlight_full / 100);
     RegSetValueExW(key, L"ACBacklightLevel", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     RegSetValueExW(key, L"BattBacklightLevel", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     RegCloseKey(key);
@@ -606,14 +624,23 @@ static int send_msg(uint8_t type, const uint8_t *payload, uint32_t len)
     ok = WriteFile(g_port, header, FSP_HEADER, &written, NULL) && written == FSP_HEADER;
     if (ok && len)
         ok = WriteFile(g_port, payload, len, &written, NULL) && written == len;
+    if (!ok)
+        InterlockedExchange(&g_tx_stalled, 1);
     LeaveCriticalSection(&g_write_lock);
     return ok;
+}
+
+/* The window thread sends input only while writes go through: a computer that is
+ * gone makes each one wait for its timeout, and the screen would freeze with it. */
+static int input_wanted(void)
+{
+    return g_connected && !g_tx_stalled;
 }
 
 static void send_touch(int kind, int x, int y)
 {
     uint8_t p[12];
-    if (!g_connected || !g_touch_enabled)
+    if (!input_wanted() || !g_touch_enabled)
         return;
     p[0] = (uint8_t)kind;
     p[1] = 0;
@@ -963,6 +990,14 @@ static HANDLE open_port(const WCHAR *name)
 static void handle_message(const fsp_msg *m, fsp_box *dirty, DWORD *decode_ms)
 {
     uint8_t reply[12];
+    if (!g_connected && (m->type == FSP_RECT || m->type == FSP_FILL || m->type == FSP_PRESENT ||
+                         m->type == FSP_PING)) {
+        /* The waiting screen is on the glass: the host answers this with a HELLO and a whole frame. */
+        fsp_put16(reply, m->seq);
+        reply[2] = FSP_NAK_RESYNC;
+        send_msg(FSP_NAK, reply, 3);
+        return;
+    }
     switch (m->type) {
     case FSP_HELLO: {
         int i, n = 0;
@@ -1145,6 +1180,7 @@ static void comm_session(void)
             continue;
         }
         last_data = GetTickCount();
+        InterlockedExchange(&g_tx_stalled, 0);
         while (tail != head) {
             DWORD n = head > tail ? head - tail : RING_SIZE - tail;
             fsp_msg m;
@@ -1186,7 +1222,7 @@ static DWORD WINAPI comm_thread(LPVOID unused)
     g_ring = (uint8_t *)malloc(RING_SIZE);
     g_ring_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!g_ring || !g_ring_event) {
-        set_status(L"Sem memoria para o buffer de recepcao.");
+        set_status(L"Sem memória para o buffer de recepção.");
         return 1;
     }
     while (!g_quit) {
@@ -1291,7 +1327,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN:
     case WM_KEYUP: {
         uint8_t p[3];
-        if (g_connected) {
+        if (input_wanted()) {
             fsp_put16(p, (uint16_t)wp);
             p[2] = msg == WM_KEYDOWN;
             send_msg(FSP_KEY, p, 3);
@@ -1299,8 +1335,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (wp == TIMER_KEEPALIVE && p_idle_reset)
-            p_idle_reset();
+        if (wp == TIMER_KEEPALIVE)
+            keep_awake();
         if (wp == TIMER_CORNER && g_corner_since && GetTickCount() - g_corner_since >= CORNER_HOLD_MS) {
             log_line("exit gesture");
             quit_client();
@@ -1397,7 +1433,6 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
     load_art();
     backlight_probe();
     write_report();
-    keep_awake_init();
 
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = wnd_proc;
@@ -1437,7 +1472,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
         CloseHandle(thread);
     }
     restore_usb_client();
-    keep_awake_done();
+    sleep_again();
     if (taskbar)
         ShowWindow(taskbar, SW_SHOW);
     log_line("bye");

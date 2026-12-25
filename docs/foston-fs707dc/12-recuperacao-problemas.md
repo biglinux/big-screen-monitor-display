@@ -16,7 +16,8 @@
 
 * **Cliente**: reabre a porta após falha; descarta mensagem parcial parada há 1 s
   (NAK motivo 6); mantém o aparelho acordado (`SystemIdleTimerReset` +
-  requisito de energia na luz de fundo); executa da RAM (`\Temp`) para não
+  requisito de energia na luz de fundo; a partir do 1.2.2, só enquanto o cabo leva a um
+  computador ligado, para não esgotar a bateria na tela de espera); executa da RAM (`\Temp`) para não
   depender do armazenamento.
 * **Driver**: CRC/timeout no quadro → novo HELLO + quadro completo (1 tentativa);
   persistindo, entrega o erro ao runtime.

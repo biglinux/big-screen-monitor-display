@@ -56,3 +56,6 @@ Retângulos são fatiados em mensagens de até 16 KiB brutos.
    mantém no máximo 64 KiB sem crédito.
 4. `TOUCH` chega a qualquer momento, numa thread de leitura separada.
 5. `PING` a cada 15 s de inatividade (probe do runtime).
+6. Após 30 s sem mensagens, ou um `BYE`, o aparelho mostra a tela de espera e, a
+   partir do cliente 1.2.2, responde `NAK` 6 a `RECT`, `FILL`, `PRESENT` e `PING` até o
+   próximo `HELLO`, para que o PC recomece com um quadro inteiro.
