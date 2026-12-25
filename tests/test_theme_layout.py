@@ -1,6 +1,7 @@
 """Texts of the information themes: inside the panel, one beside the other."""
 
 import itertools
+import re
 import time
 from types import SimpleNamespace
 
@@ -20,20 +21,31 @@ FULL = {"valid": True, "cpu_percent": 100.0, "cpu_temp": "108 °C", "cpu_temp_va
         "load_avg": (100.25, 100.25, 100.25), "proc_count": 1800, "hostname": "workstation-desktop",
         "kernel": "6.18.68-1-generic", "gpus": [GPU], "active_gpu_idx": 0, "power_profile": "performance",
         "cpu_cores_percent": [100.0] * 16}
-MACHINES = {"full": {}, "no_gpu": {"gpus": []}, "no_gpu_no_swap": {"gpus": [], "swap_total_mb": 0}}
+MACHINES = {"full": {}, "no_gpu": {"gpus": []}, "no_gpu_no_swap": {"gpus": [], "swap_total_mb": 0},
+            "intel": {"gpus": [dict(GPU, usage_known=False, percent=0.0, mem_used_mb=0, mem_total_mb=0)]},
+            "starting": dict.fromkeys(FULL, 0) | {"valid": False, "gpus": [], "load_avg": (0, 0, 0),
+                                                  "cpu_temp_value": None, "hostname": "", "kernel": ""}}
 
 
 @pytest.fixture
 def written(monkeypatch):
-    """Every text drawn, as (text, ink box, canvas size)."""
+    """Every text drawn, as (text, ink box, canvas size); a filled box painted over one fails."""
     texts = []
-    draw_text = ImageDraw.ImageDraw.text
+    draw_text, draw_box = ImageDraw.ImageDraw.text, ImageDraw.ImageDraw.rectangle
+
+    def cover(self, xy, fill=None, *args, **kwargs):
+        x0, y0, x1, y1 = xy
+        for text, box, canvas in texts if fill else ():
+            covered = min(box[2], x1) - max(box[0], x0), min(box[3], y1) - max(box[1], y0)
+            assert canvas != self.im.size or min(covered) <= 0, (canvas, text, "is painted over", covered)
+        return draw_box(self, xy, fill, *args, **kwargs)
 
     def spy(self, xy, text, fill=None, font=None, anchor=None, *args, **kwargs):
         if str(text).strip() and not kwargs.get("stroke_width"):
             texts.append((text, self.textbbox(xy, text, font=font, anchor=anchor), self.im.size))
         return draw_text(self, xy, text, fill, font, anchor, *args, **kwargs)
     monkeypatch.setattr(ImageDraw.ImageDraw, "text", spy)
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rectangle", cover)
     return texts
 
 
@@ -53,13 +65,17 @@ def assert_readable(texts, where):
         assert one == other or min(shared) <= 1, (where, one, other, shared)
 
 
-@pytest.mark.parametrize("machine", MACHINES)
-@pytest.mark.parametrize("theme", ["standard"])
+@pytest.mark.parametrize("machine", ["full", "no_gpu", "no_gpu_no_swap", "intel"])
+@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer"])
 def test_texts_stay_apart(monkeypatch, written, theme, machine):
     for size in SIZES:
         written.clear()
         draw(monkeypatch, theme, size, machine, std_text_size="large")
         assert_readable(written, (theme, size))
+    if theme != "standard":
+        written.clear()
+        draw(monkeypatch, theme, (480, 480), machine, shape="round")
+        assert_readable(written, (theme, "round"))
 
 
 def test_graph_and_figure_show_the_same_card(monkeypatch):
@@ -72,3 +88,14 @@ def test_graph_and_figure_show_the_same_card(monkeypatch):
     monkeypatch.setattr(telemetry, "GPU_USAGE_HISTORY", [45.0] * 30)
     draw(monkeypatch, "standard", (800, 480), "two", std_side_panel="graphs", std_history=False)
     assert [91.0] * 30 in charts and [45.0] * 30 not in charts
+
+
+@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer"])
+def test_unknown_readings_are_dashes(monkeypatch, written, theme):
+    """Before the first sample, and for a GPU that reports neither its use nor its memory."""
+    draw(monkeypatch, theme, (800, 480), "starting")
+    assert not [text for text, _box, _size in written if re.search(r"\b0(\.0)?(%|K| KB/s| kb/s)", text)]
+    written.clear()
+    draw(monkeypatch, theme, (800, 480), "intel")
+    assert not [text for text, _box, _size in written if "0%" in text.replace("100%", "")]
+    assert any("\u2014" in text for text, _box, _size in written)

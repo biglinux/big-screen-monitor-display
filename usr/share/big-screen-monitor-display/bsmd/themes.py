@@ -80,7 +80,7 @@ class LegacyTheme:
     # 3.x renderers overlapped text (and Old Computer crashed at 240x320), so
     # they are drawn at that scale and reduced proportionally instead.
     MIN_SCALE = {
-        "planet": lambda w, h: 0.58 / min(w / 800, h / 480) if w >= h else 0.75 / min(w / 320, h / 480),
+        "planet": lambda w, h: 0.58 / min(w / 800, h / 480) if w >= h else 1.0 / min(w / 320, h / 480),
         "old_computer": lambda w, h: 0.55 / min(w / 1024, h / 480) if w >= h else 0.72 / min(w / 320, h / 480),
     }
 

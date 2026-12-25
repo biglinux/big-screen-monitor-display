@@ -76,6 +76,11 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Tema Padrão:** sem placa de vídeo ou sem swap, o texto da rede não sai mais do
   painel nem cobre o ícone; com duas placas, o gráfico é o da placa cujo número
   aparece; e antes da primeira medição aparece um traço no lugar de zero.
+- **Planet:** nada mais se sobrepõe em 480x320, 320x240 e painéis redondos, e em
+  240x320 a última linha não fica mais fora da tela; os cartões mostram a potência
+  medida no lugar de `V --  P --`.
+- **Old Computer:** o modelo da peça não é mais cortado pelo gráfico, e o relógio não
+  fica por cima do texto; sem medição aparece um traço, não 0 %.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 
