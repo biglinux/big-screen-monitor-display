@@ -18,10 +18,14 @@ All calls have a timeout, so a frozen player cannot block the agent's loop.
 ``playerctld`` is skipped: it mirrors other players and would duplicate them.
 """
 
+import collections
 import logging
+import math
 import time
 
 from gi.repository import Gio, GLib
+
+from . import artwork, model
 
 log = logging.getLogger("bsmd.media")
 
@@ -38,34 +42,45 @@ COMMANDS = {"play_pause": ("PlayPause", ("play", "pause")), "play": ("Play", ("p
             "stop": ("Stop", ("control",))}
 
 
-def _first(value):
+# A player writes its own values: every one is brought here to a type and size the
+# agent can compute with and send.
+
+def _first(value, limit=model.MAX_TEXT):
     if isinstance(value, (list, tuple)):
-        return ", ".join(str(item) for item in value if item)
-    return value if isinstance(value, str) else ""
+        value = ", ".join(str(item)[:limit] for item in value[:model.MAX_ITEMS] if item)
+    return value[:limit] if isinstance(value, str) else ""
 
 
 def _int(value):
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
-    if isinstance(value, (int, float)) and value == value:
-        return int(value)
-    return None
+    return int(value)
+
+
+def _float(value, low, high, default):
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return default
+    return max(low, min(high, float(value)))
+
+
+def _whole(value, limit):
+    """A value that means nothing once cut: kept whole, or not at all."""
+    return value if isinstance(value, str) and len(value) <= limit else ""
 
 
 def parse_metadata(metadata):
     """Plain dict from an MPRIS Metadata a{sv} (already unpacked)."""
     metadata = metadata if isinstance(metadata, dict) else {}
-    comment = metadata.get("xesam:comment")
     length = _int(metadata.get("mpris:length"))
     return {
-        "track_id": str(metadata.get("mpris:trackid") or ""),
+        "track_id": _whole(str(metadata.get("mpris:trackid") or ""), 255),
         "title": _first(metadata.get("xesam:title")),
         "artist": _first(metadata.get("xesam:artist")) or _first(metadata.get("xesam:albumArtist")),
         "album": _first(metadata.get("xesam:album")),
-        "description": _first(comment) if comment else "",
-        "url": _first(metadata.get("xesam:url")),
-        "art_url": _first(metadata.get("mpris:artUrl")),
-        "length_us": length if length and length > 0 else None,
+        "description": _first(metadata.get("xesam:comment")),
+        "url": _first(metadata.get("xesam:url"), 500),
+        "art_url": _whole(metadata.get("mpris:artUrl"), artwork.MAX_URL),
+        "length_us": length if length and 0 < length <= model.MAX_LENGTH_US else None,
     }
 
 
@@ -96,9 +111,9 @@ class Player:
         changed = set()
         now = self.clock()
         if "Identity" in props:
-            self.identity = str(props["Identity"] or "")
+            self.identity = _first(props["Identity"])
         if "DesktopEntry" in props:
-            self.desktop = str(props["DesktopEntry"] or "")
+            self.desktop = _first(props["DesktopEntry"])
         if "PlaybackStatus" in props and props["PlaybackStatus"] in ("Playing", "Paused", "Stopped"):
             status = props["PlaybackStatus"]
             if status != self.status:
@@ -127,14 +142,11 @@ class Player:
                         self.last_active = now
         if "Position" in props:
             position = _int(props["Position"])
-            self.position_us = max(0, position) if position is not None else None
+            self.position_us = max(0, min(model.MAX_LENGTH_US, position)) if position is not None else None
             self.position_mono = now
             changed.add("position")
         if "Rate" in props:
-            try:
-                rate = float(props["Rate"])
-            except (TypeError, ValueError):
-                rate = 1.0
+            rate = _float(props["Rate"], 0.0, 16.0, 1.0)
             if rate != self.rate:
                 self.position_us = self.position_now(now)
                 self.position_mono = now
@@ -149,10 +161,7 @@ class Player:
                     changed.add("caps")
         self.can["stop"] = self.can["control"]
         if "Volume" in props:
-            try:
-                self.volume = max(0.0, float(props["Volume"]))
-            except (TypeError, ValueError):
-                self.volume = None
+            self.volume = _float(props["Volume"], 0.0, 4.0, None)
             changed.add("volume")
         if "LoopStatus" in props:
             self.loop = props["LoopStatus"] if props["LoopStatus"] in ("None", "Track", "Playlist") else None
@@ -193,7 +202,7 @@ class MprisWatcher:
         self.on_error = on_error or (lambda message: None)
         self.clock = clock
         self.players = {}         # well-known name -> Player
-        self.owners = {}          # unique name -> well-known name
+        self.owners = collections.defaultdict(set)      # unique name -> its well-known names
         self._subscriptions = []
         self._resync_source = None
 
@@ -252,11 +261,14 @@ class MprisWatcher:
             self._add(name, new)
 
     def _add(self, name, owner):
-        if name in self.players and self.players[name].owner == owner:
-            return
+        known = self.players.get(name)
+        if known is not None:
+            if known.owner == owner:
+                return
+            self._remove(name)
         player = Player(name, owner, self.clock)
         self.players[name] = player
-        self.owners[owner] = name
+        self.owners[owner].add(name)
         for iface in (ROOT_IFACE, PLAYER_IFACE):
             self.conn.call(name, PATH, PROPS_IFACE, "GetAll", GLib.Variant("(s)", (iface,)),
                            GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None,
@@ -285,36 +297,41 @@ class MprisWatcher:
     def _remove(self, name):
         player = self.players.pop(name, None)
         if player:
-            self.owners.pop(player.owner, None)
+            names = self.owners[player.owner]
+            names.discard(name)
+            if not names:
+                del self.owners[player.owner]
             self.on_change(name, {"removed"})
 
     # ------------------------------------------------------------ signals
+    def _players_of(self, sender):
+        return [(name, self.players[name]) for name in sorted(self.owners.get(sender, ()))]
+
     def _on_properties(self, _conn, sender, _path, _iface, _signal, params, _data):
-        name = self.owners.get(sender)
-        player = self.players.get(name)
-        if player is None:
+        players = self._players_of(sender)
+        if not players or params.get_type_string() != "(sa{sv}as)":
             return
         iface, changed, invalidated = params.unpack()
         if iface not in (PLAYER_IFACE, ROOT_IFACE):
             return
-        areas = player.update(changed)
-        if invalidated:
-            # Some players (Chromium) invalidate instead of sending values: fetch them again.
-            self.conn.call(name, PATH, PROPS_IFACE, "GetAll", GLib.Variant("(s)", (iface,)),
-                           GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None,
-                           self._on_getall, (name, player.owner, iface))
-        if areas & {"status", "track"}:
-            self.refresh_position(name)
-        if areas:
-            self.on_change(name, areas)
+        for name, player in players:
+            areas = player.update(changed)
+            if invalidated:
+                # Some players (Chromium) invalidate instead of sending values: fetch them again.
+                self.conn.call(name, PATH, PROPS_IFACE, "GetAll", GLib.Variant("(s)", (iface,)),
+                               GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None,
+                               self._on_getall, (name, player.owner, iface))
+            if areas & {"status", "track"}:
+                self.refresh_position(name)
+            if areas:
+                self.on_change(name, areas)
 
     def _on_seeked(self, _conn, sender, _path, _iface, _signal, params, _data):
-        name = self.owners.get(sender)
-        player = self.players.get(name)
-        if player is None:
+        if params.get_type_string() != "(x)":
             return
-        player.update({"Position": params.unpack()[0]})
-        self.on_change(name, {"position"})
+        for name, player in self._players_of(sender):
+            player.update({"Position": params.unpack()[0]})
+            self.on_change(name, {"position"})
 
     # ------------------------------------------------------------ position
     def refresh_position(self, name):
@@ -369,11 +386,11 @@ class MprisWatcher:
             reply(False, "seeking is not supported")
             return False
         length = player.meta["length_us"]
-        position = max(0, int(position_us))
+        position = max(0, min(model.MAX_LENGTH_US, int(position_us)))
         if length:
             position = min(position, length - 1)
         track = player.meta["track_id"]
-        if track and track.startswith("/") and track != "/org/mpris/MediaPlayer2/TrackList/NoTrack":
+        if GLib.Variant.is_object_path(track) and track != "/org/mpris/MediaPlayer2/TrackList/NoTrack":
             self._call(name, "SetPosition", GLib.Variant("(ox)", (track, position)), reply)
         else:
             offset = position - (player.position_now() or 0)
@@ -385,7 +402,8 @@ class MprisWatcher:
         if player is None or not player.can["seek"]:
             (reply or (lambda ok, message: None))(False, "seeking is not supported")
             return False
-        self._call(name, "Seek", GLib.Variant("(x)", (int(offset_us),)), reply)
+        offset = max(-model.MAX_LENGTH_US, min(model.MAX_LENGTH_US, int(offset_us)))
+        self._call(name, "Seek", GLib.Variant("(x)", (offset,)), reply)
         return True
 
     def set_property(self, name, prop, variant, reply=None):

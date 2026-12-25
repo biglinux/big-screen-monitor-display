@@ -26,6 +26,7 @@ STATUSES = ("Playing", "Paused", "Stopped")
 LOOPS = ("None", "Track", "Playlist")
 MAX_PLAYERS = 12
 MAX_TEXT = 300
+MAX_ITEMS = 32          # artists of a track
 MAX_ART_SIDE = 320
 SPECTRUM_BANDS = 24
 CAPS = ("control", "play", "pause", "next", "previous", "seek", "stop")
@@ -35,10 +36,11 @@ VOLUME_BACKENDS = ("pulse", "wpctl", "alsa", "none")
 
 def _text(value, limit=MAX_TEXT):
     if isinstance(value, (list, tuple)):
-        value = ", ".join(str(item) for item in value if isinstance(item, str) and item.strip())
+        value = ", ".join(item[:limit] for item in value[:MAX_ITEMS] if isinstance(item, str) and item.strip())
     if not isinstance(value, str):
         return ""
-    value = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+    # Cut before the walk over every character: a frame may carry 2 MB of text.
+    value = " ".join("".join(ch if ch.isprintable() else " " for ch in value[:limit * 4]).split())
     return value[:limit]
 
 
@@ -134,7 +136,9 @@ def clean_snapshot(data):
         if player and player["bus"] not in seen:
             seen.add(player["bus"])
             players.append(player)
-    active = data.get("active") if data.get("active") in seen else None
+    active = data.get("active")
+    if not isinstance(active, str) or active not in seen:
+        active = None
     return {"players": players, "active": active, "volume": clean_volume(data.get("volume")),
             "agent": clean_agent(data.get("agent")),
             "sent_mono": _number(data.get("sent_mono"), 0, 1e12, 0.0)}
@@ -209,13 +213,6 @@ def secondary_line(player):
 def is_live(player):
     """A stream or live video: playing/paused but without a known length."""
     return bool(player) and player.get("length_us") is None and bool(player.get("title"))
-
-
-def app_key(player):
-    """Short, stable name of the application: 'spotify', 'firefox', 'vlc'..."""
-    if not player:
-        return ""
-    return player["bus"][len("org.mpris.MediaPlayer2."):].split(".")[0].lower()
 
 
 def matches(player, pattern):
