@@ -47,6 +47,11 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   como no tema (1,5 MB/s, 940 Mb/s); e o que o computador não mede (sensor que não
   existe, placa suspensa, sem swap) fica com o traço do tema, não com 0. O painel é
   gravado de novo uma vez depois da atualização.
+- **SmartMonitor, gravações:** uma gravação interrompida é refeita (o painel podia
+  ficar sem tema até a próxima troca); um painel que falha em toda gravação espera
+  de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar; e
+  "Reconectar" envia o tema de novo. O serviço só adapta os outros temas depois que
+  você troca de tema (cerca de 23 s de CPU a menos a cada início).
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 

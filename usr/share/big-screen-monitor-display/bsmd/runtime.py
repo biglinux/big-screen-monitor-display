@@ -695,6 +695,8 @@ class DisplaySession:
                 self._io("quit_client", self.driver.quit_client)
             elif command in ("reconnect", "recover"):
                 self.record("recovery_requested", health.SEVERITY_INFO, args[0], model=self._model_name())
+                if command == "reconnect" and hasattr(self.driver, "forget_picture"):
+                    self.driver.forget_picture()
                 self._begin_recovery(args[0])
 
     def _apply_leds(self, color):

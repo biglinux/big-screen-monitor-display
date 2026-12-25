@@ -5,6 +5,7 @@ that answers YMODEM like the firmware."""
 import datetime
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -215,6 +216,7 @@ class FakePanel:
                 name, _, rest = body.partition(b"\x00")
                 if name:
                     self.size = int(rest.split(b"\x00")[0])
+                    self.received.clear()
                     self._ack(protocol.ACK_MORE)
                 else:
                     self.state = "theme"
@@ -225,8 +227,25 @@ class FakePanel:
             self._ack(protocol.ACK_DONE if done else protocol.ACK_MORE)
 
 
+class DyingPanel(FakePanel):
+    """Takes every block and drops off USB before the last acknowledgement."""
+
+    def __init__(self):
+        super().__init__()
+        self.uploads = 0
+
+    def _handle(self, payload):
+        super()._handle(payload)
+        if self.state == "ymodem" and self.received and len(self.received) >= self.size and self.inbox:
+            self.inbox.clear()
+            self.state, self.fd = "theme", None
+            self.received.clear()
+            self.uploads += 1
+
+
 @pytest.fixture
 def make_driver(tmp_path, monkeypatch):
+    monkeypatch.setattr(sm_driver, "_FAILED_UPLOADS", {})
     monkeypatch.setattr(sm_driver, "find_hidraw", lambda _path, sysfs=None: "/dev/hidraw-fake")
     monkeypatch.setattr(sm_driver.time, "sleep", lambda _s: None)
     monkeypatch.setattr(sm_driver, "RESTART_VANISH", 0.0)
@@ -324,6 +343,98 @@ def test_driver_flash_stops_when_the_service_stops(make_driver, stats):
     with pytest.raises(DisplayError, match="interrupted"):
         drv.present(drv.build_frame(dict(settings.defaults()), stats))
     assert drv.flashed is None                                        # nothing remembered: flash again later
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The driver's clock, [seconds]: each reading moves it, so waits for an answer end."""
+    now = [1000.0]
+
+    def monotonic():
+        now[0] += 0.01
+        return now[0]
+    monkeypatch.setattr(sm_driver.time, "monotonic", monotonic)
+    return now
+
+
+def test_an_upload_cut_short_forgets_the_picture_it_erased(make_driver, stats):
+    base = dict(settings.defaults())
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    shown = drv.flashed
+    drv.on_progress = lambda what: what.startswith("block 2")
+    with pytest.raises(DisplayError, match="interrupted"):
+        drv.present(drv.build_frame(dict(base, name="Second"), stats))
+    assert drv.flashed is None
+    again = make_driver(FakePanel())                                  # service restart, back on the old look
+    again.present(again.build_frame(base, stats))
+    assert again.uploads == 1 and again.flashed == shown
+
+
+def test_a_refused_upload_keeps_the_picture_on_the_panel(make_driver, stats, clock):
+    base = dict(settings.defaults())
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    shown = drv.flashed
+    drv.hid = SilentPanel()
+    drv.hid.open()
+    with pytest.raises(DisplayError):
+        drv.present(drv.build_frame(dict(base, name="Second"), stats))
+    assert drv.flashed == shown                                       # nothing was erased
+
+
+def test_failed_uploads_wait_longer_each_time(make_driver, stats, clock):
+    base = dict(settings.defaults(), brightness=40)
+    panel = DyingPanel()
+
+    def frame():
+        """One frame of a driver made anew after every error, as the runtime does."""
+        drv = make_driver(panel)
+        drv.present(drv.build_frame(base, stats))
+        return drv
+    uploads = []
+    for wait in (60, 120, 240):
+        with pytest.raises(DisplayError, match="waits"):
+            frame()
+        uploads.append(panel.uploads)
+        failed = sm_driver._FAILED_UPLOADS["1-1"][1]
+        clock[0] = failed + wait - 5
+        panel.writes.clear()
+        frame()                                                       # waiting: no error, the clock goes on
+        assert panel.uploads == uploads[-1]
+        assert {w[0] for w in panel.writes} == {protocol.DATETIME}
+        clock[0] = failed + wait + 1
+    assert uploads == sorted(set(uploads))                            # each wait ended in another try
+    sm_driver._FAILED_UPLOADS["1-1"] = (30, clock[0])
+    clock[0] += 3601                                                  # never more than an hour
+    panel = FakePanel()
+    assert frame().uploads == 1 and "1-1" not in sm_driver._FAILED_UPLOADS
+
+
+def test_reconnect_sends_the_picture_again(make_driver, stats):
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(dict(settings.defaults()), stats))
+    session = runtime.DisplaySession.__new__(runtime.DisplaySession)
+    session.driver, session.commands, begun = drv, queue.SimpleQueue(), []
+    session.record, session.device_info = lambda *_args, **_details: None, None
+    session._begin_recovery = begun.append
+    session.commands.put(("recover", "slow panel"))
+    session._drain_commands()
+    assert begun and drv.flashed                                      # an automatic recovery keeps it
+    session.commands.put(("reconnect", "requested from the configuration window"))
+    session._drain_commands()
+    assert len(begun) == 2 and make_driver(FakePanel()).flashed is None
+
+
+def test_state_written_by_an_older_version_is_understood(make_driver, stats, tmp_path):
+    state = tmp_path / "state.json"
+    state.write_text('{"layout": "0123456789abcdef", "bytes": 400000, "flashed": "2026-01-01T10:00:00-0300"}')
+    drv = make_driver(FakePanel())
+    assert drv.flashed == "0123456789abcdef" and drv.missing is None
+    drv.present(drv.build_frame(dict(settings.defaults()), stats))
+    assert drv.uploads == 1
+    state.write_text("[1]")
+    assert make_driver(FakePanel()).flashed is None
 
 
 # ---------------------------------------------------------------- identification
@@ -712,7 +823,7 @@ def test_a_new_picture_waits_until_the_settings_stop_changing(make_driver, stats
     drv._job["done"].wait(30)
 
 
-def test_other_themes_are_adapted_ahead_when_quiet(make_driver, stats, monkeypatch):
+def test_other_themes_are_adapted_ahead_after_a_switch(make_driver, stats, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
     drv = make_driver(FakePanel())
@@ -723,22 +834,23 @@ def test_other_themes_are_adapted_ahead_when_quiet(make_driver, stats, monkeypat
     monkeypatch.setattr(layout, "compiled", lambda spec, s, st, progress=None:
                         adapted.append(spec["theme"]) or original(spec, s, st, progress))
     base = dict(settings.defaults(), brightness=40)
-    frame = drv.build_frame(base, stats)
-    drv.present(frame)
-    assert drv._pre is None                          # just flashed: not yet
-    adapted.clear()
-    clock[0] += sm_driver.PRECAPTURE_IDLE + 1
-    drv.present(drv.build_frame(base, stats))
-    drv._pre.join(60)
+
+    def quiet(values):
+        drv.present(drv.build_frame(values, stats))
+        adapted.clear()
+        clock[0] += sm_driver.PRECAPTURE_IDLE + 1
+        drv.present(drv.build_frame(values, stats))
+        if drv._pre is not None:
+            drv._pre.join(60)
+        return set(adapted)
+    assert quiet(base) == set() and quiet(dict(base, std_scheme="nord")) == set()    # no switch in this run
     from bsmd.displays.smartmonitor import capture
-    expected = set(capture.THEME_OPTIONS) - {base["theme"], "planet"}
+    switched = dict(base, theme="gkrellm")
+    expected = set(capture.THEME_OPTIONS) - {"gkrellm", "planet"}
     if sm_driver._lacks_data(dict(base, theme="kojiro"), stats):
         expected.discard("kojiro")                   # its fans are not sampled yet
-    assert set(adapted) == expected
-    adapted.clear()
-    clock[0] += 1
-    drv.present(drv.build_frame(base, stats))        # same settings: done once
-    assert drv._pre.is_alive() is False and adapted == []
+    assert quiet(switched) == expected
+    assert quiet(dict(switched, brightness=50)) == set()                             # once per switch
 
 
 class SilentPanel(FakePanel):
@@ -748,7 +860,7 @@ class SilentPanel(FakePanel):
         return
 
 
-def test_a_panel_silent_after_an_interrupted_upload_asks_to_be_replugged(make_driver, stats, monkeypatch):
+def test_a_panel_silent_after_an_interrupted_upload_asks_to_be_replugged(make_driver, stats, monkeypatch, clock):
     from bsmd.displays.base import NEEDS_REPLUG
     monkeypatch.setattr(sm_driver, "ACK_TIMEOUT", 0.05)
     monkeypatch.setattr(sm_driver, "REENUMERATE_WAIT", 0.05)
