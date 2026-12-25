@@ -55,6 +55,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     @Volatile private var session: Session? = null
     private var target: Target? = null
     private var pairing: Pairing = Pairing.Token
+    private var fromOutside = false              // see Route
     private var question: Route? = null          // waits for the person's answer
     private var questionDialog: AlertDialog? = null
 
@@ -65,6 +66,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private var brightness = -1                  // percent the computer asked for in this session
     private var lastProblem = ""
     private var serverId: String? = null
+    private var reached: String? = null          // the computer of the last session that got through
     private var computerName = ""
     private var attempts = 0
     private var started = false
@@ -79,7 +81,19 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         super.onCreate(savedInstanceState)
         store = Store(this)
         setContentView(build())
+        // After Android ended the process, the intent may lead to a computer that was new then.
+        val saved = savedInstanceState?.getString(STATE_REACHED)?.takeIf { store.computer(it) != null }
+        if (saved != null && intent.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) {
+            setIntent(forComputer(this, saved))
+        }
         follow(intent)
+        reached = saved
+        if (cable) serverId = saved
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_REACHED, reached)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -220,9 +234,12 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     }
 
     // ------------------------------------------------------------ intents
-    /** Where an intent leads, before anything changes. [target] is null for the USB cable. */
+    /**
+     * Where an intent leads, before anything changes. [target] is null for the USB cable.
+     * [fromOutside]: another app or a web page chose the address, not the person in this app.
+     */
     private class Route(val intent: Intent, val serverId: String?, val name: String, val target: Target.Network?,
-                        val pairing: Pairing)
+                        val pairing: Pairing, val fromOutside: Boolean)
 
     /**
      * Goes where [intent] leads; false when it changed nothing: it leads nowhere (the session in
@@ -237,7 +254,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             return false
         }
         val known = route.serverId?.let { store.computer(it) } != null
-        question = if (route.target == null || known || intent.getStringExtra(EXTRA_CHOSEN) == chosenHere) null else route
+        question = if (known || !route.fromOutside) null else route
         if (question == null) take(route)
         return question == null
     }
@@ -249,6 +266,8 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         cableSilent = false
         pendingSettings.clear()
         serverId = route.serverId
+        reached = null
+        fromOutside = route.fromOutside
         computerName = route.name
         target = route.target
         pairing = route.pairing
@@ -276,21 +295,22 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private fun route(intent: Intent): Route? {
         if (intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED) {
             // The token is for the network, once the cable is gone.
-            return Route(intent, null, getString(R.string.connect_usb), null, Pairing.Token)
+            return Route(intent, null, getString(R.string.connect_usb), null, Pairing.Token, fromOutside = false)
         }
         val data: Uri? = intent.data
         if (data != null) return linkRoute(intent, data)
         val known = intent.getStringExtra(EXTRA_SERVER)?.let { store.computer(it) }
         if (known != null) {
             val addresses = (listOfNotNull(intent.getStringExtra(EXTRA_ADDRESS)) + known.addresses).distinct()
-            return Route(intent, known.serverId, known.name, networkTarget(known, addresses),
-                if (store.token(known.serverId) != null) Pairing.Token else Pairing.Confirm)
+            return Route(intent, known.serverId, known.name, networkTarget(known, addresses), pairingFor(known),
+                fromOutside = false)
         }
         val addresses = Net.usable(intent.getStringArrayExtra(EXTRA_ADDRESSES)?.filterNotNull().orEmpty())
         if (addresses.isEmpty()) return null
         val hint = intent.getStringExtra(EXTRA_SERVER_HINT)
         return Route(intent, hint, addresses.first(), Target.Network(addresses,
-            intent.getIntExtra(EXTRA_PORT, DEFAULT_PORT), hint, intent.getStringExtra(EXTRA_FP)), Pairing.Confirm)
+            intent.getIntExtra(EXTRA_PORT, DEFAULT_PORT), hint, intent.getStringExtra(EXTRA_FP)), Pairing.Confirm,
+            fromOutside = intent.getStringExtra(EXTRA_CHOSEN) != chosenHere)
     }
 
     /** A bsmd://pair link, usually from the QR code; null when something is missing in it. */
@@ -308,8 +328,11 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         val id = data.getQueryParameter("id")
         val name = Net.readableName(data.getQueryParameter("n") ?: "").ifEmpty { "Linux" }
         return Route(intent, id, name, Target.Network(addresses, port, id, data.getQueryParameter("fp")),
-            Pairing.Ticket(ticket, secret))
+            Pairing.Ticket(ticket, secret), fromOutside = true)
     }
+
+    private fun pairingFor(known: Computer) =
+        if (store.token(known.serverId) != null) Pairing.Token else Pairing.Confirm
 
     private fun networkTarget(known: Computer, addresses: List<String> = known.addresses) =
         Target.Network(addresses, known.port, known.serverId, known.fingerprint)
@@ -463,7 +486,10 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         if (from !== session) return@runOnUiThread
         // The code must stay readable while the person walks to the computer.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val cancel = getString(android.R.string.cancel) to { goHome() }
+        val cancel = getString(android.R.string.cancel) to {
+            from.cancel()
+            goHome()
+        }
         val match = getString(R.string.codes_match) to {
             showOverlay(getString(R.string.state_allow), getString(R.string.pair_allow_text), true, code, listOf(cancel))
             from.codesMatch()
@@ -477,6 +503,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         attempts = 0
         cableSilent = false
         serverId = computer.serverId
+        reached = computer.serverId
         computerName = computer.name
         pairing = Pairing.Token
         showOverlay(computer.name, getString(R.string.state_waiting_frame), true)
@@ -549,6 +576,19 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             connect()                       // paired; the computer gave up while the code was compared here
             return@runOnUiThread
         }
+        if (fromOutside && reason in setOf("certificate", "other_computer")) {
+            val known = (if (reason == "certificate") id else serverId)?.let { store.computer(it) }
+            if (known != null && known.addresses.isNotEmpty()) {
+                // Whatever the link led to is not that computer, which stays where it was found before.
+                fromOutside = false
+                serverId = known.serverId
+                computerName = known.name
+                target = networkTarget(known)
+                pairing = pairingFor(known)
+                connect()
+                return@runOnUiThread
+            }
+        }
         // Without an answer over the cable the network has its turn, then the cable again.
         cableSilent = target is Target.Accessory && from.stats.connectedAt == 0L && retry
         val cableIsNext = cable && target is Target.Network && cablePlugged()
@@ -559,7 +599,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
                 pairing = Pairing.Confirm
                 retry()
             })
-        } else if (reason == "certificate" && id != null && store.computer(id) != null) {
+        } else if (reason == "certificate" && !fromOutside && id != null && store.computer(id) != null) {
             buttons.add(getString(R.string.forget_this) to { forget(id) })
         }
         if ((retry || cableIsNext) && store.bool(MainActivity.PREF_AUTO, true)) {
@@ -737,6 +777,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
 
         /** Marks the intents of [forAddress], which other apps cannot know: the person chose that computer here. */
         private const val EXTRA_CHOSEN = "chosen"
+        private const val STATE_REACHED = "reached"
         private val chosenHere = UUID.randomUUID().toString()
         const val PREF_BRIGHTNESS = "computer_brightness"
         const val PREF_IMMERSIVE = "immersive"

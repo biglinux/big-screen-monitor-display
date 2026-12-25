@@ -116,6 +116,7 @@ class Session(
     @Volatile var keptWaiting = false
         private set
     private val codesCompared = CountDownLatch(1)
+    private val settled = AtomicBoolean(false)       // the pairing was stored, or cancelled: never both
     private val closed = AtomicBoolean(false)
     @Volatile private var lastRx = 0L
     @Volatile private var handshakeDeadline = 0L
@@ -143,6 +144,9 @@ class Session(
 
     /** The person saw the same code on both screens. */
     fun codesMatch() = codesCompared.countDown()
+
+    /** The person did not: a computer that has already allowed this phone undoes the pairing. */
+    fun cancel() = close(if (settled.compareAndSet(false, true)) "cancelled" else "closed")
 
     /** The session ended by itself: tells the listener, without waiting for a thread that may be blocked. */
     private fun end(reason: String, message: String, retry: Boolean) {
@@ -517,6 +521,7 @@ class Session(
         val compared = codesCompared.await(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)
         if (closed.get()) throw IOException("closed")
         if (!compared) throw Rejected("expired", "nobody confirmed the code on this phone")
+        if (!settled.compareAndSet(false, true)) throw IOException("closed")
     }
 
     private fun expect(input: DataInputStream, kind: Int, waitMs: Int = ANSWER_TIMEOUT_MS): Bsdp.Message {
