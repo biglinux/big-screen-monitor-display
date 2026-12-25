@@ -597,6 +597,7 @@ class DisplaySession:
                 self.stop_event.wait(1.0)
                 continue
             beat.end(True)
+            self._theme_failures = 0
             if self.touch is not None:
                 image = self.touch.decorate(image, settings)
             self.mailbox.put(image)

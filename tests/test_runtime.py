@@ -255,6 +255,25 @@ def test_broken_theme_falls_back(env, monkeypatch):
     assert wait_for(lambda: panel.frames > frames)
 
 
+def test_errors_far_apart_keep_the_theme(env, monkeypatch):
+    from bsmd import themes
+    original = themes.LegacyTheme.render
+    calls = []
+
+    def flaky(self, *args):
+        calls.append(1)
+        if len(calls) % 2:
+            raise RuntimeError("boom")
+        return original(self, *args)
+
+    monkeypatch.setattr(themes.LegacyTheme, "render", flaky)
+    start, config = env
+    settings.save({"theme": "planet"}, str(config))
+    app, _panel, _ = start()
+    assert wait_for(lambda: len(calls) >= 8, timeout=20)
+    assert "theme_fallback" not in kinds(app)
+
+
 def test_status_file_is_written(env):
     start, _config = env
     app, panel, _ = start()
