@@ -1,5 +1,7 @@
 """'Diagnose my display' checks, on a fake sysfs tree."""
 
+import json
+
 import pytest
 
 from bsmd import diagnostics
@@ -28,3 +30,17 @@ def test_permissions_are_checked_on_the_granted_node(tmp_path, monkeypatch, vend
     monkeypatch.setattr(diagnostics, "_node_access", lambda path: access.get(path, ((0o664, "root"), None)))
     checks = {check["id"]: check for check in diagnostics.run_checks(str(tmp_path / "status.json"))["checks"]}
     assert checks["device_permissions"]["ok"], checks["device_permissions"]["detail"]
+
+
+@pytest.mark.parametrize("wait,fix", [(1500, "reconnect"), (None, "recover")])
+def test_the_fix_ends_the_wait_of_a_picture(tmp_path, monkeypatch, wait, fix):
+    monkeypatch.setattr(diagnostics, "find_usb_devices", lambda: [])
+    monkeypatch.setattr(diagnostics, "systemctl_query", lambda *args: "active")
+    displays = [{"id": "usb-ok", "state": "healthy", "upload_retry_s": None},
+                {"id": "usb-waits", "state": "degraded", "upload_retry_s": wait}]
+    path = tmp_path / "status.json"
+    path.write_text(json.dumps({"state": "degraded", "upload_retry_s": wait, "displays": displays}))
+    checks = {check["id"]: check for check in diagnostics.run_checks(str(path))["checks"]}
+    assert checks["display:usb-ok"]["fix"] is None
+    for name in ("link", "display:usb-waits"):
+        assert (checks[name]["fix"], checks[name]["display"]) == (fix, "usb-waits" if wait else None)

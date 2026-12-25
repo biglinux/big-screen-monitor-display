@@ -1307,11 +1307,15 @@ class ConfigWindow(Adw.ApplicationWindow):
             fix = check.get("fix")
             if fix:
                 labels = {"restart": _("Restart service"), "recover": _("Recover"), "enable": _("Enable"),
-                          "migrate": _("Import")}
+                          "reconnect": _("Reconnect"), "migrate": _("Import")}
                 args = {"restart": ["service", "restart"], "recover": ["recover"], "enable": ["service", "enable"],
-                        "migrate": ["migrate"]}[fix]
+                        "migrate": ["migrate"]}.get(fix)
                 button = Gtk.Button(label=labels[fix], valign=Gtk.Align.CENTER)
-                button.connect("clicked", lambda _b, a=args: self._helper_action(a, _("Done.")))
+                if fix == "reconnect":
+                    button.connect("clicked", lambda _b, d=check["display"]: self.displays_page.command(
+                        {"action": "reconnect", "display": d}))
+                else:
+                    button.connect("clicked", lambda _b, a=args: self._helper_action(a, _("Done.")))
                 row.add_suffix(button)
             self.results_group.add(row)
             self._result_rows.append(row)

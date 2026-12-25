@@ -9,6 +9,7 @@ GSettings and private XDG directories. Never touches the desktop or /etc.
 
 import copy
 import errno
+import glob
 import json
 import os
 import sys
@@ -19,7 +20,7 @@ APP, SCENARIO = sys.argv[1], sys.argv[2]
 sys.path.insert(0, APP)
 
 import config_gui  # noqa: E402
-from gi.repository import GLib  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
 from bsmd import settings  # noqa: E402
 from bsmd.displays import discovery  # noqa: E402
@@ -366,6 +367,17 @@ def run_deepcool(window):
     check("cooler_override", window.values["displays"]["usb-3-2"]["dc_preset"] == "guardian")
     report = json.loads(detail.diagnostics_text()) if detail else {}
     check("cooler_diagnostics", report.get("family") == "deepcool_ak_pro" and "rows" in report)
+    window.show_section("diagnostics")
+    window._show_report({"checks": [{"id": "display:usb-3-2", "title": "Display", "detail": "Waits", "ok": False,
+                                     "severity": "warning", "fix": "reconnect", "display": "usb-3-2"}]}, None)
+    widgets = [window._result_rows[0]]
+    while widgets and not (isinstance(widgets[0], Gtk.Button) and widgets[0].get_label()):
+        widget = widgets.pop(0)
+        widgets.extend(widget.observe_children())
+    widgets[0].emit("clicked")
+    spool = os.path.join(os.path.dirname(os.environ["BSM_STATUS"]), "commands")
+    pump_until(lambda: glob.glob(os.path.join(spool, "*.json")))
+    check("diagnose_reconnect", [json.load(open(path)) for path in glob.glob(os.path.join(spool, "*.json"))])
     window._revert()
     displays.open_display("simulated")
     pump(0.6)
@@ -384,7 +396,6 @@ def run_deepcool(window):
 
 def run_android(window):
     """An Android phone next to a simulated panel; a pairing request waiting."""
-    import glob
     pump(1.5)
     window.show_section("displays")
     pump(2.0)
