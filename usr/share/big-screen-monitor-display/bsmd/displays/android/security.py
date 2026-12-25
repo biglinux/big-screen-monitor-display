@@ -232,7 +232,7 @@ class DeviceStore:
                 if entry is None or entry["token"] != bsdp.b64e(token):
                     return                    # removed or paired again meanwhile
                 del self.devices[hello.device_id]
-                if before is not None:
+                if before is not None and replaced not in self.devices:      # nor paired again meanwhile
                     self.devices[replaced] = before
                 self._save()
             log.info("android: %s cancelled the pairing on the phone", hello.name)

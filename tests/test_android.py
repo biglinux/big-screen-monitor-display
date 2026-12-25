@@ -983,6 +983,12 @@ def test_a_full_list_gets_back_the_phone_a_cancelled_pairing_pushed_out(tmp_path
     undo()                                            # said twice: nothing more happens
     assert store.devices == before
 
+    token, undo = store.add(hellos[-1])               # and one that found its way back meanwhile
+    again, _undo = store.add(hellos[0])
+    undo()
+    assert store.token(hellos[0].device_id) == again != token
+    assert hellos[-1].device_id not in store.devices
+
 
 def test_switching_the_network_off_ends_a_pairing_in_progress(hub):
     made = hub()
