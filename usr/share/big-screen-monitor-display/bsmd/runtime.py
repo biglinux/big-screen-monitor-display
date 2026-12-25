@@ -1116,6 +1116,7 @@ class Runtime:
         self.collector = telemetry.Collector(self.hb["telemetry"])
         self.sessions = {}              # display id -> DisplaySession (insertion order = primary first)
         self._leaving = []              # removed sessions whose threads still run
+        self.usb_devices = []           # latest scan, shared with the Android accessory watcher
         self.candidates = {}            # display id -> discovery.Candidate (latest scan)
         self.pending = []               # candidates that need a manual family choice
         self.last_seen = {}
@@ -1421,7 +1422,7 @@ class Runtime:
 
     # ------------------------------------------------------------ discovery
     def discover(self):
-        devices = self.scan()
+        devices = self.usb_devices = self.scan()
         assigned = {display_id for display_id, entry in (self._settings().get("displays") or {}).items()
                     if entry.get("profile", "auto") != "auto"}
         found = discovery.discover(devices, assigned)
@@ -1483,7 +1484,7 @@ class Runtime:
             hub.stop_listening()
         aoa = getattr(hub, "aoa", None)
         if aoa is not None:
-            aoa.step(settings)
+            aoa.step(settings, self.usb_devices)
         now = self.clock()
         from .displays.android.protocol import display_id
         for device_id in hub.devices():

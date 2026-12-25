@@ -21,7 +21,8 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   não tinham efeito. Arquivos antigos continuam abrindo.
 - **Mais leve:** sem display conectado o serviço para de medir o sistema (de
   0,8 % para menos de 0,1 % de um núcleo), e a lista de processos custa cinco vezes
-  menos CPU. Uma tela nova é percebida pelo aviso do udev, não por varredura.
+  menos CPU. Uma tela ou um celular novo é percebido pelo aviso do udev, e não mais
+  por uma varredura do USB a cada segundo (0,7 % de um núcleo).
 - **Recuperação:** o serviço não cai mais depois de horas tentando um display que
   não responde, com um histórico de incidentes cortado por disco cheio, nem quando
   o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa

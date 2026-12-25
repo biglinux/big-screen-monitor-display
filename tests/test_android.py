@@ -16,6 +16,7 @@ import threading
 import time
 import zlib
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageChops, ImageDraw
@@ -1840,13 +1841,13 @@ def test_idle_accessory_stays_claimed_until_the_app_opens(tmp_path, monkeypatch)
     made.prepare()
     info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
     clock = [100.0]
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device),
+    watcher = aoa.AccessoryWatcher(made, usb_core=FakeUsb(device), usb_util=FakeUsb(device),
                                    clock=lambda: clock[0])
     made.aoa = watcher
 
     def step(**kwargs):
         clock[0] += 2
-        watcher.step({"android_usb": True, **kwargs})
+        watcher.step({"android_usb": True, **kwargs}, [info])
     try:
         step()
         _bridge, link = watcher.bridges["3-1"]
@@ -1898,18 +1899,18 @@ def test_a_phone_left_in_an_earlier_session_connects_again_over_the_cable(tmp_pa
     made.prepare()
     info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
     clock = [100.0]
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device),
+    watcher = aoa.AccessoryWatcher(made, usb_core=FakeUsb(device), usb_util=FakeUsb(device),
                                    clock=lambda: clock[0])
     made.aoa = watcher
     try:
-        watcher.step({"android_usb": True})
+        watcher.step({"android_usb": True}, [info])
         app = Client(sock=device.phone_end, transport="usb-accessory").connect()
         app.send(bsdp.message(bsdp.PING, bsdp.TOKEN_BODY.pack(7)) + bsdp.json_message(bsdp.STATS, {"fps": 2}))
         assert [app.recv().kind] == [bsdp.BYE]
         app.send_json(bsdp.BYE, {"reason": "closed"})             # what the app answers to it
         assert watcher.bridges["3-1"][0].released.wait(5)
         clock[0] += 2
-        watcher.step({"android_usb": True})
+        watcher.step({"android_usb": True}, [info])
         again = Client(sock=device.phone_end, transport="usb-accessory").connect()
         assert again.hello()["need"] == "pair"
     finally:
@@ -1927,14 +1928,36 @@ def test_usb_error_goes_away_with_the_phone(tmp_path):
     usb.claim_interface = denied
     found = [UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)]
     clock = [100.0]
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: found, usb_core=usb, usb_util=usb, clock=lambda: clock[0])
-    watcher.step({"android_usb": True})
+    watcher = aoa.AccessoryWatcher(made, usb_core=usb, usb_util=usb, clock=lambda: clock[0])
+    watcher.step({"android_usb": True}, found)
     assert "Access denied" in watcher.error
     found.clear()
     clock[0] += 2
-    watcher.step({"android_usb": True})
+    watcher.step({"android_usb": True}, found)
     assert watcher.error is None
     device.unplug()
+
+
+def test_one_usb_scan_serves_displays_and_phones(tmp_path):
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    offered, scans = [], []
+    made.aoa = SimpleNamespace(step=lambda _settings, devices: offered.append(list(devices)), stop=lambda: None)
+    plugged = [UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)]
+    config = str(tmp_path / "settings.json")
+    settings.save({"android_usb": False}, config)         # no listener in this test
+    app = FastRuntime(settings.SettingsStore(config), notifier=FakeNotifier(),
+                      status_file=str(tmp_path / "status.json"), state_directory=str(tmp_path / "state"),
+                      scan=lambda: scans.append(1) or plugged, android=made)
+    try:
+        app._supervise()
+        assert (offered, len(scans)) == ([plugged], 1)
+        plugged = []
+        app._last_discovery = -1e9
+        app._supervise()
+        assert (offered[-1], len(scans)) == ([], 2)
+    finally:
+        app.stop()
+        made.stop()
 
 
 def test_switch_sends_the_aoa_sequence():
@@ -1972,10 +1995,10 @@ def test_accessory_link_pairs_and_is_remembered(tmp_path):
     made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
     made.prepare()
     info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device))
+    watcher = aoa.AccessoryWatcher(made, usb_core=FakeUsb(device), usb_util=FakeUsb(device))
     made.aoa = watcher
     try:
-        watcher.step({"android_usb": True})
+        watcher.step({"android_usb": True}, [info])
         assert device.claimed and "3-1" in watcher.bridges
         client = Client(sock=device.phone_end, transport="usb-accessory").connect()
         challenge = client.hello()
@@ -1989,7 +2012,7 @@ def test_accessory_link_pairs_and_is_remembered(tmp_path):
         thread.join(5)
         assert result["ok"] and wait_for(lambda: made.available(client.device_id))
         assert made.status()["paired"][0]["usb"] == aoa.serial_hash("R58M")
-        watcher.step({"android_usb": False})                              # switched off: nothing new adopted
+        watcher.step({"android_usb": False}, [info])       # switched off: nothing new adopted
     finally:
         made.stop()
         device.pc_end.close()
