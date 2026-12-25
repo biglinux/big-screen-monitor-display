@@ -7,6 +7,7 @@ model also reports room temperature and humidity when asked.
 """
 
 import struct
+import time
 
 from .. import frames
 from .base import Capabilities, percent
@@ -23,12 +24,14 @@ class WeActA(SerialDisplay):
     TILE = (32, 16)
     MAX_RECTS = 16
     HAS_SENSORS = True
+    REPORT_MAX_AGE = 15.0             # seconds; the panel reports every second
 
     def __init__(self, port=None, transport=None, options=None):
         super().__init__(port, transport, options)
         self.firmware = None
         self.room_temperature = None
         self.humidity = None
+        self._reported = 0.0              # monotonic time of the last report
         self.capabilities = Capabilities(encoding="rgb565le", transport="serial",
                                          sensors=("room_temperature", "humidity") if self.HAS_SENSORS else ())
 
@@ -66,13 +69,17 @@ class WeActA(SerialDisplay):
             return None
         data = self.transport.drain_input()
         index = 0
-        while index + 6 <= len(data):   # frames: 0x86, temperature u16, humidity s16, 0x0A
+        while index + 6 <= len(data):   # frames: 0x86, temperature and humidity (s16, hundredths), 0x0A
             if data[index] == CMD_HUMITURE_REPORT | CMD_READ and data[index + 5] == CMD_END:
-                temperature, humidity = struct.unpack("<Hh", data[index + 1:index + 5])
-                self.room_temperature, self.humidity = temperature / 100, humidity / 100
-                index += 6
-            else:
-                index += 1
+                temperature, humidity = struct.unpack("<hh", data[index + 1:index + 5])
+                if -4000 <= temperature <= 8500 and 0 <= humidity <= 10000:
+                    self.room_temperature, self.humidity = temperature / 100, humidity / 100
+                    self._reported = time.monotonic()
+                    index += 6
+                    continue
+            index += 1
+        if time.monotonic() - self._reported > self.REPORT_MAX_AGE:
+            self.room_temperature = self.humidity = None
         return self.room_temperature, self.humidity
 
     def display_image(self, image, x=0, y=0):

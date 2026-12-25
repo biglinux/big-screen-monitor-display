@@ -16,7 +16,7 @@ import pytest
 
 from protocol_support import RecordingTransport, sample_image
 
-from bsmd.displays import base, discovery, registry, turing_usb
+from bsmd.displays import base, discovery, registry, turing_usb, weact
 from bsmd.displays.base import DisplayError
 from bsmd.displays.kipye import KipyeRevD
 from bsmd.displays.turing_serial import (LANDSCAPE, PORTRAIT, REVERSE_LANDSCAPE, REVERSE_PORTRAIT, TuringRevA,
@@ -179,6 +179,24 @@ def test_weact_a_open_sequence_and_sensors():
     transport.responses = [b"\x01" + bytes((0x86,)) + struct.pack("<Hh", 2345, 5510) + bytes((0x0A,))]
     driver.probe()
     assert (driver.room_temperature, driver.humidity) == (23.45, 55.1)
+
+
+def test_weact_sensors_ignore_garbage_and_expire(monkeypatch):
+    transport = RecordingTransport([])
+    driver = WeActA(transport=transport)
+
+    def report(temperature, humidity):
+        transport.responses = [bytes((0x86,)) + struct.pack("<hh", temperature, humidity) + bytes((0x0A,))]
+        return driver.read_sensors()
+    clock = [1000.0]
+    monkeypatch.setattr(weact.time, "monotonic", lambda: clock[0])
+    assert report(-512, 5510) == (-5.12, 55.1)
+    for garbage in ((8501, 5000), (-4001, 5000), (2000, -32768), (2000, 10001)):
+        assert report(*garbage) == (-5.12, 55.1)
+    clock[0] += 5.0
+    assert driver.read_sensors() == (-5.12, 55.1)
+    clock[0] += 60.0
+    assert driver.read_sensors() == (None, None)
 
 
 def test_weact_bitmap_packets():
