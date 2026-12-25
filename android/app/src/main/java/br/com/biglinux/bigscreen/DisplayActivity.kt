@@ -127,7 +127,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         handler.removeCallbacksAndMessages(null)
         watchNetwork(false)
         questionDialog?.dismiss()                // asked again when the person comes back
-        session?.close("paused")
+        session?.close("paused")                 // with a code on the screen this cancels the pairing
         session = null
         canvas.clear()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -486,10 +486,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         if (from !== session) return@runOnUiThread
         // The code must stay readable while the person walks to the computer.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val cancel = getString(android.R.string.cancel) to {
-            from.cancel()
-            goHome()
-        }
+        val cancel = getString(android.R.string.cancel) to { goHome() }
         val match = getString(R.string.codes_match) to {
             showOverlay(getString(R.string.state_allow), getString(R.string.pair_allow_text), true, code, listOf(cancel))
             from.codesMatch()

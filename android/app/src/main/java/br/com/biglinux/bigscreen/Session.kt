@@ -116,6 +116,7 @@ class Session(
     @Volatile var keptWaiting = false
         private set
     private val codesCompared = CountDownLatch(1)
+    @Volatile private var codesShown = false
     private val settled = AtomicBoolean(false)       // the pairing was stored, or cancelled: never both
     private val closed = AtomicBoolean(false)
     @Volatile private var lastRx = 0L
@@ -145,9 +146,6 @@ class Session(
     /** The person saw the same code on both screens. */
     fun codesMatch() = codesCompared.countDown()
 
-    /** The person did not: a computer that has already allowed this phone undoes the pairing. */
-    fun cancel() = close(if (settled.compareAndSet(false, true)) "cancelled" else "closed")
-
     /** The session ended by itself: tells the listener, without waiting for a thread that may be blocked. */
     private fun end(reason: String, message: String, retry: Boolean) {
         if (!closed.compareAndSet(false, true)) return
@@ -161,12 +159,15 @@ class Session(
         pinger?.interrupt()
         watchdog?.interrupt()
         codesCompared.countDown()
+        // However it ends while the codes are compared, nothing is stored here: a computer that has
+        // already allowed this phone undoes the pairing.
+        val said = if (codesShown && settled.compareAndSet(false, true)) "cancelled" else reason
         Thread({
             // In a thread of its own: a computer that stopped reading blocks every write, and
             // the connection must close all the same.
             val bye = Thread({
                 try {
-                    if (out != null) write(out, Bsdp.json(Bsdp.BYE, JSONObject().put("reason", reason)))
+                    if (out != null) write(out, Bsdp.json(Bsdp.BYE, JSONObject().put("reason", said)))
                 } catch (error: Exception) {
                     // already gone
                 }
@@ -484,6 +485,7 @@ class Session(
                 // Another certificate was in the way: never pair through it.
                 throw Rejected("mitm", "the codes do not match")
             }
+            codesShown = true
             listener.onPairCode(this, code, wait.optInt("timeout", 120))
         } else {
             throw Rejected("unknown_device", "this phone is no longer paired with the computer")
