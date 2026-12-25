@@ -12,13 +12,18 @@ old handhelds) as one text line per sample.
   255 bytes, so an 8-bit microcontroller can parse it in place.
 
 The client answers with ``CMD|<action>`` lines from :data:`COMMANDS`; anything
-else is ignored. Device bridges (``device-clients/``) share :func:`metrics`, so
-the reading of the telemetry snapshot lives in one place.
+else is ignored. Device bridges (``device-clients/``) share :func:`metrics` and
+:class:`Sampler`, so the reading of the telemetry lives in one place.
 """
 
 import re
 import shutil
 import subprocess
+import sys
+import threading
+import time
+
+from . import telemetry
 
 
 VERSION = "BSMD1"
@@ -121,6 +126,40 @@ def decode(line):
         if sep and key:
             out[key] = value
     return out
+
+
+# --- sampling for the bridges ---------------------------------------------------------
+
+class Sampler:
+    """One line for every sender, measured when one asks for it and at most once per
+    ``interval``: with no client connected nothing runs. ``render`` makes the line
+    from a telemetry snapshot."""
+
+    STALE = 5.0         # seconds past the interval after which rates need a new baseline
+
+    def __init__(self, interval, render):
+        self.interval = interval
+        self.render = render
+        self.collector = telemetry.Collector()
+        self.collector.want_processes = False
+        self._line = ""
+        self._sampled_at = None
+        self._lock = threading.Lock()
+
+    def line(self):
+        with self._lock:            # held while measuring: the other senders wait for the same line
+            now = time.monotonic()
+            if self._sampled_at is None or now - self._sampled_at >= self.interval:
+                try:
+                    if self._sampled_at is None or now - self._sampled_at > self.interval + self.STALE:
+                        self.collector.prime()
+                        time.sleep(0.25)
+                    self.collector.sample_once()
+                except Exception as error:  # noqa: BLE001 - a broken sensor must not stop the bridge
+                    print(f"[telemetry] {error}", file=sys.stderr)
+                self._sampled_at = now
+                self._line = self.render(telemetry.snapshot())
+            return self._line
 
 
 # --- commands from the client -------------------------------------------------------

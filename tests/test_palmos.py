@@ -7,8 +7,12 @@ APIs do Palm OS, para garantir que todo pacote da bridge é aceito pelo Palm.
 import importlib
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import threading
+import time
+import types
 
 import pytest
 
@@ -18,6 +22,7 @@ sys.path.insert(0, os.path.join(PALM, "pc"))
 
 bridge = importlib.import_module("bsmd_palm_bridge")
 palm_bt = importlib.import_module("palm_bt")
+send_prc = importlib.import_module("send_prc")
 
 LINE_BUF_SIZE = 256         # ziremon.c: buffer de linha do Palm (inclui o '\0')
 
@@ -127,10 +132,168 @@ def test_palm_autodetect():
     assert palm_bt.pick_palm([("AA", "Fone"), ("BB", "Palm Zire72")]) == "BB"
     assert palm_bt.pick_palm([("AA", "Tungsten T3"), ("BB", "Zire 72")]) is None     # ambíguo
     assert palm_bt.pick_palm([("AA", "Fone")]) is None
-    assert palm_bt.resolve_palm("11:22", devices=[]) == "11:22"
+    assert palm_bt.resolve_palm("00:07:e0:11:22:33", devices=[]) == "00:07:e0:11:22:33"
     assert palm_bt.resolve_palm(devices=[("CC", "zire72")]) == "CC"
     with pytest.raises(SystemExit, match="Fone"):
         palm_bt.resolve_palm(devices=[("AA", "Fone")])
+
+
+@pytest.mark.parametrize("mac", ["11:22", "00:07:E0:11:22:3G", "00:07:E0:11:22:33:44", "palm", "listem"])
+def test_malformed_address_is_refused(mac):
+    """BlueZ refuses it too, but as one more reason to wait for the Palm."""
+    with pytest.raises(SystemExit, match="AA:BB:CC:DD:EE:FF"):
+        palm_bt.resolve_palm(mac, devices=[("CC", "zire72")])
+
+
+class FakeBluez:
+    """The dbus and GLib names the Palm tools import, over the devices the test declares.
+
+    ``on_loop`` runs instead of the main loop, as BlueZ calling back would.
+    """
+
+    def __init__(self, devices):
+        self.devices = devices          # {object path: Device1 properties}
+        self.on_loop = lambda: None
+        self.options = self.profile = self.receiver = None
+        self.closed = []
+
+    # org.bluez, org.bluez.obex and the bus itself
+    def get_object(self, _name, path):
+        return path
+
+    def GetManagedObjects(self):
+        return {path: {"org.bluez.Device1": device} for path, device in self.devices.items()}
+
+    def RegisterProfile(self, _path, _uuid, options):
+        self.options = options
+
+    def UnregisterProfile(self, _path):
+        pass
+
+    def CreateSession(self, _mac, _options):
+        return "/session"
+
+    def RemoveSession(self, path):
+        self.closed.append(path)
+
+    def SendFile(self, _path):
+        return "/transfer", {"Size": 1}
+
+    def add_signal_receiver(self, receiver, **_match):
+        self.receiver = receiver
+
+    def modules(self):
+        bluez = self
+
+        class Object:
+            def __init__(self, _bus, _path):
+                bluez.profile = self
+
+        class Properties:
+            def __init__(self, path):
+                self.path = path
+
+            def Get(self, _interface, name):
+                return bluez.devices[self.path][name]
+
+        class MainLoop:
+            def run(self):
+                bluez.on_loop()
+
+            def quit(self):
+                pass
+
+        def interface(target, name):
+            return Properties(target) if name == "org.freedesktop.DBus.Properties" else bluez
+
+        dbus = types.ModuleType("dbus")
+        dbus.SystemBus = dbus.SessionBus = lambda: bluez
+        dbus.Interface, dbus.UInt16, dbus.DBusException = interface, int, RuntimeError
+        dbus.service = types.ModuleType("dbus.service")
+        dbus.service.Object, dbus.service.method = Object, lambda *_a, **_k: lambda function: function
+        dbus.mainloop = types.ModuleType("dbus.mainloop")
+        dbus.mainloop.glib = types.ModuleType("dbus.mainloop.glib")
+        dbus.mainloop.glib.DBusGMainLoop = lambda **_k: None
+        repository = types.ModuleType("gi.repository")
+        repository.GLib = types.SimpleNamespace(MainLoop=MainLoop, timeout_add_seconds=lambda *_a: None)
+        return {"dbus": dbus, "dbus.service": dbus.service, "dbus.mainloop": dbus.mainloop,
+                "dbus.mainloop.glib": dbus.mainloop.glib, "gi": types.ModuleType("gi"), "gi.repository": repository}
+
+
+PALM_PATH, OTHER_PATH = "/org/bluez/hci0/dev_palm", "/org/bluez/hci0/dev_other"
+
+
+@pytest.fixture
+def bluez(monkeypatch):
+    fake = FakeBluez({PALM_PATH: {"Paired": True, "Address": "AA", "Alias": "Zire 72"},
+                      OTHER_PATH: {"Paired": False, "Address": "BB", "Alias": "Palm"}})
+    for name, module in fake.modules().items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(bridge.signal, "signal", lambda *_: None)
+    return fake
+
+
+class FixedSampler:
+    interval = 0.01
+
+    def line(self):
+        return "M|telemetry\n"
+
+
+def test_listening_answers_only_paired_devices(bluez):
+    """Guards: security refusal: who may read the computer's data and send commands."""
+    received = {}
+
+    def scenario():
+        for path in (OTHER_PATH, PALM_PATH):
+            ours, theirs = socket.socketpair()
+            with ours:
+                ours.settimeout(5)
+                bluez.profile.NewConnection(path, types.SimpleNamespace(take=theirs.detach), {})
+                received[path] = ours.recv(64)
+                bluez.profile.RequestDisconnection(path)
+                deadline = time.monotonic() + 5
+                while ours.recv(64):                    # until the bridge closes its end
+                    assert time.monotonic() < deadline, f"{path} is still connected"
+
+    bluez.on_loop = scenario
+    bridge.run_listen(FixedSampler(), threading.Event(), 0)
+    assert received[OTHER_PATH] == b"" and received[PALM_PATH].startswith(b"M|telemetry")
+    assert bluez.options["RequireAuthentication"] is True
+
+
+def test_autodetection_ignores_unpaired_devices(bluez):
+    assert palm_bt.paired_devices() == [("AA", "Zire 72")]
+
+
+def test_endless_line_is_dropped(monkeypatch):
+    chunks = [b"x" * 128] * 5 + [b"CMD|NEXT\n", b""]
+    seen = []
+    monkeypatch.setattr(bridge, "handle_palm_command", seen.append)
+    bridge.rx_loop(types.SimpleNamespace(recv=lambda _size: chunks.pop(0)), threading.Event())
+    assert seen == ["CMD|NEXT"]
+
+
+def test_interval_has_a_minimum(monkeypatch):
+    seen = []
+    monkeypatch.setattr(bridge.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(bridge, "run_rfcomm_client", lambda mac, sampler, _stop: seen.append((mac, sampler.interval)))
+    bridge.main(["--target", "00:07:E0:11:22:33", "--interval", "0"])
+    assert seen == [("00:07:E0:11:22:33", 0.2)]
+
+
+def test_send_prc_reports_what_did_not_arrive(bluez, tmp_path):
+    with pytest.raises(FileNotFoundError):
+        send_prc.send_file("AA", str(tmp_path / "missing.prc"))
+    app = tmp_path / "app.prc"
+    app.write_bytes(b"prc")
+    for status in ("error", None):                              # None: no answer until the timeout
+        bluez.on_loop = lambda status=status: status and bluez.receiver("", {"Status": status}, [], path="/transfer")
+        with pytest.raises(RuntimeError, match="OBEX"):
+            send_prc.send_file("AA", str(app))
+    bluez.on_loop = lambda: bluez.receiver("", {"Status": "complete"}, [], path="/transfer")
+    send_prc.send_file("AA", str(app))
+    assert bluez.closed == ["/session"] * 3
 
 
 SHIM = r"""

@@ -125,6 +125,12 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **`--benchmark`:** compara desenhos feitos com um segundo de telemetria entre
   eles, estima o Turing rev. A pela vazão medida, e tamanho, contagem ou tema
   inválido na linha de comando é recusado com o motivo.
+- **Clientes caseiros e Palm:** *volume +* não passa mais de 100 %; sem música o
+  cliente BSMD-lite recebe `-` em vez de guardar a última; as bridges só medem o
+  computador enquanto há um cliente conectado, e um endereço Bluetooth ou uma porta
+  impossível é recusado na hora.
+- **Publicação:** `tools/release.sh` só publica sem argumentos, e o app Android só sai
+  assinado com a chave oficial.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

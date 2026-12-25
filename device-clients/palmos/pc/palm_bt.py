@@ -3,6 +3,7 @@
 import re
 
 PALM_NAME = re.compile(r"palm|zire|tungsten|treo|centro|lifedrive", re.IGNORECASE)
+MAC = re.compile(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", re.IGNORECASE)
 
 
 def paired_devices():
@@ -29,8 +30,11 @@ def pick_palm(devices):
 
 
 def resolve_palm(mac=None, devices=None):
-    """``mac`` quando informado; senão o Palm pareado. SystemExit com a lista se não der."""
+    """``mac`` quando informado; senão o Palm pareado. SystemExit se o endereço não for um
+    MAC, ou com a lista de pareados se não der para escolher."""
     if mac:
+        if not MAC.fullmatch(mac):
+            raise SystemExit(f"{mac!r} não é um endereço Bluetooth (AA:BB:CC:DD:EE:FF)")
         return mac
     devices = paired_devices() if devices is None else devices
     found = pick_palm(devices)

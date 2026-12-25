@@ -38,7 +38,7 @@ Também a partir de `device-clients/palmos`:
 python3 pc/bsmd_palm_bridge.py                 # conecta no Palm (ZireMon escutando)
 python3 pc/bsmd_palm_bridge.py --target AA:BB:CC:DD:EE:FF
 python3 pc/bsmd_palm_bridge.py --target listen  # o Palm conecta: Menu -> Connection -> Connect BT
-                                                # (só aceita o Palm pareado)
+                                                # (aceita só aparelhos pareados com o computador)
 python3 pc/bsmd_palm_bridge.py --stdout         # só mostra os pacotes, sem Bluetooth
 ```
 Outras opções: `--interval 2` (segundos entre envios), `--gpu 1` (qual GPU
