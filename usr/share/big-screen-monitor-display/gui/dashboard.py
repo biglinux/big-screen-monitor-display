@@ -13,7 +13,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from bsmd import settings, themes  # noqa: E402
+from bsmd import diagnostics, settings, themes  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 
 from . import components as ui  # noqa: E402
@@ -189,7 +189,9 @@ class Dashboard:
         self.rows["theme"].set_subtitle(theme_text)
         self.rows["profile"].set_subtitle(_(PROFILE_TEXT.get(effective.get("performance_profile"), "—")))
         if state:
-            ui.set_pill(self.state_pill, _(STATE_TEXT.get(state, state)), STATE_KIND.get(state))
+            text = _("Picture not sent") if diagnostics.describe_upload_wait(current) else \
+                _(STATE_TEXT.get(state, state))
+            ui.set_pill(self.state_pill, text, STATE_KIND.get(state))
             stats = current.get("stats") or {}
             self.rows["state"].set_subtitle(_("{fps:.1f} frames per second").format(fps=stats.get("fps", 0))
                                             if state in ("healthy", "degraded") else "—")
@@ -255,6 +257,13 @@ class Dashboard:
             card.show("error", "dialog-warning-symbolic", _("The display is not responding"),
                       _("The service keeps retrying on its own. You can reconnect it now or run the "
                         "diagnosis to find the cause."),
+                      [(_("Reconnect"), lambda: window.displays_page.command(
+                          {"action": "reconnect", "display": current["id"]})),
+                       (_("Diagnose"), window.diagnose)])
+            return
+        waits = diagnostics.describe_upload_wait(current or {})
+        if waits:
+            card.show("warning", "dialog-warning-symbolic", _("Picture not sent"), waits,
                       [(_("Reconnect"), lambda: window.displays_page.command(
                           {"action": "reconnect", "display": current["id"]})),
                        (_("Diagnose"), window.diagnose)])

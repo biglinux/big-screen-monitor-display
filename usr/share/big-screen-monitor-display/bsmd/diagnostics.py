@@ -6,6 +6,7 @@ error), ``detail`` and an optional ``fix`` naming a helper action
 """
 
 import grp
+import math
 import os
 import stat
 import subprocess
@@ -153,7 +154,19 @@ def run_checks(status_file=None):
     return {"checks": checks, "status": status, "devices": devices}
 
 
+def describe_upload_wait(status):
+    """When the display gets the picture whose upload failed; "" when none waits."""
+    seconds = status.get("upload_retry_s")
+    if status.get("state") != "degraded" or seconds is None:
+        return ""
+    return _("The picture could not be sent to the display. The next attempt is in {minutes} min; "
+             "Reconnect tries now.").format(minutes=max(1, math.ceil(seconds / 60)))
+
+
 def describe_state(status):
+    waits = describe_upload_wait(status)
+    if waits:
+        return waits
     state = status.get("state")
     device = status.get("device") or {}
     texts = {

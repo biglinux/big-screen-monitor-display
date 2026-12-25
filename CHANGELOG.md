@@ -54,8 +54,9 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   regrava nada. Uma temperatura abaixo de zero aparece como 0.
 - **SmartMonitor, gravações:** uma gravação interrompida é refeita (o painel podia
   ficar sem tema até a próxima troca); um painel que falha em toda gravação espera
-  de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar; e
-  "Reconectar" envia o tema de novo. O serviço só adapta os outros temas depois que
+  de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar: a janela e a
+  bandeja mostram que o tema não foi enviado e a janela diz quando tenta de novo.
+  "Reconectar" envia o tema na hora, mesmo com o painel fora do ar. O serviço só adapta os outros temas depois que
   você troca de tema (cerca de 23 s de CPU a menos a cada início).
 - **SmartMonitor, player de música:** a posição da música, o volume, o mudo e o botão
   de tocar ou pausar se movem no painel nas 15 aparências; antes algumas ficavam

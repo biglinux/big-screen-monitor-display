@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from bsmd import drivers, health, runtime, settings
+from bsmd import diagnostics, drivers, health, runtime, settings
 from bsmd.displays.base import DisplayError
 
 
@@ -313,3 +313,61 @@ def test_recovery_failed_says_what_really_happens(env):
     assert failed["action"] == "retry every 60 s; the other displays keep running"
     time.sleep(0.5)
     assert "code" not in result and good.frames >= 1
+
+
+class UploadingDisplay(drivers.SimulatedDisplay):
+    """A display whose picture can fail and wait, like the SmartMonitor's."""
+
+    def __init__(self, **options):
+        super().__init__((320, 240), **options)
+        self.waits, self.forgotten = None, 0
+
+    def retry_in(self):
+        return self.waits
+
+    def forget_picture(self):
+        self.forgotten += 1
+        self.waits = None
+
+
+def test_a_picture_that_waits_keeps_the_link_degraded(env):
+    start, _config = env
+    app, panel, _ = start(UploadingDisplay())
+    assert wait_for(lambda: panel.frames >= 1 and app.link.state == health.HEALTHY)
+    panel.waits, panel.faults = 1200.0, [drivers.DISCONNECTED]
+    assert wait_for(lambda: panel.opens >= 2 and app.link.state == health.DEGRADED)
+    assert wait_for(lambda: panel.frames >= 3)
+    session = session_of(app)
+    status = session.status()
+    assert status["state"] == "degraded" and status["upload_retry_s"] == 1200.0 and "recovered" not in kinds(app)
+    assert "20 min" in diagnostics.describe_state(status)
+    assert diagnostics.describe_state(app.status()) == diagnostics.describe_state(status)
+    panel.waits = None                                        # the next attempt went well
+    assert wait_for(lambda: app.link.state == health.HEALTHY)
+    assert kinds(app).count("recovered") == 1 and session.status()["upload_retry_s"] is None
+
+
+def test_only_the_person_makes_a_picture_be_sent_again(env):
+    start, config = env
+    app, panel, _ = start(UploadingDisplay())
+    assert wait_for(lambda: panel.frames >= 1)
+    session = session_of(app)
+    for change in ({"dc_rotation": "90"}, {"rev_c_size": "8.8"}):
+        opens = panel.opens
+        settings.save({"theme": "dark", "brightness": 50, **change}, str(config))
+        app.request("reload")
+        assert wait_for(lambda opens=opens: panel.opens > opens)
+    session.request("recover", "slow panel")
+    assert wait_for(lambda: panel.opens >= 4) and panel.forgotten == 0
+    session.request("reconnect", "requested from the configuration window")
+    assert wait_for(lambda: panel.forgotten == 1 and panel.opens >= 5)
+
+
+def test_reconnect_without_a_driver_is_not_lost(env):
+    start, _config = env
+    app, panel, _ = start(UploadingDisplay(fail_open=10_000))
+    assert wait_for(lambda: app.link.state == health.RETRYING)
+    session = session_of(app)
+    session.next_attempt = session.clock() + 3600
+    session.request("reconnect", "requested from the configuration window")
+    assert wait_for(lambda: panel.forgotten == 1)

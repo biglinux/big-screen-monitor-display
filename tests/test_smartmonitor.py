@@ -5,7 +5,6 @@ that answers YMODEM like the firmware."""
 import datetime
 import json
 import os
-import queue
 import re
 import subprocess
 import sys
@@ -496,22 +495,16 @@ def test_a_failed_upload_does_not_hold_back(change, make_driver, stats, clock, m
         address[0] = "1:9"
         drv = make_driver(FakePanel())
     drv.present(drv.build_frame(base, stats))
-    assert drv.uploads == 1 and drv.retry_in() == 0
+    assert drv.uploads == 1 and drv.retry_in() is None
 
 
-def test_reconnect_sends_the_picture_again(make_driver, stats):
+def test_forgetting_the_picture_sends_it_again(make_driver, stats):
     drv = make_driver(FakePanel())
     drv.present(drv.build_frame(dict(settings.defaults()), stats))
-    session = runtime.DisplaySession.__new__(runtime.DisplaySession)
-    session.driver, session.commands, begun = drv, queue.SimpleQueue(), []
-    session.record, session.device_info = lambda *_args, **_details: None, None
-    session._begin_recovery = begun.append
-    session.commands.put(("recover", "slow panel"))
-    session._drain_commands()
-    assert begun and drv.flashed                                      # an automatic recovery keeps it
-    session.commands.put(("reconnect", "requested from the configuration window"))
-    session._drain_commands()
-    assert len(begun) == 2 and make_driver(FakePanel()).flashed is None
+    drv.forget_picture()
+    again = make_driver(FakePanel())
+    again.present(again.build_frame(dict(settings.defaults()), stats))
+    assert again.uploads == 1
 
 
 def test_state_written_by_an_older_version_is_understood(make_driver, stats, tmp_path):

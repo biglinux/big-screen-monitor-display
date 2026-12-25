@@ -567,13 +567,13 @@ class SmartMonitorHid(TelemetryDriver):
             del _FAILED_UPLOADS[self.usb_path]
         elif failed is not None and not failed.address and now - failed.when > REENUMERATE_WAIT:
             failed.address = usb_address(self.usb_path)      # not sooner: it restarts by itself after a failure
-        return self.retry_in() > 0
+        return bool(self.retry_in())
 
     def retry_in(self):
-        """Seconds until a picture whose upload failed is sent again; 0 when none waits."""
+        """Seconds until a picture whose upload failed is sent again; None when none waits."""
         failed = _FAILED_UPLOADS.get(self.usb_path) if self._upload_waits else None
         if failed is None:
-            return 0.0
+            return None
         wait = min(UPLOAD_WAIT_MAX, UPLOAD_WAIT * 2 ** (failed.failures - 1))
         return max(0.0, failed.when + wait - time.monotonic())
 
