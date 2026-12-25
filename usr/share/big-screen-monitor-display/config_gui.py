@@ -123,8 +123,9 @@ class PreviewRenderer:
     it on only while its picture is on screen.
     """
 
-    def __init__(self, picture, max_fps=None):
+    def __init__(self, picture, ready, max_fps=None):
         self.picture = picture
+        self.ready = ready          # set while there are readings: a still frame must not be drawn without
         self.max_fps = max_fps
         self.values = None
         self.face = None            # telemetry devices (DeepCool): callable drawing the cooler's face
@@ -189,6 +190,7 @@ class PreviewRenderer:
                 self._wake.wait()
                 self._wake.clear()
                 continue
+            self.ready.wait(1.0)
             self._stale = False
             face = self.face
             if face is not None:
@@ -259,13 +261,14 @@ class ConfigWindow(Adw.ApplicationWindow):
         self._previews = []
         self._banners = {}
         self._closed = False
+        self._status_source = None      # set while the window is on screen
         self._close_after_apply = False
         self.welcome_dismissed = False
         self.current_section = None
         self.sections = {}
-        self.thumbnailer = ui.Thumbnailer()
         self.worker = ui.SerialWorker()
         self.collector = telemetry.Collector(interval=2.0)
+        self.thumbnailer = ui.Thumbnailer(self.collector.sampled)
         self.collector.want_sensors = True      # GKrellM preview lists real sensors
         self.collector.start()
 
@@ -294,16 +297,37 @@ class ConfigWindow(Adw.ApplicationWindow):
         self._loading = False
         self.show_section("home")
         self._refresh_dirty()
-        self._refresh_status()
-        self._status_source = GLib.timeout_add_seconds(2, self._refresh_status)
         self.connect("close-request", self._on_close)
-        # Previews pause while the window is in the background or minimised.
+        # Previews pause while the window is in the background; everything does while it is not seen.
         self.connect("notify::is-active", lambda *_: self._focus_changed())
-        self.connect("notify::suspended", lambda *_: self._focus_changed())
+        for signal in ("map", "unmap", "notify::suspended"):
+            self.connect(signal, lambda *_: self._visibility_changed())
+
+    def _visibility_changed(self):
+        """Follow the service, the sensors and the player only while the window can be seen."""
+        seen = self.get_mapped() and not self.is_suspended() and not self._closed
+        if seen != (self._status_source is not None):
+            if seen:
+                self.displays_page.refresh()
+                self._refresh_status()
+                self._status_source = GLib.timeout_add_seconds(2, self._refresh_status)
+            else:
+                GLib.source_remove(self._status_source)
+                self._status_source = None
+            self._follow_section()
+        self._focus_changed()
+
+    def _follow_section(self):
+        """Run what the section on screen needs, and nothing else."""
+        section = self.current_section if self._status_source is not None else None
+        self.collector.active = section not in (None, "performance", "diagnostics", "preferences")
+        if hasattr(self, "kojiro_page") and self.kojiro_page.worker.active != (section == "kojiro"):
+            self.kojiro_page.set_active(section == "kojiro")
+        if hasattr(self, "media_page"):
+            self.media_page.set_active(section == "big_media_player")
 
     def _focused(self):
-        suspended = self.get_suspended() if hasattr(self, "get_suspended") else False
-        return (self.is_active() or os.environ.get("BSM_PREVIEW_ALWAYS")) and not suspended
+        return (self.is_active() or os.environ.get("BSM_PREVIEW_ALWAYS")) and not self.is_suspended()
 
     def _focus_changed(self):
         focused = self._focused()
@@ -390,17 +414,12 @@ class ConfigWindow(Adw.ApplicationWindow):
             nav.add(self._build_section(key, nav))
             self.sections[key] = nav
             self.content_stack.add_named(nav, key)
-        previous, self.current_section = self.current_section, key
+        self.current_section = key
         self.content_stack.set_visible_child_name(key)
         self.content_page.set_title(_(SECTION_TITLES[key]))
         self.sidebar.select_row(self.sidebar_rows[key])
         self.split.set_show_content(True)
-        if previous == "kojiro" and key != "kojiro":
-            self.kojiro_page.set_active(False)
-        if key == "kojiro":
-            self.kojiro_page.set_active(True)
-        if hasattr(self, "media_page"):
-            self.media_page.set_active(key == "big_media_player")
+        self._follow_section()
         if key == "home":
             self.dashboard.update()
         elif key == "preferences" and hasattr(self, "preferences_page"):
@@ -467,7 +486,7 @@ class ConfigWindow(Adw.ApplicationWindow):
     def live_preview(self, theme_id, description, height=300, max_fps=None):
         """A display preview rendered by the real theme engine; it renders only while on screen."""
         frame = ui.DisplayPreview(description, height=height)
-        renderer = PreviewRenderer(frame.picture, max_fps)
+        renderer = PreviewRenderer(frame.picture, self.collector.sampled, max_fps)
         renderer.active = False
         entry = {"frame": frame, "renderer": renderer, "theme": theme_id, "display": None, "mapped": False,
                  "drawn": None}
@@ -1202,12 +1221,10 @@ class ConfigWindow(Adw.ApplicationWindow):
         return runtime.read_status(path)
 
     def _refresh_status(self):
-        if self._closed:
-            return False
         if settings.file_stamp(settings.config_path()) != self._saved_stamp and not self.apply_spinner.get_visible():
             self._reread(self.saved)
         self.status = self._read_status()
-        self.displays_page.refresh()
+        self.displays_page.follow_status()
         for entry in self._previews:
             self._update_preview(entry)
         self._update_sidebar_status()
@@ -1218,7 +1235,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._refresh_diagnostics()
         if hasattr(self, "perf_rows") and self.current_section == "performance":
             self._refresh_perf()
-        return True
+        return GLib.SOURCE_CONTINUE
 
     def _update_sidebar_status(self):
         status = self.status
@@ -1447,7 +1464,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         if self._ask_to_close():
             return True
         self._closed = True
-        GLib.source_remove(self._status_source)
+        self._visibility_changed()
         for entry in self._previews:
             entry["renderer"].stop()
         self.thumbnailer.stop()
@@ -1455,6 +1472,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             self.kojiro_page.close()
         if hasattr(self, "media_page"):
             self.media_page.close()
+        self.displays_page.close()
         self.collector.stop()
         return False
 

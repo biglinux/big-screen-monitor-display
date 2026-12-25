@@ -516,6 +516,7 @@ class Collector:
         self._stop = threading.Event()
         self._active = threading.Event()      # cleared while no display is there to show anything
         self._active.set()
+        self.sampled = threading.Event()      # set while SYSTEM_STATS holds readings
         self._thread = None
         self._last = {}
         self._want_processes = True    # the runtime turns it off for themes without a process list
@@ -621,6 +622,7 @@ class Collector:
         while not self._stop.is_set():
             if not self._active.is_set():
                 SYSTEM_STATS["valid"] = False      # a display plugged in later waits for a new sample
+                self.sampled.clear()
                 self._procs_warmup = True
                 if self.heartbeat:
                     self.heartbeat.progress()
@@ -668,6 +670,7 @@ class Collector:
         _advance_marquee(longest, "gpu_marquee_offset", "gpu_marquee_dir")
         SYSTEM_STATS["valid"] = True
         SYSTEM_STATS["sampled_at"] = time.time()
+        self.sampled.set()
 
     def _sample_cpu(self):
         total = psutil.cpu_percent(interval=None)

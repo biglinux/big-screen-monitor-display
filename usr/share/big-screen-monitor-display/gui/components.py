@@ -531,11 +531,12 @@ class Thumbnailer:
 
     ``request(key, work, callback)`` runs ``work()`` (returns a PIL image or a
     texture) in the worker and calls ``callback(texture)`` on the main loop.
-    Results are kept in a small LRU, so returning to a gallery is free;
-    ``invalidate()`` drops them after the settings change.
+    Results are kept in a small LRU, so returning to a gallery is free.
+    ``ready``: event set while there are readings to draw; the work waits for it.
     """
 
-    def __init__(self, capacity=64):
+    def __init__(self, ready, capacity=64):
+        self.ready = ready
         self.capacity = capacity
         self.cache = collections.OrderedDict()
         self.pending = collections.OrderedDict()
@@ -588,6 +589,7 @@ class Thumbnailer:
                         break
                     key, (work, callbacks) = self.pending.popitem(last=False)
                     generation = self.generation
+                self.ready.wait()
                 try:
                     result = work()
                     texture = result if isinstance(result, Gdk.Texture) else (

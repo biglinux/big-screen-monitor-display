@@ -12,6 +12,7 @@ import errno
 import gc
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -29,7 +30,11 @@ from bsmd.displays import discovery, registry  # noqa: E402
 # The displays come from the fake status only: whatever is plugged into the
 # machine running the tests must not appear (an unidentified USB device made
 # the "needs your choice" card show up and failed the dashboard checks).
-discovery.scan_usb = lambda sysfs=None: []
+scans = []
+discovery.scan_usb = lambda sysfs=None: scans.append(time.monotonic()) or []
+udev, _announcements = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+_announcements.setblocking(False)
+discovery.udev_events = lambda: _announcements
 
 context = GLib.MainContext.default()
 result = {"errors": [], "checks": {}}
@@ -516,6 +521,42 @@ def run_home(window):
         context.iteration(False)
         time.sleep(0.003)
     check("stale", (*shown(), window.status_label.get_label()))
+    window.close()
+
+
+def run_unseen(window):
+    """A window nobody sees does nothing; one that is seen looks for devices only when udev has news."""
+    pump(2.5)
+    window.show_section("displays")
+    pump(1.0)
+    looked = len(scans)
+    report(lambda status: status.update(uptime_s=100))
+    report(lambda status: status.update(uptime_s=102))
+    check("scans_per_status", len(scans) - looked)
+    udev.send(b"libudev\0ACTION=add\0SUBSYSTEM=hidraw\0")
+    udev.send(b"libudev\0ACTION=add\0SUBSYSTEM=usb\0")
+    pump(1.0)
+    check("scans_per_plug", len(scans) - looked)
+    udev.send(b"libudev\0ACTION=change\0SUBSYSTEM=power_supply\0")
+    pump(1.0)
+    check("scans_per_other_event", len(scans) - looked - 1)
+
+    def suspend(suspended):
+        window.is_suspended = lambda: suspended
+        window.notify("suspended")
+    check("awake", (window.collector.active, any(e["renderer"].active for e in window._previews)))
+    window.show_section("kojiro")
+    pump(0.5)
+    suspend(True)
+    check("asleep", (window.collector.active, window.kojiro_page.worker.active,
+                     any(e["renderer"].active for e in window._previews)))
+    before = window.status["uptime_s"]
+    report(lambda status: status.update(uptime_s=999))
+    check("status_unread", window.status["uptime_s"] == before)
+    suspend(False)
+    check("back_at_once", (window.status["uptime_s"], window.collector.active, window.kojiro_page.worker.active))
+    window.show_section("performance")
+    check("sensors_rest_without_themes", window.collector.active)
     window.close()
 
 

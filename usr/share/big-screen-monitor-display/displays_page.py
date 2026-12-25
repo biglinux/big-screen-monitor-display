@@ -14,6 +14,7 @@ serial devices only get a "choose model" assistant.
 
 import copy
 import json
+import sys
 
 import gi  # noqa: E402
 
@@ -117,13 +118,20 @@ class DisplaysPage:
         self.entries = {}
         self.unknown = []
         self.details = {}           # the page open for a display, while it is in the navigation stack
+        self._found = None          # what the last scan found
         self._signature = None
-        self._announce = False
+        self._announce = self._force = False
+        self._events = discovery.udev_events()
+        self._scan_source = None
+        if self._events is not None:
+            self._events_source = GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, self._events.fileno(),
+                                                        GLib.IOCondition.IN, self._device_announced)
 
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text=_("Look for displays again"))
         ui.set_label(refresh, _("Look for displays again"))
         refresh.connect("clicked", lambda *_: self.refresh(force=True, announce=True))
         self.grid = ui.CardGrid(self.open_display, _("Displays"), max_columns=4)
+        self.grid.connect("map", lambda _grid: self._update_cards())
         intro = ui.caption(_("Each display can have its own name, theme, orientation, brightness and performance. "
                              "Detection only reads USB identifiers: nothing is sent to a device to find out what it "
                              "is."))
@@ -238,32 +246,63 @@ class DisplaysPage:
     # ---------------------------------------------------------- refresh
     def refresh(self, force=False, announce=False):
         """Scan in the worker; the gallery is rebuilt when the set of displays changes."""
-        self._announce = self._announce or announce
+        self._announce, self._force = self._announce or announce, self._force or force
         assigned = set(self._displays())
-        self.window.worker.submit("discovery", lambda: scan(assigned),
-                                  lambda result, error: self._scanned(result, error, force))
-        return True
+        self.window.worker.submit("discovery", lambda: scan(assigned), self._scanned)
 
-    def _scanned(self, result, error, force):
-        if error is not None:
-            result = ([], [], [], [])
-        self._show_unsupported(result[2])
-        entries, unknown = self._collect(*result[:2])
-        signature = (tuple(sorted(entries)), tuple(c.id for c in unknown),
-                     tuple(sorted((k, bool(e.candidate), bool(e.status)) for k, e in entries.items())))
-        self.entries, self.unknown = entries, unknown
-        if force or signature != self._signature:
-            self._signature = signature
-            self._rebuild()
-        for entry in self.entries.values():
-            self._update_card(entry)
-        self.sync_pages()
-        self.android.update(result[3])
+    def _device_announced(self, *_args):
+        """udev handled a device. One plug is a burst of these: scan after it."""
+        try:
+            changed = discovery.usb_changed(self._events)
+        except OSError as error:
+            print(f"udev announcements ended ({error}): looking for displays every 2 s", file=sys.stderr)
+            self._events.close()
+            self._events = None
+            return GLib.SOURCE_REMOVE
+        if changed and self._scan_source is None:
+            self._scan_source = GLib.timeout_add(200, self._scan_announced)
+        return GLib.SOURCE_CONTINUE
+
+    def _scan_announced(self):
+        self._scan_source = None
+        self.refresh()
+        return GLib.SOURCE_REMOVE
+
+    def close(self):
+        if self._scan_source is not None:
+            GLib.source_remove(self._scan_source)
+        if self._events is not None:
+            GLib.source_remove(self._events_source)
+            self._events.close()
+
+    def follow_status(self):
+        """The service wrote a new status; the devices only change when udev announces one."""
+        if self._events is None:
+            self.refresh()
+        elif self._found is not None:
+            self._show_displays()
+
+    def _scanned(self, result, error):
+        self._found = result if error is None else ([], [], [], [])
+        self._show_unsupported(self._found[2])
+        self._show_displays()
         if self._announce:
             self._announce = False
             count = sum(1 for e in self.entries.values() if e.candidate)
             found = ngettext("{count} display found.", "{count} displays found.", count).format(count=count)
             self.window.toast(found if count else _("No display found. Check the cable and the USB port."))
+
+    def _show_displays(self):
+        entries, unknown = self._collect(*self._found[:2])
+        signature = (tuple(sorted(entries)), tuple(c.id for c in unknown),
+                     tuple(sorted((k, bool(e.candidate), bool(e.status)) for k, e in entries.items())))
+        self.entries, self.unknown = entries, unknown
+        if self._force or signature != self._signature:
+            self._signature, self._force = signature, False
+            self._rebuild()
+        self._update_cards()
+        self.sync_pages()
+        self.android.update(self._found[3])
 
     def _rebuild(self):
         self.grid.clear()
@@ -330,8 +369,13 @@ class DisplaysPage:
             return device["width"], device["height"]
         return None
 
+    def _update_cards(self):
+        """Drawn only on screen; the "map" of the gallery brings them up to date."""
+        for entry in self.entries.values():
+            self._update_card(entry)
+
     def _update_card(self, entry):
-        if entry is None or entry.id not in self.grid.cards:
+        if entry is None or entry.id not in self.grid.cards or not self.grid.get_mapped():
             return
         card = self.grid.cards[entry.id]
         own = self._entry_settings(entry.id)

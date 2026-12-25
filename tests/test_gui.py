@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -453,6 +454,17 @@ def test_player_page_follows_the_player(tmp_path):
 
 
 @needs_gui
+def test_window_out_of_sight_rests(tmp_path):
+    checks = drive(tmp_path, "unseen", [simulated("simulated", (480, 320))])
+    assert (checks["scans_per_status"], checks["scans_per_plug"], checks["scans_per_other_event"]) == (0, 1, 0)
+    assert checks["awake"][0] is True
+    assert checks["asleep"] == [False, False, False]
+    assert checks["status_unread"] is True
+    assert checks["back_at_once"] == [999, True, True]
+    assert checks["sensors_rest_without_themes"] is False
+
+
+@needs_gui
 def test_home_keeps_the_choice_and_tells_states_apart(tmp_path):
     checks = drive(tmp_path, "home", [turing("usb-1-2"), turing("usb-1-3")])
     assert checks["choice_kept"] == [["Panel usb-1-3", ""], 2]
@@ -478,6 +490,16 @@ def test_pairing_asks_only_on_a_click_and_shows_the_result(tmp_path):
     assert checks["used_ticket_not_closed"] == ["android_pair_open"] * 3
     assert checks["last_seen"] == ["last seen 2 h ago", "last seen 3 h ago"]
     assert checks["dialogs_freed"] == 0 and checks["open_ticket_closed"] == 4
+
+
+def test_thumbnails_wait_for_the_first_readings(config_gui):
+    readings, drawn = threading.Event(), threading.Event()
+    thumbnailer = config_gui.ui.Thumbnailer(readings)
+    thumbnailer.request(("theme",), drawn.set, lambda _texture: None)
+    assert not drawn.wait(0.3)
+    readings.set()
+    assert drawn.wait(5)
+    thumbnailer.stop()
 
 
 @needs_gui
