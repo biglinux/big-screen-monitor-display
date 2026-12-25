@@ -49,6 +49,7 @@ class FostonDisplay(RasterDriver):
     # beyond ~1 KB when nobody reads, which is why the client drains it in a
     # dedicated thread and the host never runs ahead of it.
     WINDOW = 32 * 1024                # measured on the FS-707DC: most stable in the sweep; 256 KiB lost data
+    CREDIT_STEP = 8 * 1024            # the client confirms at this step (and at each PRESENT)
     MAX_SIDE = 4096                   # pixels a client may announce per side
     MAX_RAW = 16 * 1024               # raw bytes per RECT message before compression
     HELLO_ATTEMPTS = 2
@@ -270,12 +271,9 @@ class FostonDisplay(RasterDriver):
         self._running = False
         transport, self.transport = self.transport, None
         if transport is not None:
-            if self.hello is not None:
-                try:
-                    with self._write_lock:
-                        transport.write(fsp.message(fsp.BYE, bytes([fsp.BYE_WAIT])))
-                except Exception:  # noqa: BLE001 - the device may already be gone
-                    pass
+            # A goodbye only for a device that listens: no error, everything sent confirmed.
+            if self.hello is not None and self._error is None and self._in_flight() < self.CREDIT_STEP:
+                transport.write_now(fsp.message(fsp.BYE, bytes([fsp.BYE_WAIT])))
             if hasattr(transport, "close"):
                 transport.close()
         reader, self._reader = self._reader, None

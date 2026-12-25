@@ -90,6 +90,10 @@ class EmulatedDevice:
                     self._handle(msg)
         return len(data)
 
+    def write_now(self, data):
+        if not self.closed:
+            self.write(data)
+
     def read(self, size):
         if self.closed:
             raise DisplayError(DISCONNECTED, "emulated device unplugged")

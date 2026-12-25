@@ -63,7 +63,9 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   paradas no momento em que o tema foi gravado.
 - **FOSTON FS-707DC:** depois de reparar um quadro danificado o envio volta a
   respeitar o ritmo do navegador (podia danificar o quadro de novo e derrubar a
-  sessão), e o painel não congela mais 5 s a cada 4 GB enviados.
+  sessão), e o painel não congela mais 5 s a cada 4 GB enviados. Fechar uma porta
+  serial que o display parou de ler leva no máximo 1,5 s; antes segurava o serviço por
+  5 s ou mais.
 - **WeAct 3.5":** a temperatura e a umidade da sala não mostram mais leituras
   impossíveis, e somem quando o painel para de enviá-las.
 - **Coolers DeepCool:** um cooler LS sem nenhum valor disponível mostra 0 e avisa na

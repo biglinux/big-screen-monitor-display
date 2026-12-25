@@ -1,3 +1,5 @@
+import threading
+import time
 import types
 
 import pytest
@@ -192,24 +194,25 @@ def test_failed_blit_resends_the_whole_frame():
     assert driver.present(changed).full
 
 
-def test_closing_a_stuck_port_discards_what_is_left(monkeypatch):
-    """The kernel's close() would wait 30 s for the panel to read it."""
-    calls = []
+def test_a_port_the_kernel_keeps_closing_holds_nobody(monkeypatch):
+    """usb-serial has no buffer discard: close() waits up to 30 s for a device that stopped reading."""
+    read = threading.Event()
 
     class Stuck(fakes.FakeSerial):
-        out_waiting = 4096
-
-        def reset_output_buffer(self):
-            calls.append("discard")
-
         def close(self):
-            calls.append("close")
+            read.wait(20)
     module = types.SimpleNamespace(Serial=Stuck, SerialTimeoutException=fakes.SerialTimeoutException)
-    monkeypatch.setattr(transport.SerialTransport, "CLOSE_WAIT", 0.05)
+    monkeypatch.setattr(transport.SerialTransport, "CLOSE_WAIT", 0.1)
+    monkeypatch.setattr(transport, "_CLOSING", {})
     port = transport.SerialTransport("/dev/null", serial_module=module).open()
-    calls.clear()
+    start = time.monotonic()
     port.close()
-    assert calls == ["discard", "close"]
+    with pytest.raises(drivers.DisplayError) as error:               # never two handles on one port
+        port.open()
+    assert error.value.kind == drivers.BUSY and time.monotonic() - start < 2.0
+    transport.SerialTransport("/dev/zero", serial_module=module).open()
+    read.set()
+    assert port.open().ser is not None
 
 
 def test_turing_partial_update_covers_edges():

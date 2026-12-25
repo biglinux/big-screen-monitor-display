@@ -7,11 +7,13 @@ recorded separately in docs/foston-fs707dc/10-testes-hardware.md.
 
 import os
 import pathlib
+import select
 import shutil
 import struct
 import subprocess
 import threading
 import time
+import tty
 import zlib
 
 import numpy as np
@@ -20,7 +22,7 @@ from PIL import Image, ImageDraw
 
 from bsmd import frames, health, settings, touch
 from bsmd.displays import discovery, registry
-from bsmd.displays.base import PROTOCOL, TIMEOUT, DisplayError
+from bsmd.displays.base import DISCONNECTED, PROTOCOL, TIMEOUT, DisplayError
 from bsmd.displays.discovery import UsbDevice
 from bsmd.displays.foston import protocol as fsp
 from bsmd.displays.foston.driver import MODEL, FostonDisplay
@@ -228,6 +230,67 @@ def test_driver_handshake_frames_and_controls():
     panel.calibrate()
     assert wait(lambda: panel.device.brightness == 35 and panel.device.calibrations == 1)
     panel.close()
+
+
+class SerialDevice:
+    """The emulated device behind a real serial port; ``reads`` cleared: it stopped reading."""
+
+    def __init__(self):
+        self.device, self.reads = EmulatedDevice(), threading.Event()
+        self.master, self.slave = os.openpty()
+        tty.setraw(self.slave)
+        self.port = os.ttyname(self.slave)
+        self.reads.set()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            while self.reads.wait(20):
+                if select.select([self.master], [], [], 0.05)[0] and self.reads.is_set():
+                    self.device.write(os.read(self.master, 65536))
+                while not self.device.out.empty():
+                    os.write(self.master, self.device.out.get())
+        except OSError:
+            return
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_goodbye_on_a_serial_port_never_waits_long(stuck):
+    serial_device = SerialDevice()
+    panel = FostonDisplay(serial_device.port, host_name="test")
+    panel.open()
+    panel.present(busy_image(3))
+    if stuck:
+        serial_device.reads.clear()
+        time.sleep(0.1)
+        fd = panel.transport.ser.fileno()
+        with pytest.raises(BlockingIOError):
+            while True:
+                os.write(fd, bytes(4096))
+    start = time.monotonic()
+    panel.close()
+    assert time.monotonic() - start < 2.5
+    if not stuck:
+        assert wait(lambda: serial_device.device.messages[-1] == fsp.BYE)
+    os.close(serial_device.master)
+    os.close(serial_device.slave)
+
+
+@pytest.mark.parametrize("trouble", ["error", "in flight"])
+def test_no_goodbye_to_a_device_in_trouble(trouble):
+    panel = EmulatedPanel()
+    panel.open()
+    panel.present(busy_image(3))
+    if trouble == "error":
+        panel._fail(DisplayError(DISCONNECTED, "reader failed"))
+    else:
+        panel.device.withhold_credit = True
+        panel.device.drop_present = True
+        panel.PRESENT_TIMEOUT = 0.1
+        with pytest.raises(DisplayError):
+            panel._present_once(busy_image(4))
+    panel.close()
+    assert fsp.BYE not in panel.device.messages
 
 
 def test_driver_without_client_reports_timeout():
