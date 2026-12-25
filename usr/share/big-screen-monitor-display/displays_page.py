@@ -183,6 +183,10 @@ class DisplaysPage:
         self.window._refresh_dirty()
         self._update_card(self.entries.get(display_id))
 
+    def _set_own(self, display_id, key, value):
+        """Store a value of a control that has no "same as default" choice."""
+        self._set(display_id, key, None if value == self.window.values.get(key) else value)
+
     def _collect(self, found, unknown):
         entries = {}
         for candidate in found:
@@ -399,7 +403,8 @@ class DisplaysPage:
             orientation = dict(ORIENTATIONS).get(values.get("orientation"), ORIENTATIONS[0][1])
             choices = ORIENTATIONS
             hint = None
-            if smartmonitor_view.is_panel(entry.status, own, entry.candidate):
+            panel = smartmonitor_view.is_panel(entry.status, own, entry.candidate)
+            if panel:
                 # The panel draws its picture lying down only: portrait would show the
                 # landscape picture (or upside down), never a portrait theme.
                 choices = tuple(o for o in ORIENTATIONS if o[0].startswith("horizontal"))
@@ -427,16 +432,17 @@ class DisplaysPage:
                                  own.get("performance_profile", GLOBAL),
                                  lambda value: self._set(display_id, "performance_profile", value)))
 
-            if smartmonitor_view.is_panel(entry.status, own, entry.candidate):
+            if panel:
                 # The panel shows a flashed adaptation of the theme: song details cannot be live.
+                shown = settings.merged(values, display_id)
                 follow = Adw.SwitchRow(
                     title=_("Big Media Player: cover and title of every song"),
                     subtitle=_("Flashes the panel again on each new song (at most every 25 seconds): it restarts "
                                "for about 17 seconds each time and its memory wears with use. Off: time, progress, "
                                "volume, play/pause and the spectrum stay live without the song details."),
-                    active=bool(values.get("sm_bmp_track_refresh")))
-                follow.connect("notify::active", lambda r, _p: self._set(display_id, "sm_bmp_track_refresh",
-                                                                         True if r.get_active() else None))
+                    active=bool(shown["sm_bmp_track_refresh"]))
+                follow.connect("notify::active", lambda r, _p: self._set_own(display_id, "sm_bmp_track_refresh",
+                                                                             r.get_active()))
                 look.add(follow)
                 processes = Adw.SwitchRow(
                     title=_("Standard: process list (snapshot every 30 minutes)"),
@@ -445,23 +451,23 @@ class DisplaysPage:
                                "updated in real time, so it is left out. On: the process list is shown as a "
                                "snapshot flashed with the theme and renewed every 30 minutes; the display "
                                "restarts for about 17 seconds each time and its memory wears with use."),
-                    active=str(values.get("sm_std_processes", "0")) != "0")
-                processes.connect("notify::active", lambda r, _p: self._set(display_id, "sm_std_processes",
-                                                                            "30" if r.get_active() else None))
+                    active=shown["sm_std_processes"] != "0")
+                processes.connect("notify::active", lambda r, _p: self._set_own(display_id, "sm_std_processes",
+                                                                                "30" if r.get_active() else "0"))
                 look.add(processes)
                 planet = [("30", _("Every 30 minutes")), ("60", _("Every hour")),
                           ("180", _("Every 3 hours (recommended)"))]
                 look.add(self._combo(_("Planet: position of the globe"), planet,
-                                     str(values.get("sm_planet_minutes", "180")),
-                                     lambda value: self._set(display_id, "sm_planet_minutes", value),
+                                     shown["sm_planet_minutes"],
+                                     lambda value: self._set_own(display_id, "sm_planet_minutes", value),
                                      _("The globe is drawn at the real time and turns as a new picture flashed "
                                        "at this interval: the display restarts for about 17 seconds each time and "
                                        "its memory wears with use.")))
                 scenes = [("0", _("Off: one scene per time of day")), ("15", _("Every 15 minutes")),
                           ("30", _("Every 30 minutes (recommended)")), ("60", _("Every hour"))]
                 look.add(self._combo(_("Brother Away: story scenes"), scenes,
-                                     str(values.get("sm_ba_scene_minutes", "30")),
-                                     lambda value: self._set(display_id, "sm_ba_scene_minutes", value),
+                                     shown["sm_ba_scene_minutes"],
+                                     lambda value: self._set_own(display_id, "sm_ba_scene_minutes", value),
                                      _("The panel tells the stories as scenes (beginning, middle, end) with the "
                                        "castaway animated and the speech bubble; each new scene is flashed "
                                        "(about 20 seconds).")))

@@ -62,9 +62,9 @@ def simulated(display_id, size):
             "recoveries": 0}
 
 
-def drive(tmp_path, scenario, displays=None, extra=None):
+def drive(tmp_path, scenario, displays=None, extra=None, values=None):
     config = tmp_path / "settings.json"
-    settings.save(settings.defaults(), str(config))
+    settings.save(dict(settings.defaults(), **(values or {})), str(config))
     status = tmp_path / "status.json"
     if displays is not None:
         fake_status(status, displays, extra)
@@ -143,6 +143,24 @@ def test_deepcool_cooler_pages(tmp_path):
     assert "CPU temperature: 62 °C" in checks["cooler_values"] and "CPU power: —" in checks["cooler_values"]
     assert "permission" in checks["cooler_missing"] and "Sent as 0" in checks["cooler_missing"]
     assert checks["dashboard_resolution"].startswith("Numeric display")
+
+
+def smartmonitor(display_id):
+    return {"id": display_id, "name": None, "connected": True, "state": "healthy", "state_since_s": 12,
+            "device": {"model": "SmartMonitor", "width": 480, "height": 320},
+            "source": {"profile": "smartmonitor_hid", "name": "SmartMonitor", "transport": "hid"},
+            "capabilities": {"output": "telemetry", "brightness": False}, "stats": {"fps": 1.0, "frames_sent": 3},
+            "settings": {"theme": "standard"}, "recoveries": 0, "metrics": {"fields": {}}}
+
+
+@needs_gui
+def test_smartmonitor_page_shows_its_own_values(tmp_path):
+    own = {"sm_planet_minutes": "30", "sm_ba_scene_minutes": "0"}
+    checks = drive(tmp_path, "smartmonitor", [smartmonitor("usb-1-4")], values={"displays": {"usb-1-4": own}})
+    assert checks["shown"] == ["Every 30 minutes", "Off: one scene per time of day", True, False]
+    assert checks["songs_off"] == [False, False]
+    assert checks["songs_as_default"] is False
+    assert checks["own_values"] == {"sm_ba_scene_minutes": "0", "sm_std_processes": "30"}
 
 
 @needs_gui

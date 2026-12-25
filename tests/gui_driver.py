@@ -19,7 +19,7 @@ APP, SCENARIO = sys.argv[1], sys.argv[2]
 sys.path.insert(0, APP)
 
 import config_gui  # noqa: E402
-from gi.repository import GLib  # noqa: E402
+from gi.repository import Adw, GLib  # noqa: E402
 
 from bsmd import settings  # noqa: E402
 from bsmd.displays import discovery  # noqa: E402
@@ -83,6 +83,24 @@ def check(name, value):
 def saved_value(key):
     with open(os.environ["BSM_CONFIG"], encoding="utf-8") as handle:
         return json.load(handle).get(key)
+
+
+def widgets(root):
+    """Every widget below ``root``, in the order they are drawn."""
+    child = root.get_first_child()
+    while child is not None:
+        yield child
+        yield from widgets(child)
+        child = child.get_next_sibling()
+
+
+def row(root, title):
+    """The preferences row called ``title``."""
+    return next(w for w in widgets(root) if isinstance(w, Adw.PreferencesRow) and w.get_title() == title)
+
+
+def choice(combo):
+    return combo.get_selected_item().get_string()
 
 
 def frames(window):
@@ -567,7 +585,34 @@ def run_unreadable(window):
     window.close()
 
 
-SCENARIOS = {"main": run_main, "stopped": run_stopped, "narrow": run_narrow, "deepcool": run_deepcool,
+def run_smartmonitor(window):
+    """The panel's page shows and stores the values of this display, not the ones of all."""
+    pump(1.5)
+    window.show_section("displays")
+    pump(1.0)
+    displays = window.displays_page
+    displays.open_display("usb-1-4")
+    pump(0.5)
+    page = displays.details["usb-1-4"]
+    planet, scenes = row(page, "Planet: position of the globe"), row(page, "Brother Away: story scenes")
+    songs = row(page, "Big Media Player: cover and title of every song")
+    processes = row(page, "Standard: process list (snapshot every 30 minutes)")
+    check("shown", (choice(planet), choice(scenes), songs.get_active(), processes.get_active()))
+
+    def own():
+        return dict(window.values["displays"].get("usb-1-4", {}))
+    songs.set_active(False)
+    check("songs_off", (own().get("sm_bmp_track_refresh"),
+                        settings.merged(window.values, "usb-1-4")["sm_bmp_track_refresh"]))
+    songs.set_active(True)
+    check("songs_as_default", "sm_bmp_track_refresh" in own())
+    processes.set_active(True)
+    planet.set_selected(2)
+    check("own_values", own())
+    window.close()
+
+
+SCENARIOS = {"smartmonitor": run_smartmonitor, "main": run_main, "stopped": run_stopped, "narrow": run_narrow, "deepcool": run_deepcool,
              "android": run_android, "empty": run_empty, "shared_file": run_shared_file, "damaged": run_damaged,
              "unreadable": run_unreadable}
 original = config_gui.ConfigWindow.__init__
