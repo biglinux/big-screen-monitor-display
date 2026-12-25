@@ -230,10 +230,25 @@ def test_covers_kept_are_limited_and_damaged_ones_dropped():
     media.on_message(UID_A, snapshot("Song"))
     for index in range(hub.ART_CACHE + 4):
         media.on_message(UID_A, cover(index, f"id{index}"))
-    assert len(media.arts) == hub.ART_CACHE
+    assert sum(media.view().art(f"id{index}") is not None for index in range(hub.ART_CACHE + 4)) == hub.ART_CACHE
     media.on_message(UID_A, dict(cover(1, "damaged"), rgb="AAAA"))
     media.on_message(UID_A, dict(cover(1, "damaged"), rgb="not base64"))
     assert media.invalid == 2 and media.view().art("damaged") is None
+
+
+def test_covers_of_a_user_who_left_make_room(shared_computer):
+    media, connect, switch_to = shared_computer
+    sock_a = connect(UID_A)
+    sock_a.sendall(ipc.encode(snapshot("Song of A")) + ipc.encode(cover(200)))
+    assert spin_until(lambda: media.view().art("cover"))
+    sock_a.close()
+    assert spin_until(lambda: media.view().stale)
+    assert media.view().art("cover")              # its last cover, until somebody else needs the memory
+    switch_to(UID_B)
+    connect(UID_B).sendall(ipc.encode(cover(10)))
+    assert spin_until(lambda: media.view().art("cover"))
+    switch_to(UID_A)
+    assert media.view().art("cover") is None
 
 
 def test_disconnected_agent_is_stale(shared_computer):

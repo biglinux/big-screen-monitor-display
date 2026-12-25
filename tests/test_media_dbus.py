@@ -316,6 +316,38 @@ def test_covers_return_after_a_long_list(display, tmp_path):
         assert spin(lambda wanted=colors[index]: shown_cover(service_hub) == wanted), f"cover {index}"
 
 
+def test_cover_in_use_outlives_the_covers_of_another_player(display, bus_address, tmp_path):
+    from PIL import Image
+    _core, album, service_hub = display
+    red, blues = (250, 0, 0), [(0, 0, 5 * index) for index in range(hub.ART_CACHE + 2)]
+    for index, color in enumerate([*blues, red]):
+        Image.new("RGB", (4, 4), color).save(tmp_path / f"{index}.png")
+
+    def cover_of(fake):
+        view = service_hub.view()
+        player = next((p for p in view.players if p["bus"] == fake.name), {})
+        image = view.art(player.get("art"))
+        return image.getpixel((0, 0)) if image is not None else None
+    album.art_url = (tmp_path / f"{len(blues)}.png").as_uri()
+    album.set_track(0)
+    assert spin(lambda: cover_of(album) == red)
+    album.set_status("Paused")
+    browser = FakePlayer(connect(bus_address), "browsercovers")
+    try:
+        browser.set_status("Playing")
+        for index, color in enumerate(blues):
+            browser.art_url = (tmp_path / f"{index}.png").as_uri()
+            browser.set_track(index)
+            assert spin(lambda wanted=color: cover_of(browser) == wanted), f"cover {index}"
+        assert cover_of(album) == red
+        album.set_status("Playing")
+        album.set_track(1)                       # the next track of the same album
+        spin(lambda: False, 0.2)
+        assert cover_of(album) == red
+    finally:
+        browser.close()
+
+
 def test_cover_file_written_over_is_shown(display, tmp_path):
     from PIL import Image
     _core, fake, service_hub = display

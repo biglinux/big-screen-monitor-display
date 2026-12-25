@@ -20,7 +20,7 @@ from . import ipc, model
 
 STALE_AFTER = 20.0          # the agent sends a heartbeat every 5 s
 SPECTRUM_STALE = 1.0
-ART_CACHE = 16
+ART_CACHE = 2 * model.MAX_PLAYERS      # per user: the covers on screen and those of the next snapshot
 
 
 class MediaState:
@@ -65,8 +65,7 @@ class MediaHub:
         self.on_change = on_change
         self.clock = clock
         self.lock = threading.Lock()
-        self.states = {}                # uid -> {"snapshot", "received", "spectrum"}
-        self.arts = collections.OrderedDict()   # (uid, id) -> Image
+        self.states = {}                # uid -> see _state
         self.server = None
         self.messages = 0
         self.invalid = 0
@@ -85,6 +84,13 @@ class MediaHub:
             self.server = None
 
     # ------------------------------------------------------------ input
+    def _state(self, uid):
+        """What the agent of ``uid``, who is talking, has sent."""
+        state = self.states.setdefault(uid, {"snapshot": None, "received": 0.0, "spectrum": None,
+                                             "arts": collections.OrderedDict()})
+        state["left"] = False           # the agent closed its last connection
+        return state
+
     def on_message(self, uid, message):
         kind = message.get("type")
         now = self.clock()
@@ -94,7 +100,7 @@ class MediaHub:
                 self.invalid += 1
                 return
             with self.lock:
-                state = self.states.setdefault(uid, {"snapshot": None, "received": 0.0, "spectrum": None})
+                state = self._state(uid)
                 old = state["snapshot"]
                 state["snapshot"] = snapshot
                 state["received"] = now
@@ -109,10 +115,7 @@ class MediaHub:
             art_id, width, height, raw = art
             image = Image.frombytes("RGB", (width, height), raw)
             with self.lock:
-                self.arts[(uid, art_id)] = image
-                self.arts.move_to_end((uid, art_id))
-                while len(self.arts) > ART_CACHE:
-                    self.arts.popitem(last=False)
+                self._keep_cover(uid, art_id, image)
             if self.on_change:
                 self.on_change()
         elif kind == "spectrum":
@@ -120,16 +123,30 @@ class MediaHub:
             if spectrum is None:
                 return
             with self.lock:
-                state = self.states.setdefault(uid, {"snapshot": None, "received": 0.0, "spectrum": None})
+                state = self._state(uid)
                 state["spectrum"] = spectrum
                 state["received"] = max(state["received"], now)
         else:
             self.invalid += 1
 
+    def _keep_cover(self, uid, art_id, image):
+        state = self._state(uid)
+        arts = state["arts"]
+        arts[art_id] = image
+        arts.move_to_end(art_id)
+        # The agent sends a cover once while its snapshots name it: that one is never dropped.
+        named = {player["art"] for player in state["snapshot"]["players"]} if state["snapshot"] else set()
+        for old in [other for other in arts if other not in named][:max(0, len(arts) - ART_CACHE)]:
+            del arts[old]
+        for other in self.states.values():
+            if other["left"]:                # sends everything again when it returns
+                other["arts"].clear()
+
     def _disconnected(self, uid):
         with self.lock:
             state = self.states.get(uid)
             if state:
+                state["left"] = True
                 state["received"] = min(state["received"], self.clock() - STALE_AFTER - 1)
         if self.on_change:
             self.on_change()
@@ -169,9 +186,8 @@ class MediaHub:
             if state is None:
                 return MediaState(owner=uid)
             stale = self.clock() - state["received"] > STALE_AFTER
-            arts = {art_id: image for (owner, art_id), image in self.arts.items() if owner == uid}
-            return MediaState(state["snapshot"], arts, state["spectrum"], connected=not stale, stale=stale,
-                              uid=uid, owner=uid)
+            return MediaState(state["snapshot"], dict(state["arts"]), state["spectrum"], connected=not stale,
+                              stale=stale, uid=uid, owner=uid)
 
     def status(self):
         view = self.view()

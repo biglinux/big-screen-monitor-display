@@ -106,7 +106,7 @@ class MediaCore:
         self.manual = None            # player chosen at runtime from the window ("follow this one")
         self.art = {}                 # bus -> (url, id, state)
         self.images = {}              # art id -> PIL image (latest per player)
-        self.sent_art = set()         # ids in ``images`` the service has: it drops the older ones itself
+        self.sent_art = set()         # covers of the last snapshot, which the service keeps while it names them
         self._publish_source = None
         self._takeover_source = None
         self.dbus_state = "connected"
@@ -197,24 +197,19 @@ class MediaCore:
             self.images[identifier] = image
         for stale in self.images.keys() - used:
             del self.images[stale]
-        self.sent_art &= self.images.keys()
-        self._send_art(identifier)
         if error:
             self._error(f"album art: {error}")
         self.schedule_publish()
 
-    def _send_art(self, identifier):
-        image = self.images.get(identifier)
-        if image is None or identifier in self.sent_art:
-            return
-        self.sent_art.add(identifier)
-        self.sink(artwork.to_message(identifier, image))
+    def _send_covers(self, snapshot):
+        named = {player["art"] for player in snapshot["players"][:model.MAX_PLAYERS]} & self.images.keys()
+        for identifier in named - self.sent_art:
+            self.sink(artwork.to_message(identifier, self.images[identifier]))
+        self.sent_art = named
 
     def resend_all(self):
         """A service (re)connected: it has nothing yet."""
-        self.sent_art.clear()
-        for identifier in list(self.images):
-            self._send_art(identifier)
+        self.sent_art = set()
         self.schedule_publish()
 
     def _on_bands(self, bands, mono):
@@ -272,6 +267,7 @@ class MediaCore:
 
     def publish(self):
         snapshot = self.snapshot()
+        self._send_covers(snapshot)
         self.sink(snapshot, coalesce="snapshot")
         self.on_state()
         self._schedule_takeover(snapshot)
