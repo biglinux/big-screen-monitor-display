@@ -865,7 +865,7 @@ def test_the_card_of_the_picture_changes_only_for_a_measured_one(make_driver, st
     assert fields._gpu(drv.last_frame.stats)["path"] == "/b" and drv.settled.missing == []
 
 
-@pytest.mark.parametrize("theme_id", ["planet", "brother_away"])
+@pytest.mark.parametrize("theme_id", ["gkrellm", "brother_away"])
 def test_only_values_the_theme_draws_send_a_picture(theme_id, make_driver, stats, tmp_path, monkeypatch):
     clock = [1000.0]
     drv = make_driver(FakePanel())

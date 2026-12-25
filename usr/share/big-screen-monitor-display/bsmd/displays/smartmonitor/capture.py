@@ -520,15 +520,15 @@ class Scene:
         self.absent = fields.missing(stats) if absent is None else absent
         fields.set_rate_top(options.get("rate_top"))
         self.base = fields.base_stats(stats, self.absent)
-        if theme_id in HISTORY_THEMES:
-            # Per-GPU and per-interface histories empty too, like the global ones (see render).
-            for key, names in fields.NESTED_HISTORIES:
-                items = self.base.get(key)
-                if isinstance(items, list):
-                    self.base[key] = [dict(i, **{n: [0] * len(i[n]) for n in names if i.get(n)}) for i in items]
-                elif isinstance(items, dict):
-                    self.base[key] = {k: dict(i, **{n: [0] * len(i[n]) for n in names if i.get(n)})
-                                      for k, i in items.items()}
+        # The histories the telemetry keeps with its values, like the global ones (see render).
+        self.level = 0 if theme_id in HISTORY_THEMES else 20
+        self.base["load_history"] = [self.level] * len(self.base.get("load_history") or ())
+        for key, names in fields.NESTED_HISTORIES:
+            items = self.base.get(key)
+            if isinstance(items, list):
+                self.base[key] = [self._flat(item, names) for item in items]
+            elif isinstance(items, dict):
+                self.base[key] = {name: self._flat(item, names) for name, item in items.items()}
         self.telemetry, self.themes, self.runtime = telemetry, themes, runtime
         self.clock = _Frozen()
         self.clock.install()
@@ -537,6 +537,9 @@ class Scene:
         self.art = None               # the current cover (PIL) when the panel follows songs
         self.story = None             # (story id, seconds) of a Brother Away scene
         self.state_copy = None        # directory of _state_copy, made for one run
+
+    def _flat(self, item, names):
+        return dict(item, **{name: [self.level] * len(item[name]) for name in names if item.get(name)})
 
     def _state_copy(self):
         """A private copy of the themes' saved progress (Brother Away's story), fresh for
@@ -559,7 +562,7 @@ class Scene:
         # History graphs cannot be live on the panel (it draws numbers, not lines): they
         # are empty in the picture (themes draw nothing for an empty history) and the
         # noise variant moves them, so whatever depends on them is left out, not frozen.
-        level = stats.pop(fields.HISTORY_LEVEL, 0 if self.theme_id in HISTORY_THEMES else 20)
+        level = stats.pop(fields.HISTORY_LEVEL, self.level)
         self.clock.now = when or fields.T0
         tele = self.telemetry
         tele.SYSTEM_STATS.clear()
@@ -1680,7 +1683,7 @@ KEEP_CACHES = {
     "bsmd.kojiro.draw": {"font_file", "font"},
     "bsmd.kojiro.assets": {"os_release", "_distro_info", "load_logo"},
     "bsmd.kojiro.wallpaper": {"_user_image"},
-    "bsmd.legacy_themes": {"_cached_truetype", "ICON_CACHE", "_LOGO_CACHE", "_COMMAND_CACHE"},
+    "bsmd.legacy_themes": {"_cached_truetype", "ICON_CACHE", "_LOGO_CACHE"},
 }
 
 
