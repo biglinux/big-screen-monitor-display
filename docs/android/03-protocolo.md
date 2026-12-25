@@ -23,7 +23,7 @@ Limites: 64 KiB por mensagem vinda do app, 8 MiB vinda do PC, JSON ≤ 64 KiB, t
 | `0x07 COMMAND` | app→PC | JSON `cmd` ∈ {menu, theme_next, theme_prev, close_overlay, set, media}; `set` só com chaves da lista `DEVICE_SETTABLE` |
 | `0x08 STATS` | app→PC | JSON: fps, decode_ms, uptime_s… |
 | `0x09/0x0A PING/PONG` | ambos | u32 token |
-| `0x0B BYE` | ambos | JSON {reason} |
+| `0x0B BYE` | ambos | JSON {reason}; `cancelled` (app→PC): a pessoa cancelou o código no celular |
 | `0x41 CHALLENGE` | PC→app | JSON: server_id, name, nonce, need ("auth"/"pair"), pairing, fp, sas_commit (compromisso com o nonce do código do PC) |
 | `0x42 PAIR_WAIT` | PC→app | JSON: code (6 dígitos), timeout, sas_nonce (o nonce do código do PC) |
 | `0x43 WELCOME` | PC→app | JSON: display_id, server_id, name, addresses (endereços IPv4 da rede local e da VPN em que o serviço escuta, os melhores primeiro; ausente sem "Conectar pela rede"); fp (impressão digital do certificado); proof (prova de que o PC conhece o token que o app já tinha); token só ao parear |
@@ -40,11 +40,16 @@ Limites: 64 KiB por mensagem vinda do app, 8 MiB vinda do PC, JSON ≤ 64 KiB, t
    compromisso do PC e o código calculado com o certificado que **ele** viu, e aborta se não baterem).
    O app só guarda o token e só desenha depois que a pessoa confirma no celular que os códigos são
    iguais. Se o computador permite antes, o `WELCOME` espera na memória; sem o toque em 130 s, a
-   conexão termina e nada é guardado.
+   conexão termina e nada é guardado. Se a pessoa cancela, o app manda `BYE cancelled`: como primeira
+   mensagem depois do `WELCOME`, na mesma conexão, ele desfaz o pareamento no PC e devolve o anterior.
+   Depois de uns 12 s sem resposta do celular o PC já encerrou a conexão, e o pareamento fica na lista.
 3. `WELCOME` (token só no pareamento) ou `REJECT` (`busy`: o pedido deste celular está aberto em outro
    endereço, ou já há pedidos demais; `rate_limited`: tentativas ou códigos demais no último minuto).
 4. `CONFIG`, depois `RECT…` + `PRESENT` por quadro; o app compõe num buffer e só mostra no `PRESENT`.
 5. PING a cada 5 s de silêncio (app) e 15 s sem quadro (PC); 20 s sem nada → reconexão.
+
+Uma conexão começa por `HELLO`. Qualquer outra mensagem antes dele recebe `BYE closed`: é um app que não
+soube, no cabo, que o serviço reiniciou, e assim conecta de novo.
 
 No acessório USB, o PC responde ao `BYE` do app com outro `BYE`: a leitura do app só termina quando
 chegam dados, e sem isso o Android não abre o acessório de novo.
@@ -68,7 +73,7 @@ app troca o token ou a impressão digital que já guardava.
 ## Prova do canal
 
 `channel` = HMAC(token, "bsmd-channel-v1", nonce_pc, nonce_app, device_id, impressão digital que o app
-viu, em 32 bytes; vazia no cabo e no adb). O PC refaz a conta com o certificado do seu próprio canal:
+viu, em 32 bytes; vazia no cabo). O PC refaz a conta com o certificado do seu próprio canal:
 uma resposta colhida no cabo não serve na rede, nem o contrário. O PC anota em `paired.json`
 (`channel_proof`) que o celular envia a prova, ao parear com um app que tem o compromisso ou no
 primeiro `AUTH` com ela; daí em diante, um `AUTH` sem ela é recusado (`auth_failed`).
@@ -87,9 +92,8 @@ dois lados novos, conectar pelo cabo basta para guardá-la; sem isso, ele confir
 códigos, na primeira conexão pela rede.
 
 Com o app novo e o PC antigo, esse celular continua no cabo, mas é recusado na rede: a conexão direta
-pede para atualizar o PC (`old_computer`), e um QR Code dá "A identidade do computador mudou", porque o
-PC antigo não tem como provar que conhece o token. Atualizar o PC resolve; esquecer o computador no app
-e ler o QR Code também.
+pede para atualizar o PC (`old_computer`), e um QR Code não muda isso, porque o PC antigo não tem como
+provar que conhece o token. Atualizar o PC resolve; esquecer o computador no app e ler o QR Code também.
 
 Voltar a um app antigo depois que o novo já conectou exige parear de novo: falta a prova do canal.
 

@@ -21,7 +21,8 @@ Uma conexão física USB não dá, sozinha, um canal de dados com um app Android
    sockets; dali em diante é o mesmo `Link`, handshake e token da rede (sem TLS: o cabo é o canal).
    Ao parear por USB, o serviço guarda um **hash** do número de série USB para reconhecer o celular
    na próxima vez (o número em si não é guardado nem publicado).
-   O celular ligado fica reivindicado, à espera do app, pelo tempo que for.
+   O celular ligado fica reivindicado, à espera do app, pelo tempo que for. Se o serviço reiniciar com
+   o app aberto, a próxima mensagem dele (até 5 s) recebe `BYE` e ele conecta de novo.
 3. **App.** O acessório é aberto de novo a cada conexão, então apagar e acender a tela não exige
    religar o cabo. Sem resposta em 15 s (serviço parado), o app tenta a rede e depois o cabo outra vez, mesmo
    que a rede o recuse. O código de 6 dígitos é confirmado nos dois lados, como na rede.
