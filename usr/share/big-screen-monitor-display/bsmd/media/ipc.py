@@ -36,6 +36,9 @@ SOCKET_NAME = "media.sock"
 SYSTEM_SOCKET = "/run/big-screen-monitor-display/media.sock"
 MAX_FRAME = 2 * 1024 * 1024
 MAX_CLIENTS = 8
+LISTEN_QUEUE = 128          # room for the agent beside a program that connects without end
+REFUSED_RUN = 64            # connections refused in a row before a pause
+REFUSED_PAUSE = 0.05
 MAX_FRAMES_PER_SECOND = 60
 MAX_BYTES_PER_SECOND = 4 * MAX_FRAME
 HEADER = struct.Struct(">I")
@@ -137,7 +140,8 @@ def _wake(writer):
 
 
 class Server:
-    """Accepts agents and hands validated messages to ``on_message(uid, message)``.
+    """Accepts agents and hands validated messages to ``on_message(uid, message)``;
+    ``on_disconnect(uid)`` follows the last connection of a user.
 
     Runs in its own daemon thread (``start``); nothing here touches the render
     or transport threads, so a misbehaving agent cannot stall a panel.
@@ -155,6 +159,8 @@ class Server:
         self.waker = None
         self.thread = None
         self.rejected = 0
+        self.refused_run = 0
+        self.resume = None                  # when the listener is watched again after a pause
         self.error = None
 
     @property
@@ -174,7 +180,7 @@ class Server:
             listener.bind(self.path)
             # Any local user may connect; the peer uid decides what is used.
             os.chmod(self.path, 0o666)
-            listener.listen(MAX_CLIENTS)
+            listener.listen(LISTEN_QUEUE)
         except OSError:
             listener.close()
             raise
@@ -214,27 +220,49 @@ class Server:
 
     def _loop(self):
         while not self.stop_event.is_set():
-            for key, _mask in self.selector.select():
+            for key, _mask in self.selector.select(self._until_resume()):
                 if key.data == "listener":
                     self._accept()
                 elif key.data == "client":
                     self._read(key.fileobj)
 
+    def _pause(self, seconds):
+        """Leave new connections in the queue for a while; the clients are still read."""
+        self.selector.unregister(self.listener)
+        self.resume = time.monotonic() + seconds
+
+    def _until_resume(self):
+        if self.resume is None:
+            return None
+        left = self.resume - time.monotonic()
+        if left > 0:
+            return left
+        self.resume = None
+        self.selector.register(self.listener, selectors.EVENT_READ, "listener")
+        return None
+
     def _accept(self):
         try:
             sock, _addr = self.listener.accept()
         except OSError:
-            self.stop_event.wait(0.5)      # out of descriptors: the listener stays readable
+            self._pause(0.5)               # out of descriptors: the listener stays readable
             return
-        # A session that left the seat must not hold the places of the next one.
-        for other, state in list(self.clients.items()):
-            if not self.authorize(state["uid"]):
-                self._drop(other)
         uid = peer_uid(sock)
-        if len(self.clients) >= MAX_CLIENTS or not self.authorize(uid):
+        allowed = self.authorize(uid)
+        if allowed:
+            # A session that left the seat must not hold the places of the next one.
+            for other, state in list(self.clients.items()):
+                if not self.authorize(state["uid"]):
+                    self._drop(other)
+        if not allowed or len(self.clients) >= MAX_CLIENTS:
             self.rejected += 1
             sock.close()
+            self.refused_run += 1
+            if self.refused_run == REFUSED_RUN:
+                self.refused_run = 0
+                self._pause(REFUSED_PAUSE)
             return
+        self.refused_run = 0
         sock.setblocking(False)
         self.clients[sock] = {"uid": uid, "decoder": FrameDecoder(), "window": time.monotonic(), "count": 0,
                               "bytes": 0}
@@ -297,7 +325,8 @@ class Server:
         except (KeyError, ValueError):
             pass
         sock.close()
-        if state and self.on_disconnect:
+        last = state and all(other["uid"] != state["uid"] for other in self.clients.values())
+        if last and self.on_disconnect:
             try:
                 self.on_disconnect(state["uid"])
             except Exception:  # noqa: BLE001 - as in _read
@@ -381,16 +410,19 @@ class Publisher:
             if path in self.links or now < self.next_try[path]:
                 continue
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
-            sock.settimeout(2.0)
+            # Not settimeout: with it a full queue fails at once instead of waiting for a place.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 2, 0))
             try:
                 sock.connect(path)
+                sock.settimeout(2.0)
             except OSError as error:
                 sock.close()
                 self._retry_later(path)
                 if error.errno not in (errno.ENOENT, errno.ECONNREFUSED):
                     log.debug("media socket %s: %s", path, error)
                 continue
-            self.links[path] = {"sock": sock, "decoder": FrameDecoder(), "since": now, "kept": False}
+            self.links[path] = {"sock": sock, "decoder": FrameDecoder(), "since": time.monotonic(),
+                                "kept": False}
             self.selector.register(sock, selectors.EVENT_READ, path)
 
     def _settle(self):

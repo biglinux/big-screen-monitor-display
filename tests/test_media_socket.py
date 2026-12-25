@@ -1,9 +1,12 @@
 """What the media socket and the hub refuse, and which user they serve."""
 
 import base64
+import errno
 import os
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
 
@@ -119,6 +122,61 @@ def test_connections_are_limited_and_freed_by_a_user_switch(service, monkeypatch
     connect()
     assert spin_until(lambda: [state["uid"] for state in server.clients.values()] == [UID_B])
     assert all(closed(sock) for sock in first)
+
+
+def test_endless_connections_leave_room_for_the_agent(service, monkeypatch):
+    server, _received, _connect = service
+
+    def by_process(sock):
+        pid, _uid, _gid = struct.unpack("iII", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        return UID_A if pid == os.getpid() else UID_B
+    monkeypatch.setattr(ipc, "peer_uid", by_process)
+    server.authorize = lambda uid: uid == UID_A
+    flood = subprocess.Popen([sys.executable, "-c", """
+import socket, sys
+while True:
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(sys.argv[1])
+""", server.path], stderr=subprocess.DEVNULL)
+    publisher = ipc.Publisher([server.path])
+    try:
+        assert spin_until(lambda: server.rejected > ipc.REFUSED_RUN)
+        start, before = time.monotonic(), server.rejected
+        publisher.start()
+        assert spin_until(lambda: publisher.connected)
+        assert publisher.failures[server.path] == 0 and len(server.clients) == 1
+        runs = (time.monotonic() - start) / ipc.REFUSED_PAUSE + 2
+        assert server.rejected - before <= ipc.REFUSED_RUN * runs
+    finally:
+        flood.kill()
+        flood.wait()
+        publisher.stop()
+
+
+def test_service_out_of_descriptors_waits_and_still_reads(service):
+    server, received, connect = service
+    client = connect()
+    assert spin_until(lambda: len(server.clients) == 1)
+    listener, asked = server.listener, []
+
+    class Full:
+        def accept(self):
+            asked.append(time.monotonic())
+            raise OSError(errno.EMFILE, "too many open files")
+
+        def fileno(self):
+            return listener.fileno()
+    server.listener = Full()
+    try:
+        connect()
+        assert spin_until(lambda: asked)
+        client.sendall(ipc.encode({"type": "snapshot"}))
+        assert spin_until(lambda: received, timeout=0.3)
+        time.sleep(0.7)
+        assert len(asked) <= 3
+    finally:
+        server.listener = listener
+    assert spin_until(lambda: len(server.clients) == 2)
 
 
 def test_who_is_accepted(tmp_path):
@@ -259,6 +317,19 @@ def test_disconnected_agent_is_stale(shared_computer):
     sock.close()
     assert spin_until(lambda: media.view().stale)
     assert titles(media) == []
+
+
+def test_user_leaves_with_the_last_connection(shared_computer):
+    media, connect, _switch_to = shared_computer
+    first, second = connect(UID_A), connect(UID_A)
+    first.sendall(ipc.encode(snapshot("Song")))
+    assert spin_until(lambda: titles(media) and len(media.server.clients) == 2)
+    second.close()
+    assert spin_until(lambda: len(media.server.clients) == 1)
+    time.sleep(0.05)
+    assert titles(media) == ["Song"]
+    first.close()
+    assert spin_until(lambda: media.view().stale)
 
 
 # ---------------------------------------------------------------- agent side
