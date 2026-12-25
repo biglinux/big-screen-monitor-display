@@ -5,6 +5,7 @@ https://github.com/dreamlayers/dpf-ax. Validated on real hardware (800x480).
 """
 
 import errno
+import itertools
 import struct
 import time
 
@@ -34,6 +35,7 @@ class AX206:
     MAX_RECTS = 24           # each blit costs ~0.3 ms of SCSI overhead
     FULL_REFRESH_RATIO = 0.6   # send a full frame when more than this changed
     DRIVER = "ax206"
+    _tags = itertools.count(1)       # one sequence for the process: an old tag stays old after a reopen
 
     def __init__(self, usb_module=None, bus=None, address=None):
         if usb_module is None:
@@ -46,7 +48,6 @@ class AX206:
         self.native_size = (0, 0)
         self.info = None
         self._prev = None
-        self._tag = 0
         self.capabilities = Capabilities(encoding="rgb565be", transport="usb", brightness_steps=8)
 
     # -- discovery
@@ -161,10 +162,10 @@ class AX206:
     def _scsi(self, cmd, data_out=None, read_len=0):
         if self.dev is None:
             raise DisplayError(DISCONNECTED, "AX206 not open")
-        self._tag = (self._tag + 1) & 0xFFFFFFFF
+        tag = next(self._tags) & 0xFFFFFFFF
         length = len(data_out) if data_out is not None else read_len
         flags = 0x00 if read_len == 0 else 0x80
-        cbw = struct.pack("<4sIIBBB16s", b"USBC", self._tag, length, flags, 0,
+        cbw = struct.pack("<4sIIBBB16s", b"USBC", tag, length, flags, 0,
                           len(cmd), bytes(cmd).ljust(16, b"\0"))
         response = None
         try:
@@ -175,11 +176,16 @@ class AX206:
                 self.dev.write(self.EP_OUT, data_out, timeout=timeout)
             elif read_len:
                 response = bytes(self.dev.read(self.EP_IN, read_len, timeout=2000))
-            csw = bytes(self.dev.read(self.EP_IN, 13, timeout=3000))
+            for _attempt in range(4):
+                csw = bytes(self.dev.read(self.EP_IN, 13, timeout=3000))
+                # The status of an earlier command whose read timed out is still in the queue.
+                stale = csw[:4] == b"USBS" and 0 < int.from_bytes(csw[4:8], "little") < tag
+                if not stale:
+                    break
         except Exception as error:
             self._prev = None
             raise self._classify(error, "transfer") from error
-        if len(csw) != 13 or csw[:4] != b"USBS":
+        if len(csw) != 13 or csw[:4] != b"USBS" or stale:
             self._prev = None
             raise DisplayError(PROTOCOL, f"AX206 bad CSW {csw[:4]!r} len={len(csw)}")
         status = csw[12]

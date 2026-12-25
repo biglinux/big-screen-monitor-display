@@ -1,8 +1,11 @@
+import types
+
 import pytest
 from PIL import Image
 
 import fakes
 from bsmd import drivers
+from bsmd.displays import transport
 
 
 def make_ax206(width=480, height=320):
@@ -76,6 +79,28 @@ def test_ax206_bad_csw_is_protocol_error():
     assert error.value.kind == drivers.PROTOCOL
 
 
+def test_ax206_status_of_an_earlier_command_is_skipped():
+    driver, device = make_ax206()
+    driver.open()
+    read, late = device.read, []
+
+    def queued(endpoint, length, timeout=None):
+        status = read(endpoint, length)
+        if length != 13:
+            return status
+        late.append(status)
+        if len(late) == 1:
+            raise fakes.ETIMEDOUT
+        return late.pop(0)
+    device.read = queued
+    with pytest.raises(drivers.DisplayError):
+        driver.set_brightness(10)
+    device.read = lambda endpoint, length, timeout=None: late.pop(0) if late else read(endpoint, length)
+    late[0] = late[0][:12] + b"\x01"              # the earlier command failed, this one did not
+    driver.set_brightness(50)
+    assert device.brightness == 3
+
+
 def make_turing():
     from bsmd.displays.transport import SerialTransport
     fakes.FakeSerial.instances.clear()
@@ -99,6 +124,26 @@ def test_turing_write_timeout_becomes_display_error():
     with pytest.raises(drivers.DisplayError) as error:
         driver.present(Image.new("RGB", (480, 320)))
     assert error.value.kind == drivers.TIMEOUT
+
+
+def test_closing_a_stuck_port_discards_what_is_left(monkeypatch):
+    """The kernel's close() would wait 30 s for the panel to read it."""
+    calls = []
+
+    class Stuck(fakes.FakeSerial):
+        out_waiting = 4096
+
+        def reset_output_buffer(self):
+            calls.append("discard")
+
+        def close(self):
+            calls.append("close")
+    module = types.SimpleNamespace(Serial=Stuck, SerialTimeoutException=fakes.SerialTimeoutException)
+    monkeypatch.setattr(transport.SerialTransport, "CLOSE_WAIT", 0.05)
+    port = transport.SerialTransport("/dev/null", serial_module=module).open()
+    calls.clear()
+    port.close()
+    assert calls == ["discard", "close"]
 
 
 def test_turing_partial_update_covers_edges():
