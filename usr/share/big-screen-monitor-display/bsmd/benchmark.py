@@ -2,9 +2,10 @@
 
 Measures, on this machine, what each panel family costs per frame: theme
 rendering, pixel conversion (RGB565, BGRA, PNG/JPEG) and how much of a
-frame partial updates actually send. Link times are *estimates* derived from
-typical throughput figures (docs/16-benchmarks.md); only real hardware can
-confirm them, so the report labels them as such.
+frame changes from one drawing to the next, with live telemetry and each
+theme's own interval between them. Link times are *estimates* derived from
+throughput figures (docs/16-benchmarks.md); only real hardware can confirm
+them, so the report labels them as such.
 """
 
 import platform
@@ -13,12 +14,15 @@ import time
 
 from . import frames, telemetry, themes
 from .displays import turing_usb
+from .displays.turing_serial import TuringRevA
 
 # Landscape sizes of the supported families (and the simulator extremes).
-DEFAULT_SIZES = ("160x80", "480x320", "480x480", "800x480", "1024x600", "1280x720", "1920x480")
+DEFAULT_SIZES = ((160, 80), (480, 320), (480, 480), (800, 480), (1024, 600), (1280, 720), (1920, 480))
+DEFAULT_THEMES = ("standard", "gkrellm", "planet", "old_computer", "brother_away")
 # Rough effective throughput (bytes/s) per link, for estimates only.
 LINKS = {
-    "serial (Turing A / WeAct / Kipye)": ("rgb565", 1_000_000),
+    "serial (Turing A)": ("rgb565", 190_000),      # measured: 480x320 in ~1.6 s (README)
+    "serial (WeAct / Kipye)": ("rgb565", 1_000_000),
     "serial (Turing C, BGRA)": ("bgra", 1_000_000),
     "usb (AX206)": ("rgb565", 6_700_000),          # measured: 768 KB in ~115 ms (docs/05)
     "usb (Turing USB, PNG/JPEG)": ("png", 8_000_000),
@@ -39,36 +43,44 @@ def _time(func, repeat=3):
     return samples, result
 
 
-def bench_size(size, theme_ids, frames_per_theme):
+def bench_theme(theme_id, sizes, frame_count):
+    """The timings of one theme and its last image at each size, all drawn at the theme's pace."""
     from .runtime import RenderContext
     from .settings import defaults
-    width, height = size
-    settings = defaults()
-    result = {"size": f"{width}x{height}", "themes": {}, "encoding": {}}
-    last = None
-    for theme_id in theme_ids:
+    settings = dict(defaults(), theme=theme_id)
+    panels = []
+    for size in sizes:
         ctx = RenderContext(preview=True)
-        theme = themes.create(theme_id, ctx)
-        render_times, changed = [], []
-        previous_key = None
-        for _ in range(frames_per_theme):
+        panels.append({"size": size, "ctx": ctx, "theme": themes.create(theme_id, ctx),
+                       "times": [], "changed": [], "key": None, "image": None})
+    for index in range(frame_count):
+        if index:
+            time.sleep(panels[0]["theme"].frame_interval(settings, panels[0]["ctx"]))
+        for panel in panels:
+            width, height = panel["size"]
             start = time.perf_counter()
-            image = theme.render(width, height, dict(settings, theme=theme_id), ctx)
-            render_times.append(time.perf_counter() - start)
-            key = frames.image_key(image)
-            rects = frames.plan_rects(key, previous_key, 32, 16, 24)
-            if previous_key is not None:
+            panel["image"] = themes.render_for_panel(panel["theme"], width, height, settings, panel["ctx"])
+            panel["times"].append(time.perf_counter() - start)
+            key = frames.image_key(panel["image"])
+            if index:
+                # Planned as for Turing rev. A, the slowest link.
+                rects = frames.plan_rects(key, panel["key"], *TuringRevA.TILE, TuringRevA.MAX_RECTS, tight=True)
                 area = width * height if rects is None else sum(map(frames.rect_area, rects))
-                changed.append(area / (width * height))
-            previous_key = key
-            last = image
-        theme.close()
-        result["themes"][theme_id] = {"render_ms": _ms(render_times[1:] or render_times),
-                                      "first_frame_ms": round(render_times[0] * 1000, 1),
-                                      "changed_fraction": round(statistics.mean(changed), 3) if changed else None}
-    if last is None:
-        return result
-    encoding = result["encoding"]
+                panel["changed"].append(area / (width * height))
+            panel["key"] = key
+    results = []
+    for panel in panels:
+        panel["theme"].close()
+        times, changed = panel["times"], panel["changed"]
+        results.append(({"render_ms": _ms(times[1:] or times), "first_frame_ms": round(times[0] * 1000, 1),
+                         "changed_fraction": round(statistics.mean(changed), 3) if changed else None},
+                        panel["image"]))
+    return results
+
+
+def bench_encoding(last):
+    """Conversion costs of the frame ``last`` and the time each link would take to carry it."""
+    encoding = {}
     samples, rgb565 = _time(lambda: frames.image_to_rgb565(last, "<").tobytes())
     encoding["rgb565_ms"], encoding["rgb565_bytes"] = _ms(samples), len(rgb565)
     samples, bgra = _time(lambda: frames.image_to_bgra(last))
@@ -83,20 +95,31 @@ def bench_size(size, theme_ids, frames_per_theme):
         seconds = payload / throughput
         estimates[link] = {"full_frame_ms_estimated": round(seconds * 1000, 1),
                            "max_full_fps_estimated": round(1 / seconds, 1) if seconds else None}
-    result["links"] = estimates
-    return result
+    return encoding, estimates
 
 
-def run(sizes=None, themes_=None, frames=6):
+def run(sizes=None, theme_ids=None, frame_count=6):
+    sizes = sizes or DEFAULT_SIZES
+    results = [{"size": f"{width}x{height}", "themes": {}} for width, height in sizes]
+    images = []
     collector = telemetry.Collector()
     collector.prime()
     collector.sample_once()
-    sizes = [tuple(int(v) for v in text.lower().split("x")) for text in (sizes or DEFAULT_SIZES)]
-    theme_ids = list(themes_ or ("standard", "gkrellm", "planet", "old_computer", "brother_away"))
+    collector.start()
+    try:
+        for theme_id in theme_ids or DEFAULT_THEMES:
+            measured = bench_theme(theme_id, sizes, frame_count)
+            for result, (timings, _image) in zip(results, measured, strict=True):
+                result["themes"][theme_id] = timings
+            images = [image for _timings, image in measured]
+    finally:
+        collector.stop()
+    for result, image in zip(results, images, strict=True):
+        result["encoding"], result["links"] = bench_encoding(image)
     return {"machine": {"python": platform.python_version(), "cpu": platform.processor() or platform.machine()},
-            "frames_per_theme": frames,
-            "results": [bench_size(size, theme_ids, frames) for size in sizes],
-            "note": ("link times are estimates from nominal throughput (panel-side decoding and firmware limits "
+            "frames_per_theme": frame_count,
+            "results": results,
+            "note": ("link times are estimates from throughput figures (panel-side decoding and firmware limits "
                      "not included); validate on real hardware")}
 
 
@@ -109,13 +132,12 @@ def format_report(report):
             changed = data["changed_fraction"]
             lines.append(f"   {theme_id:<14} render {data['render_ms']:>7} ms   first {data['first_frame_ms']:>7} ms"
                          f"   changed/frame {'-' if changed is None else f'{changed:.0%}'}")
-        enc = result.get("encoding") or {}
-        if enc:
-            lines.append(f"   encode: RGB565 {enc['rgb565_ms']} ms ({enc['rgb565_bytes']} B), "
-                         f"BGRA {enc['bgra_ms']} ms ({enc['bgra_bytes']} B), "
-                         f"PNG/JPEG {enc['png_or_jpeg_ms']} ms ({enc['png_or_jpeg_bytes']} B), "
-                         f"USB header {enc['usb_header_ms']} ms")
-        for link, estimate in (result.get("links") or {}).items():
+        enc = result["encoding"]
+        lines.append(f"   encode: RGB565 {enc['rgb565_ms']} ms ({enc['rgb565_bytes']} B), "
+                     f"BGRA {enc['bgra_ms']} ms ({enc['bgra_bytes']} B), "
+                     f"PNG/JPEG {enc['png_or_jpeg_ms']} ms ({enc['png_or_jpeg_bytes']} B), "
+                     f"USB header {enc['usb_header_ms']} ms")
+        for link, estimate in result["links"].items():
             lines.append(f"   {link:<34} full frame ~{estimate['full_frame_ms_estimated']} ms "
                          f"(~{estimate['max_full_fps_estimated']} fps, estimated)")
         lines.append("")

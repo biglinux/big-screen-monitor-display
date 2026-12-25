@@ -16,8 +16,8 @@ from PIL import Image, ImageDraw
 
 from . import legacy_themes as legacy
 from .i18n import N_, _, ngettext
-from .telemetry import (gpu_percent_text, CPU_USAGE_HISTORY, CPU_SYSTEM_HISTORY, GPU_MEM_HISTORY, GPU_USAGE_HISTORY,
-                        NET_RX_HISTORY, NET_TX_HISTORY, RAM_USAGE_HISTORY, STATS_LOCK, SYSTEM_STATS)
+from .telemetry import (gpu_percent_text, CPU_USAGE_HISTORY, CPU_SYSTEM_HISTORY, NET_RX_HISTORY,
+                        NET_TX_HISTORY, RAM_USAGE_HISTORY, STATS_LOCK, SYSTEM_STATS)
 from .themes import ui_font
 
 # Palette keys: bg, panel, border, text, muted, accent (clock), cpu, ram, swap,
@@ -88,7 +88,6 @@ SCHEMES = {
         "border_w": 2, "style": "square",
     },
 }
-LEGACY_SCHEMES = ("dark", "light", "neon", "cyberpunk")
 
 WEEKDAYS = (N_("Mon"), N_("Tue"), N_("Wed"), N_("Thu"), N_("Fri"), N_("Sat"), N_("Sun"))
 MONTHS = (N_("Jan"), N_("Feb"), N_("Mar"), N_("Apr"), N_("May"), N_("Jun"), N_("Jul"), N_("Aug"),
@@ -211,6 +210,17 @@ class Painter:
 
 # ---------------------------------------------------------------- data
 
+def short_date(day):
+    return f"{_(WEEKDAYS[day.weekday()])}, {day.day} {_(MONTHS[day.month - 1])}"
+
+
+def shown_gpu(stats):
+    """The card on display now (the sampler rotates it), or None without a real one."""
+    gpus = stats.get("gpus") or []
+    active = gpus[stats.get("active_gpu_idx", 0) % len(gpus)] if gpus else {}
+    return active if active.get("path") else next((gpu for gpu in gpus if gpu.get("path")), None)
+
+
 def metric_rows(s):
     """The metric rows enabled in the settings, with live values."""
     unit = s.get("std_temp_unit", "c")
@@ -221,13 +231,12 @@ def metric_rows(s):
         cpu_history = list(CPU_USAGE_HISTORY)
         ram_history = list(RAM_USAGE_HISTORY)
         rx_history, tx_history = list(NET_RX_HISTORY), list(NET_TX_HISTORY)
-        gpu_history, vram_history = list(GPU_USAGE_HISTORY), list(GPU_MEM_HISTORY)
         system_history = list(CPU_SYSTEM_HISTORY)
     valid = stats.get("valid")
     if s.get("std_show_cpu", True):
         percent = stats.get("cpu_percent", 0.0)
         rows.append({"key": "cpu", "icon": "cpu-symbolic.svg", "label": "CPU",
-                     "value": f"{percent:.0f}%" if valid else "--", "percent": percent,
+                     "value": f"{percent:.0f}%" if valid else "—", "percent": percent,
                      "chip": temperature(stats.get("cpu_temp_value"), unit),
                      "chip_value": stats.get("cpu_temp_value"), "history": cpu_history,
                      "history2": system_history})
@@ -236,7 +245,7 @@ def metric_rows(s):
         used = stats.get("ram_used_mb", 0)
         value = (f"{gigabytes(used):.1f} / {gigabytes(total):.1f} GB" if absolute and total
                  else f"{stats.get('ram_percent', 0):.0f}%")
-        rows.append({"key": "ram", "icon": "ram-symbolic.svg", "label": "RAM", "value": value if valid else "--",
+        rows.append({"key": "ram", "icon": "ram-symbolic.svg", "label": "RAM", "value": value if valid else "—",
                      "percent": stats.get("ram_percent", 0.0), "history": ram_history})
     if s.get("std_show_swap", True) and stats.get("swap_total_mb"):
         total, used = stats.get("swap_total_mb", 0), stats.get("swap_used_mb", 0)
@@ -249,13 +258,10 @@ def metric_rows(s):
         percent = stats.get("disk_percent", 0.0)
         value = f"{used:.0f} / {total:.0f} GB" if absolute and total else f"{percent:.0f}%"
         rows.append({"key": "disk", "icon": "disk-symbolic.svg", "label": _("Disk").upper() + " /",
-                     "value": value if total or percent else "--", "percent": percent})
-    all_gpus = stats.get("gpus") or []
-    gpus = [g for g in all_gpus if g.get("path")]
-    if s.get("std_show_gpu", True) and gpus:
-        gpu = all_gpus[stats.get("active_gpu_idx", 0) % len(all_gpus)]
-        if not gpu.get("path"):
-            gpu = gpus[0]
+                     "value": value if total or percent else "—", "percent": percent})
+    gpu = shown_gpu(stats)
+    if s.get("std_show_gpu", True) and gpu:
+        gpus = [g for g in stats["gpus"] if g.get("path")]
         name = gpu.get("name", "GPU")
         if len(gpus) > 1:
             name = f"{name} ({gpus.index(gpu) + 1}/{len(gpus)})"
@@ -263,7 +269,7 @@ def metric_rows(s):
                      "value": gpu_percent_text(gpu),
                      "percent": gpu.get("percent", 0.0) if gpu.get("usage_known") else None,
                      "chip": temperature(gpu.get("temp_value"), unit), "chip_value": gpu.get("temp_value"),
-                     "history": list(gpu.get("usage_history") or gpu_history)})
+                     "history": list(gpu.get("usage_history") or ())})
         if s.get("std_gpu_details", True) and gpu.get("mem_total_mb"):
             used, total = gpu.get("mem_used_mb", 0), gpu.get("mem_total_mb", 0)
             percent = used / total * 100 if total else 0
@@ -271,11 +277,12 @@ def metric_rows(s):
             enc = gpu.get("enc_percent")
             rows.append({"key": "vram", "icon": "encdec-symbolic.svg", "label": "VRAM", "value": value,
                          "percent": percent, "chip": f"ENC {enc:.0f}%" if enc else None,
-                         "history": list(gpu.get("mem_history") or vram_history)})
+                         "history": list(gpu.get("mem_history") or ())})
     if s.get("std_network", True):
         rx, tx = stats.get("net_rx_mbps", 0.0), stats.get("net_tx_mbps", 0.0)
         rows.append({"key": "net", "icon": "rx-symbolic.svg", "label": _("Network").upper(),
-                     "value": f"↓{format_rate(rx)}  ↑{format_rate(tx)}", "percent": None,
+                     "value": f"↓{format_rate(rx)}  ↑{format_rate(tx)}" if valid else "↓—  ↑—", "percent": None,
+                     "widest": "↓0000 Mb/s  ↑0000 Mb/s",
                      "history": rx_history, "history2": tx_history, "net": True})
     return rows, stats
 
@@ -328,7 +335,7 @@ def draw_header(p, lay, box, s, stats):
     show_date = s.get("std_date", True)
     clock_font = lay.font(height * (0.46 if show_date else 0.6), bold=True)
     small_font = lay.font(height * 0.22)
-    date_text = f"{_(WEEKDAYS[now.weekday()])}, {now.day} {_(MONTHS[now.month - 1])}"
+    date_text = short_date(now)
     clock_w = clock_font.getlength(clock)
     date_w = small_font.getlength(date_text) if show_date else 0
     right_w = max(clock_w, date_w)
@@ -382,6 +389,20 @@ def chip_color(value, c):
     return c["muted"]
 
 
+def rows_font(rows, size, width):
+    """Type of ``size`` or the largest that writes every label whole beside its value.
+
+    A GPU name may be cut: its first letters are enough."""
+    while True:
+        font = ui_font(size, bold=True)
+        icon = text_height(font) * 1.25
+        widest = max((icon + font.getlength(row["label"][:8] if row["key"] == "gpu" else row["label"]) +
+                     font.size * 0.5 + font.getlength(row.get("widest") or row["value"]) for row in rows), default=0)
+        if widest <= width or size <= 8:
+            return font
+        size -= 1
+
+
 def draw_rows(p, lay, box, rows, s):
     c = p.c
     p.panel(box)
@@ -390,8 +411,8 @@ def draw_rows(p, lay, box, rows, s):
         return
     inner = max(3, round(lay.base * 0.02))
     row_h = (y1 - y0 - inner * 2) / len(rows)
-    font = lay.font(min(row_h * 0.40, lay.base * 0.08), bold=True)
-    font_h = text_height(font)
+    size = lay.font(min(row_h * 0.40, lay.base * 0.08), bold=True).size
+    rows_type = rows_font([row for row in rows if not row.get("net")], size, x1 - x0 - inner * 2)
     bar_h = max(3, min(int(row_h * 0.14), int(lay.base * 0.028)))
     style = s.get("std_bar_style", "rounded")
     show_history = s.get("std_history", True)
@@ -399,6 +420,9 @@ def draw_rows(p, lay, box, rows, s):
         top = y0 + inner + index * row_h
         bottom = top + row_h
         left, right = x0 + inner, x1 - inner
+        # The two rates are the longest text: their row shrinks alone.
+        font = rows_font([row], rows_type.size, right - left) if row.get("net") else rows_type
+        font_h = text_height(font)
         content_h = font_h + (bar_h + max(2, row_h * 0.08) if row.get("percent") is not None else 0)
         ty = top + (row_h - content_h) / 2
         color = bar_color(row, s, c)
@@ -416,7 +440,7 @@ def draw_rows(p, lay, box, rows, s):
             lx += icon_size + max(3, icon_size // 3)
         value_w = font.getlength(row["value"])
         p.d.text((right - value_w, ty), row["value"], font=font, fill=c["text"])
-        space = right - value_w - lx - max(4, font.size // 2)
+        space = right - max(value_w, font.getlength(row.get("widest", ""))) - lx - max(4, font.size // 2)
         chip = row.get("chip")
         chip_font = lay.font(font.size * 0.82 / lay.ts, bold=True)
         chip_w = chip_font.getlength(chip) + font.size * 0.5 if chip else 0
@@ -425,6 +449,8 @@ def draw_rows(p, lay, box, rows, s):
             if font.getlength(row["label"][:6] + "…") + chip_w > space:
                 chip, chip_w = None, 0
         label = fit(row["label"], font, space - chip_w)
+        if label != row["label"] and row["key"] != "gpu":
+            label = ""          # the icon names it; two letters and an ellipsis do not
         color_key = "rx" if row.get("net") else row["key"]
         label_color = c.get(color_key, c["text"]) if s.get("std_colored_labels", True) else c["text"]
         p.d.text((lx, ty), label, font=font, fill=label_color)
@@ -492,13 +518,16 @@ def draw_graphs(p, lay, box, s, stats):
     c = p.c
     x0, y0, x1, y1 = box
     with STATS_LOCK:
-        charts = [("CPU", f"{stats.get('cpu_percent', 0):.0f}%", [(list(CPU_USAGE_HISTORY), c["cpu"])], 100.0)]
+        valid = stats.get("valid")
+        charts = [("CPU", f"{stats.get('cpu_percent', 0):.0f}%" if valid else "—",
+                   [(list(CPU_USAGE_HISTORY), c["cpu"])], 100.0)]
         charts.append((_("Network").upper(),
-                       f"↓{format_rate(stats.get('net_rx_mbps', 0))} ↑{format_rate(stats.get('net_tx_mbps', 0))}",
+                       f"↓{format_rate(stats.get('net_rx_mbps', 0))} ↑{format_rate(stats.get('net_tx_mbps', 0))}"
+                       if valid else "↓— ↑—",
                        [(list(NET_RX_HISTORY), c["rx"]), (list(NET_TX_HISTORY), c["tx"])], 1.0))
-        if any(g.get("path") for g in stats.get("gpus") or []):
-            charts.append(("GPU", gpu_percent_text((stats.get("gpus") or [{}])[0]),
-                           [(list(GPU_USAGE_HISTORY), c["gpu"])], 100.0))
+        gpu = shown_gpu(stats)
+        if gpu:
+            charts.append(("GPU", gpu_percent_text(gpu), [(list(gpu.get("usage_history") or ()), c["gpu"])], 100.0))
     gap = lay.gap
     height = (y1 - y0 - gap * (len(charts) - 1)) / len(charts)
     if height < 34 and len(charts) > 2:
@@ -536,8 +565,9 @@ def draw_footer(p, lay, box, s, stats):
     uptime = format_uptime(stats.get("boot_time"))
     if uptime:
         parts.append(_("up {time}").format(time=uptime))
-    load = stats.get("load_avg") or (0, 0, 0)
-    parts.append(_("load {a:.2f} {b:.2f} {c:.2f}").format(a=load[0], b=load[1], c=load[2]))
+    if stats.get("valid"):
+        load = stats.get("load_avg") or (0, 0, 0)
+        parts.append(_("load {a:.2f} {b:.2f} {c:.2f}").format(a=load[0], b=load[1], c=load[2]))
     if stats.get("proc_count"):
         count = stats["proc_count"]
         parts.append(ngettext("{count} process", "{count} processes", count).format(count=count))

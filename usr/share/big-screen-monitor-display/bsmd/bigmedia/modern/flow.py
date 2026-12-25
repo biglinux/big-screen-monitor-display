@@ -65,9 +65,9 @@ class BigFlow(B.ModernSkin):
             return super().badge_area(img, L, d)
         x0, y0, x1, y1 = box
         cy = (y0 + y1) / 2
-        size = max(10, min(P.height(box) * 1.0, d.base * 1.2))
+        size = B.badge_size(L)
         if d.output:
             B.icon(img, "output", x1 - size / 2, cy, size, d.pal["text2"])
             return
         if self.badge != "none" and d.logo_style != "none" and d.logo is not None:
-            self.draw_badge(img, x1, cy, int(size), d, L)
+            self.draw_badge(img, x1, cy, size, d, L)

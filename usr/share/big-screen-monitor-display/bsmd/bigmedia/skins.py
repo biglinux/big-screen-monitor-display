@@ -17,12 +17,11 @@ import math
 from PIL import Image, ImageDraw
 
 from ..i18n import N_, _
-from . import paint as P
+from . import layout, paint as P
 
 CLASSIC_IDS = ("bigamp", "bigmatch", "bigative", "bigalplayer", "bigmediaplayer", "bigxmms2", "bigx")
 MODERN_IDS = ("big_vinyl", "big_pure", "big_ember", "big_groove", "big_lounge", "big_wave", "big_flow", "big_stage")
 SKIN_IDS = CLASSIC_IDS + MODERN_IDS
-COLLECTIONS = {"classic": CLASSIC_IDS, "modern": MODERN_IDS}
 
 
 class Skin:
@@ -36,7 +35,9 @@ class Skin:
     frame = 3
     title_h = 18
     time_inline = True          # elapsed/total beside the progress bar
+    title_end = (0.32, 0.4)     # the source name at the right of the title bar: of its width and of its height
     has_readout = False         # big LCD time in the info area
+    readout_digits = (0.66, 0.5)        # their height and centre, of the readout's height
     vis_beside_readout = False
     art_shape = "square"
     marquee_loop = False
@@ -84,8 +85,12 @@ class Skin:
         name = self.name.upper() if self.caps_title else self.name
         x += P.put_text(img, (x, (y0 + y1) / 2), name, size, color, bold=bold, mono=self.mono)
         if d.distro and d.logo_style in ("name", "logo_name") and (x1 - x0) >= 400:
-            x += h * 0.4 + P.put_text(img, (x + h * 0.4, (y0 + y1) / 2), f"· {d.distro}", size * 0.8,
-                                      P.mix(color, self.pal["title_bg"], 0.35), mono=self.mono)
+            of_width, of_height = self.title_end
+            end = x1 - (x1 - x0) * of_width - h * of_height
+            mark = f"· {d.distro}"
+            if x + h * 0.4 + P.text_width(mark, size * 0.8, mono=self.mono) <= end:
+                x += h * 0.4 + P.put_text(img, (x + h * 0.4, (y0 + y1) / 2), mark, size * 0.8,
+                                          P.mix(color, self.pal["title_bg"], 0.35), mono=self.mono)
         return x
 
     def title_info(self, img, L, d):
@@ -212,12 +217,16 @@ class Skin:
         h = y1 - y0
         P.lcd_well(img, box, self.pal["lcd_bg"])
         text = d.readout_text
-        size = h * 0.66
-        while P.seven_seg_width(text, size) > (x1 - x0) * 0.86 and size > 8:
+        factor, middle = self.readout_digits
+        size = h * factor
+        room = (x1 - x0) - h * (0.95 if d.percent_text else 0.65)
+        while P.seven_seg_width(text, size) > room and size > 8:
             size -= 1
         color = self.c("lcd_hi", d)
-        P.seven_seg(img, (x1 - h * 0.18, (y0 + y1) / 2), text, size, color, anchor="rm", bg=self.pal["lcd_bg"])
+        P.seven_seg(img, (x1 - h * 0.18, y0 + h * middle), text, size, color, anchor="rm", bg=self.pal["lcd_bg"])
         self.state_glyph(img, (x0 + h * 0.12, y0 + h * 0.18, x0 + h * 0.42, y0 + h * 0.48), d, color)
+        if d.percent_text:
+            P.put_text(img, (x0 + h * 0.12, y0 + h * 0.62), d.percent_text, h * 0.26, self.pal["lcd_fg"], mono=True)
 
     def state_glyph(self, img, box, d, color):
         draw = ImageDraw.Draw(img)
@@ -227,7 +236,7 @@ class Skin:
     def times(self, img, box, d):
         """Elapsed at the left, total/remaining at the right of the progress row."""
         x0, y0, x1, y1 = box
-        size = max(8, (y1 - y0) * 0.72)
+        size = max(8, (y1 - y0) * layout.TIME_SIZE)
         color = self.pal["time_fg"]
         P.put_text(img, (x0, (y0 + y1) / 2), d.elapsed_text, size, color, mono=True)
         P.put_text(img, (x1, (y0 + y1) / 2), d.total_text, size, color, mono=True, anchor="rm")
@@ -687,6 +696,7 @@ class Bigative(Skin):
     pad = 7
     frame = 5
     title_h = 20
+    title_end = (0.2, 5.4)      # and its two lamps
     has_readout = True
     time_inline = False
     caps_title = True
@@ -1023,7 +1033,9 @@ class BigMediaPlayer(Skin):
         draw = ImageDraw.Draw(img)
         P.glyph(draw, "mute" if d.vol_muted else "speaker", (x0, y0 + h * 0.22, x0 + h * 0.56, y1 - h * 0.22),
                 (160, 0, 0) if d.vol_muted else (0, 0, 0))
-        pw = P.text_width("150%", max(8, h * 0.46)) + 6 if d.show_vol_percent else 0
+        size = max(8, h * 0.46)
+        label = _("Mute") if d.vol_muted else d.vol_text
+        pw = max(P.text_width("150%", size), P.text_width(label, size)) + 6 if d.show_vol_percent else 0
         bx0, bx1 = x0 + h * 0.8, x1 - pw
         # Wedge-shaped volume trackbar.
         draw.polygon([(bx0, y1 - h * 0.25), (bx1, y1 - h * 0.25), (bx1, y0 + h * 0.25)], fill=(255, 255, 255),
@@ -1033,8 +1045,7 @@ class BigMediaPlayer(Skin):
         tw = max(5, h * 0.3)
         P.win_bevel(draw, (tx - tw / 2, y0 + h * 0.12, tx + tw / 2, y1 - h * 0.12), (192, 192, 192))
         if d.show_vol_percent:
-            P.put_text(img, (x1, (y0 + y1) / 2), _("Mute") if d.vol_muted else d.vol_text, max(8, h * 0.46),
-                       (0, 0, 0), anchor="rm")
+            P.put_text(img, (x1, (y0 + y1) / 2), label, size, (0, 0, 0), anchor="rm")
 
     def tele(self, img, box, d, items, overlay=False, opacity=0.85, slide=0.0):
         if overlay:
@@ -1047,7 +1058,7 @@ class BigMediaPlayer(Skin):
         x = x0 + 2
         items = [(None, label, value, alert) for _icon, label, value, alert in items]
         for (_icon, _label, _value, alert), _iw, parts, space in P.tele_cells(items, size, False, 2 + h * 0.6,
-                                                                               x1 - 2 - x + h * 0.6):
+                                                                               x1 - 2 - x - h * 0.6):
             w = sum(pw for _t, pw, _a in parts) + space * (len(parts) - 1) + h * 0.6
             P.win_bevel(draw, (x, y0 + 1, x + w, y1 - 1), (192, 192, 192), sunken=True)
             P.tele_draw_cell(img, x + h * 0.3, (y0 + y1) / 2, parts, space, size,
@@ -1156,7 +1167,7 @@ class BigXMMS2(Skin):
 
     def times(self, img, box, d):
         x0, y0, x1, y1 = box
-        size = max(8, (y1 - y0) * 0.7)
+        size = max(8, (y1 - y0) * layout.TIME_SIZE)
         P.put_text(img, (x0, (y0 + y1) / 2), d.elapsed_text, size, self.pal["time_fg"], mono=True)
         P.put_text(img, (x1, (y0 + y1) / 2), d.total_text, size, self.pal["lcd_dim2"], mono=True, anchor="rm")
 
@@ -1206,6 +1217,7 @@ class BigX(Skin):
     frame = 4
     title_h = 14
     has_readout = True
+    readout_digits = (0.58, 0.42)
     vis_beside_readout = True
     time_inline = False
     marquee_loop = True
@@ -1247,7 +1259,7 @@ class BigX(Skin):
 
     def readout(self, img, box, d):
         super().readout(img, box, d)
-        # State lamps in the LCD: they light only for states the player really reports.
+        # State lamps under the digits: they light only for states the player really reports.
         x0, y0, x1, y1 = box
         h = y1 - y0
         lamps = [("MUTE", bool(d.vol_muted))]

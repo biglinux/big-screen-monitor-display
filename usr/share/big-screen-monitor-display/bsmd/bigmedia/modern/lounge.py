@@ -20,7 +20,6 @@ class BigLounge(B.ModernSkin):
     art_frac = 0.46
     ambient = True
     tint_from_cover = True
-    remaining = True
     rows = (Row("meta", 2.9, flex=0.6), Row("progress_times", 2.1), Row("controls", 3.2, flex=0.4),
             Row("volume", 1.6, drop=2), Row("chip", 2.0, drop=1))
     meta = (("title", 1.22, True), ("artist", 1.18, False), ("album", 0.95, False))

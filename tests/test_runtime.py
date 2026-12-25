@@ -4,10 +4,11 @@ import dataclasses
 import signal
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from bsmd import drivers, health, runtime, settings
+from bsmd import drivers, health, runtime, settings, themes
 from bsmd.displays.base import DisplayError
 
 
@@ -255,6 +256,25 @@ def test_broken_theme_falls_back(env, monkeypatch):
     assert wait_for(lambda: panel.frames > frames)
 
 
+def test_errors_far_apart_keep_the_theme(env, monkeypatch):
+    from bsmd import themes
+    original = themes.LegacyTheme.render
+    calls = []
+
+    def flaky(self, *args):
+        calls.append(1)
+        if len(calls) % 2:
+            raise RuntimeError("boom")
+        return original(self, *args)
+
+    monkeypatch.setattr(themes.LegacyTheme, "render", flaky)
+    start, config = env
+    settings.save({"theme": "planet"}, str(config))
+    app, _panel, _ = start()
+    assert wait_for(lambda: len(calls) >= 8, timeout=20)
+    assert "theme_fallback" not in kinds(app)
+
+
 def test_status_file_is_written(env):
     start, _config = env
     app, panel, _ = start()
@@ -313,3 +333,17 @@ def test_recovery_failed_says_what_really_happens(env):
     assert failed["action"] == "retry every 60 s; the other displays keep running"
     time.sleep(0.5)
     assert "code" not in result and good.frames >= 1
+
+
+@pytest.mark.parametrize("theme,media,wanted", [
+    ("big_media_player", True, True), ("gkrellm", True, True), ("gkrellm", False, False), ("planet", True, False)])
+def test_media_socket_opens_for_the_themes_that_show_the_media(tmp_path, monkeypatch, theme, media, wanted):
+    app = runtime.Runtime(settings.SettingsStore(str(tmp_path / "s.json")), simulate=None,
+                          status_file=str(tmp_path / "run" / "status.json"),
+                          state_directory=str(tmp_path / "state"), scan=lambda: [])
+    started = []
+    monkeypatch.setattr(app, "_start_media_hub", lambda: started.append(True))
+    app.sessions["usb-1-1"] = SimpleNamespace(theme=themes.create(theme),
+                                              settings=lambda: {"theme": theme, "gk_show_media": media})
+    app.wake_collector_needs()
+    assert bool(started) is wanted

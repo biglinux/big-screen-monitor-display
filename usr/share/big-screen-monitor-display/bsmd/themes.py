@@ -43,9 +43,9 @@ class ThemeInfo:
 STATIC_PERIOD_FACTOR = {"economy": 2.0, "balanced": 1.0, "auto": 1.0, "fluid": 0.5}
 
 
-def static_period(settings, ctx, base=0.5):
-    """Seconds between renders of a theme that only changes with data, never
-    faster than the frame rate the runtime allows for the panel."""
+def static_period(settings, ctx, base=1.0):
+    """Seconds between renders of a theme that only changes with the data (one
+    sample a second), never faster than the frame rate the runtime allows."""
     factor = STATIC_PERIOD_FACTOR.get(settings.get("performance_profile", "auto"), 1.0)
     period = min(1.0, base * factor)
     fps = getattr(ctx, "target_fps", 0) if ctx is not None else 0
@@ -54,7 +54,7 @@ def static_period(settings, ctx, base=0.5):
     return period
 
 
-def static_interval(settings, ctx, base=0.5):
+def static_interval(settings, ctx, base=1.0):
     """Seconds until the next render, aligned to the wall clock so the clock
     never lags visibly."""
     period = static_period(settings, ctx, base)
@@ -80,7 +80,7 @@ class LegacyTheme:
     # 3.x renderers overlapped text (and Old Computer crashed at 240x320), so
     # they are drawn at that scale and reduced proportionally instead.
     MIN_SCALE = {
-        "planet": lambda w, h: 0.58 / min(w / 800, h / 480) if w >= h else 0.75 / min(w / 320, h / 480),
+        "planet": lambda w, h: 0.58 / min(w / 800, h / 480) if w >= h else 1.0 / min(w / 320, h / 480),
         "old_computer": lambda w, h: 0.55 / min(w / 1024, h / 480) if w >= h else 0.72 / min(w / 320, h / 480),
     }
 
@@ -89,7 +89,8 @@ class LegacyTheme:
         settings = dict(settings, theme=self.info.id)
         if self.info.id == "gkrellm":
             from . import gkrellm
-            return gkrellm.render(width, height, settings)
+            media = getattr(ctx, "media", None) if settings.get("gk_show_media", True) else None
+            return gkrellm.render(width, height, settings, media() if media else None)
         factor = self.MIN_SCALE[self.info.id](width, height)
         draw_w, draw_h = (width, height) if factor <= 1.0 else (math.ceil(width * factor), math.ceil(height * factor))
         if self.info.id == "planet":

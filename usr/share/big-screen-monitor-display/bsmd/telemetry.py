@@ -626,15 +626,14 @@ class Collector:
                     self.heartbeat.progress()
                 self._active.wait(self.IDLE_WAIT)
                 continue
-            started = time.monotonic()
             if self.heartbeat:
                 self.heartbeat.begin("sample")
-            self.sample_once(started)
+            self.sample_once()
             if self.heartbeat:
                 self.heartbeat.end(ok=not self.sensor_errors,
                                    error="; ".join(f"{k}: {v}" for k, v in self.sensor_errors.items()))
-            elapsed = time.monotonic() - started
-            self._stop.wait(max(0.1, self.interval - elapsed))
+            # Ready just before the full second, when the themes that follow the data are drawn.
+            self._stop.wait(max(0.1, (0.8 - time.time()) % self.interval))
 
     def sample_once(self, now=None):
         now = time.monotonic() if now is None else now

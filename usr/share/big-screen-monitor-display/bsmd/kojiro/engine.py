@@ -263,7 +263,7 @@ class KojiroTheme:
         # Static content: wake on the next wall-clock second (clock digits stay
         # exact), twice per second with the fluid profile.
         from ..themes import static_interval
-        return static_interval(settings, ctx, base=1.0)
+        return static_interval(settings, ctx)
 
     def close(self):
         self.layers.clear()
