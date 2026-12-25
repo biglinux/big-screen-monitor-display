@@ -137,6 +137,10 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **App FOSTON 1.2.2 (Windows CE), para quem recompila:** depois de um silêncio volta
   com a imagem inteira, só segura o aparelho aceso com o computador ligado no cabo e
   usa o brilho máximo certo.
+- **Linha de comando:** `--render --set` aceita qualquer texto, como `ba_humor=family`,
+  em vez de terminar com erro.
+- **Desinstalação manual:** apaga também o `.new` que uma atualização deixou ao lado de
+  um arquivo que você mudou.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

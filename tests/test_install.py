@@ -88,6 +88,8 @@ def test_changed_conffile_is_kept(tmp_path):
     run(INSTALL, "--destdir", str(dest))
     assert conffile.read_text() == "[Desktop Entry]\nHidden=true\n"
     assert (dest / "etc/xdg/autostart/big-screen-monitor-media.desktop.new").exists()
+    run(UNINSTALL, "--destdir", str(dest))
+    assert not list((dest / "etc/xdg/autostart").iterdir())
 
 
 def test_rollback_restores_previous_settings(tmp_path):
