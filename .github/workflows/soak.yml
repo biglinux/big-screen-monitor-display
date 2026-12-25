@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: "Duration in minutes"
+        description: "Duration in minutes (over 70: two cycles of themes)"
         default: "120"
 
 permissions:
