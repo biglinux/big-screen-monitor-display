@@ -11,18 +11,14 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gtk  # noqa: E402
 
 from bsmd import settings, themes  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 
 from . import components as ui  # noqa: E402
+from .display_names import STATE_KIND, STATE_TEXT, TRANSPORT, preview_badge  # noqa: E402
 
-STATE_TEXT = {"healthy": N_("Working"), "degraded": N_("Transient errors"), "recovering": N_("Reconnecting"),
-              "disconnected": N_("Not connected"), "retrying": N_("Waiting for the display"),
-              "failed": N_("Not responding"), "starting": N_("Starting"), "stopped": N_("Stopped")}
-STATE_KIND = {"healthy": "success", "degraded": "warning", "recovering": "warning", "retrying": "warning",
-              "starting": "accent", "failed": "error", "disconnected": "error", "stopped": "error"}
 PROFILE_TEXT = {"auto": N_("Automatic"), "economy": N_("Economy"), "balanced": N_("Balanced"), "fluid": N_("Fluid")}
 ORIENTATION_TEXT = {"horizontal": N_("Landscape"), "vertical": N_("Portrait"),
                     "horizontal_flipped": N_("Landscape, upside down"),
@@ -47,18 +43,25 @@ def describe_display(status_display):
         resolution = _("Numeric display") if caps.get("display") == "segment" else _("LCD screen (information mode)")
     else:
         resolution = "—"
-    names = {"usb": "USB", "hid": "USB HID", "serial": _("USB serial"), "memory": _("Simulated")}
-    transport = names.get(source.get("transport"), source.get("transport") or "—")
+    transport = _(TRANSPORT.get(source.get("transport"), source.get("transport") or "—"))
     where = source.get("usb_path") or source.get("port") or status_display.get("id")
     connection = f"{transport} · {where}" if where else transport
     return name, model, resolution, connection
+
+
+def orientation_text(device, values):
+    """How the picture is drawn: a panel taller than wide stands up whatever the setting says."""
+    orientation = values.get("orientation") or "horizontal"
+    if device["height"] > device["width"] and orientation.startswith("horizontal"):
+        orientation = orientation.replace("horizontal", "vertical")
+    return _(ORIENTATION_TEXT.get(orientation, "—"))
 
 
 class Dashboard:
     def __init__(self, window):
         self.window = window
         self.selected = None
-        self._ids = []
+        self._names = []            # (id, name) of each display in the selector
 
         icon = Gtk.Image(icon_name="big-screen-monitor-display", pixel_size=64)
         title = Gtk.Label(label=_("Big Screen Monitor Display"), xalign=0, wrap=True)
@@ -84,16 +87,14 @@ class Dashboard:
         self.display_combo = Gtk.DropDown(model=Gtk.StringList.new([]), valign=Gtk.Align.CENTER, visible=False,
                                           tooltip_text=_("Choose the display shown here"))
         ui.set_label(self.display_combo, _("Display shown"))
-        self.display_combo.connect("notify::selected", self._on_display_chosen)
+        self._chosen_handler = self.display_combo.connect("notify::selected", self._on_display_chosen)
         info.set_header_suffix(self.display_combo)
         self.rows = {}
         for key, label in (("name", _("Name")), ("model", _("Model")), ("resolution", _("Resolution")),
                            ("connection", _("Connection")), ("theme", _("Theme")), ("state", _("State")),
                            ("profile", _("Performance"))):
-            row = Adw.ActionRow(title=label, subtitle="—", subtitle_selectable=True)
-            row.add_css_class("property")
-            self.rows[key] = row
-            info.add(row)
+            self.rows[key] = ui.info_row(label)
+            info.add(self.rows[key])
         self.state_pill = ui.pill("—")
         self.rows["state"].add_suffix(self.state_pill)
         main = ui.adaptive_split(self.preview, info)
@@ -134,34 +135,38 @@ class Dashboard:
 
     def _on_display_chosen(self, combo, _pspec):
         index = combo.get_selected()
-        if 0 <= index < len(self._ids) and self._ids[index] != self.selected:
-            self.selected = self._ids[index]
+        if 0 <= index < len(self._names) and self._names[index][0] != self.selected:
+            self.selected = self._names[index][0]
             self.window.set_preview_display(self.preview, self.selected)
             self.update()
 
     # ------------------------------------------------------------ state
     def update(self):
         window = self.window
-        status = window.status if window.service_fresh else None
+        status = window.status
         displays = (status or {}).get("displays") or []
-        ids = [d["id"] for d in displays]
-        if ids != self._ids:
-            self._ids = ids
-            names = [describe_display(d)[0] for d in displays]
-            self.display_combo.set_model(Gtk.StringList.new(names))
-            self.display_combo.set_visible(len(ids) > 1)
+        names = [(d["id"], describe_display(d)[0]) for d in displays]
+        if names != self._names:
+            self._names = names
+            ids = [display_id for display_id, _name in names]
             if self.selected not in ids:
                 self.selected = ids[0] if ids else None
                 window.set_preview_display(self.preview, self.selected)
-            if self.selected in ids:
+            # A new model selects its first item: that is nobody's choice.
+            self.display_combo.handler_block(self._chosen_handler)
+            self.display_combo.set_model(Gtk.StringList.new([name for _id, name in names]))
+            if ids:
                 self.display_combo.set_selected(ids.index(self.selected))
+            self.display_combo.handler_unblock(self._chosen_handler)
+            self.display_combo.set_visible(len(ids) > 1)
         current = next((d for d in displays if d["id"] == self.selected), None)
         values = window.values
         if current:
             name, model, resolution, connection = describe_display(current)
-            effective = settings.merged(values, current["id"])
+            effective = window.shown_values(current["id"])
             state = current.get("state")
-            self.preview.set_badge(None)
+            badge = preview_badge(current)
+            self.preview.set_badge(badge, demo=badge is not None)
             caps = current.get("capabilities") or {}
             self.brightness_row.set_sensitive(caps.get("brightness", True))
             self.brightness_row.set_subtitle(
@@ -174,15 +179,15 @@ class Dashboard:
             width, height = window._device_size()
             self.preview.set_badge(_("DEMO · {w}×{h} preview").format(w=width, h=height), demo=True)
             self.brightness_row.set_sensitive(True)
-        self.rows["name"].set_subtitle(GLib.markup_escape_text(name))
-        self.rows["model"].set_subtitle(GLib.markup_escape_text(model))
-        resolution_text = resolution
-        if current:
-            resolution_text += " · " + _(ORIENTATION_TEXT.get(effective.get("orientation"), "—"))
-        self.rows["resolution"].set_subtitle(resolution_text)
-        self.rows["connection"].set_subtitle(GLib.markup_escape_text(connection))
+        self.rows["name"].set_subtitle(name)
+        self.rows["model"].set_subtitle(model)
+        if (current or {}).get("device", {}).get("width"):
+            resolution += " · " + orientation_text(current["device"], effective)
+        self.rows["resolution"].set_subtitle(resolution)
+        self.rows["connection"].set_subtitle(connection)
         theme_text = theme_title(effective.get("theme"))
-        if effective.get("theme") != (current or {}).get("settings", {}).get("theme", effective.get("theme")):
+        if current and effective.get("theme") != settings.merged(window.saved, current["id"]).get("theme") \
+                and effective.get("theme") != (current.get("settings") or {}).get("theme"):
             theme_text += " · " + _("not applied yet")
         self.rows["theme"].set_subtitle(theme_text)
         self.rows["profile"].set_subtitle(_(PROFILE_TEXT.get(effective.get("performance_profile"), "—")))
@@ -212,6 +217,40 @@ class Dashboard:
     def _update_state_card(self, status, current):
         window = self.window
         card = self.state_card
+        if status is None:
+            card.show("error", "dialog-error-symbolic", _("The monitor service is not running"),
+                      _("Nothing is sent to the displays while it is stopped. Starting it needs an "
+                        "administrator password."),
+                      [(_("Start Service"), lambda: window._helper_action(["service", "start"],
+                                                                         _("Service started."), card.pressed)),
+                       (_("Diagnose"), window.diagnose)])
+            return
+        if current and current.get("attention") == "replug":
+            card.show("error", "dialog-warning-symbolic", _("Unplug the display and plug it in again"),
+                      _("The display stopped taking data (after the computer restarted, or a theme upload was "
+                        "interrupted). Its firmware only recovers when it loses power: unplug its USB cable, wait "
+                        "5 seconds and plug it in again. The service continues on its own."),
+                      [(_("Diagnose"), window.diagnose)])
+            return
+        if current and current.get("state") == "disconnected":
+            card.show("error", "video-display-symbolic", _("The display is not connected"),
+                      _("Connect its cable: the service starts using it on its own. If it is already connected, "
+                        "try another cable or port."),
+                      [(_("Diagnose"), window.diagnose)])
+            return
+        if current and current.get("state") in ("failed", "retrying"):
+            card.show("error", "dialog-warning-symbolic", _("The display is not responding"),
+                      _("The service keeps retrying on its own. You can reconnect it now or run the "
+                        "diagnosis to find the cause."),
+                      [(_("Reconnect"), lambda: window.displays_page.command(
+                          {"action": "reconnect", "display": current["id"]}, card.pressed)),
+                       (_("Diagnose"), window.diagnose)])
+            return
+        if status.get("stalled") or (current and current.get("state") == "degraded"):
+            card.show("warning", "dialog-warning-symbolic", _("Transient communication errors"),
+                      _("The display works, but some transfers failed and were repeated."),
+                      [(_("Diagnose"), window.diagnose)])
+            return
         if not os.path.exists(settings.config_path()) and not window.welcome_dismissed:
             card.show("accent", "big-screen-monitor-display",
                       _("Welcome!"),
@@ -220,17 +259,9 @@ class Dashboard:
                       [(_("Choose a Theme"), lambda: window.show_section("themes")),
                        (_("Not now"), self._dismiss_welcome)])
             return
-        if status is None:
-            card.show("error", "dialog-error-symbolic", _("The monitor service is not running"),
-                      _("Nothing is sent to the displays while it is stopped. Starting it needs an "
-                        "administrator password."),
-                      [(_("Start Service"), lambda: window._helper_action(["service", "start"],
-                                                                         _("Service started."))),
-                       (_("Diagnose"), window.diagnose)])
-            return
         pending = status.get("pending") or []
-        unknown = window.displays_page.unknown if hasattr(window, "displays_page") else []
-        if pending or unknown:
+        unknown = window.displays_page.unknown
+        if pending or (unknown and not status.get("displays")):
             card.show("warning", "dialog-question-symbolic", _("A display needs your choice"),
                       _("A device was found but its model could not be identified with certainty. Choose the "
                         "model in My Displays; nothing is sent to it before that."),
@@ -242,28 +273,8 @@ class Dashboard:
                         "look again."),
                       [(_("Look Again"), self._scan), (_("Diagnose"), window.diagnose)])
             return
-        if current and current.get("attention") == "replug":
-            card.show("error", "dialog-warning-symbolic", _("Unplug the display and plug it in again"),
-                      _("The display stopped taking data (after the computer restarted, or a theme upload was "
-                        "interrupted). Its firmware only recovers when it loses power: unplug its USB cable, wait "
-                        "5 seconds and plug it in again. The service continues on its own."),
-                      [(_("Diagnose"), window.diagnose)])
-            return
-        if current and current.get("state") in ("failed", "disconnected", "retrying"):
-            card.show("error", "dialog-warning-symbolic", _("The display is not responding"),
-                      _("The service keeps retrying on its own. You can reconnect it now or run the "
-                        "diagnosis to find the cause."),
-                      [(_("Reconnect"), lambda: window.displays_page.command(
-                          {"action": "reconnect", "display": current["id"]})),
-                       (_("Diagnose"), window.diagnose)])
-            return
-        if status.get("stalled") or (current and current.get("state") == "degraded"):
-            card.show("warning", "dialog-warning-symbolic", _("Transient communication errors"),
-                      _("The display works, but some transfers failed and were repeated."),
-                      [(_("Diagnose"), window.diagnose)])
-            return
         card.hide()
 
     def _dismiss_welcome(self):
         self.window.welcome_dismissed = True
-        self.state_card.hide()
+        self.update()

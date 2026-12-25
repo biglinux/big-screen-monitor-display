@@ -417,7 +417,7 @@ def run_deepcool(window):
     window.show_section("home")
     pump(0.5)
     dashboard = window.dashboard
-    index = dashboard._ids.index("usb-3-2")
+    index = [display_id for display_id, _name in dashboard._names].index("usb-3-2")
     dashboard.display_combo.set_selected(index)
     pump(2.5)
     renderer = window.renderer_of(dashboard.preview)
@@ -472,6 +472,44 @@ def run_android(window):
     pump(1.0)
     sent = [json.load(open(path)) for path in sorted(glob.glob(os.path.join(spool, "*.json")))]
     check("android_pair_closed", any(c.get("action") == "android_pair_close" for c in sent))
+    window.close()
+
+
+def run_home(window):
+    """Home keeps the person's choice and focus, and tells the states of a display apart."""
+    pump(1.5)
+    window.show_section("home")
+    dashboard = window.dashboard
+    dashboard.display_combo.set_selected(1)
+    pump(0.3)
+
+    def shown():
+        card = dashboard.state_card
+        return dashboard.rows["name"].get_subtitle(), card.title.get_label() if card.get_visible() else ""
+
+    first = json.load(open(os.environ["BSM_STATUS"], encoding="utf-8"))["displays"][0]
+    report(lambda status: status["displays"].insert(0, dict(first, id="usb-1-1", name="Another")))
+    check("choice_kept", (shown(), dashboard.display_combo.get_selected()))
+
+    report(lambda status: status["displays"][2].update(state="failed"))
+    check("failed", shown()[1])
+    button = next(w for w in widgets(dashboard.state_card) if isinstance(w, Gtk.Button)
+                  and w.get_label() == "Reconnect")
+    button.grab_focus()
+    report(lambda status: status["displays"][2].update(name="Renamed"))
+    check("focus_kept", window.get_focus() is button and button.get_mapped())
+    window.displays_page.unknown = [{"id": "usb-9-9"}]
+    dashboard.update()
+    check("failed_with_unknown_device", shown()[1])
+    report(lambda status: status["displays"][2].update(state="disconnected", connected=False))
+    check("disconnected", shown()[1])
+
+    os.utime(os.environ["BSM_STATUS"], (time.time() - 60,) * 2)     # the service died and left its file
+    end = time.monotonic() + 3
+    while time.monotonic() < end:
+        context.iteration(False)
+        time.sleep(0.003)
+    check("stale", (*shown(), window.status_label.get_label()))
     window.close()
 
 

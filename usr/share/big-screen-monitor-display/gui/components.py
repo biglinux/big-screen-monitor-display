@@ -471,9 +471,14 @@ class StateCard(Gtk.Box):
         self.append(self.icon)
         self.append(text)
         self.append(self.buttons)
+        self.pressed = None         # the button whose action runs, for ui.set_busy
         self._kind = None
+        self._labels = []
+        self._callbacks = []
 
     def show(self, kind, icon, title, body, actions=()):
+        """``actions``: (label, callback). A status that says the same again leaves the buttons,
+        and the focus on them, alone."""
         if self._kind:
             self.remove_css_class(self._kind)
         self._kind = kind
@@ -482,16 +487,27 @@ class StateCard(Gtk.Box):
         self.icon.set_from_icon_name(icon)
         self.title.set_label(title)
         self.body.set_label(body)
+        self._callbacks = [callback for _label, callback in actions]
+        labels = [label for label, _callback in actions]
+        if labels != self._labels:
+            self._labels = labels
+            self._build_buttons()
+        self.set_visible(True)
+
+    def _build_buttons(self):
         while (child := self.buttons.get_first_child()) is not None:
             self.buttons.remove(child)
-        for index, (label, callback) in enumerate(actions):
+        for index, label in enumerate(self._labels):
             button = Gtk.Button(label=label)
             button.add_css_class("pill")
             if index == 0:
                 button.add_css_class("suggested-action")
-            button.connect("clicked", lambda _b, cb=callback: cb())
+            button.connect("clicked", self._clicked, index)
             self.buttons.append(button)
-        self.set_visible(True)
+
+    def _clicked(self, button, index):
+        self.pressed = button
+        self._callbacks[index]()
 
     def hide(self):
         self.set_visible(False)

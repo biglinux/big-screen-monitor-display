@@ -101,7 +101,7 @@ def thumbnail_work(family, effective, entry):
 
 def face_renderer(window, display_id):
     """Preview callable for a cooler the service drives (dashboard), or None for other displays."""
-    status = next((d for d in (window.status or {}).get("displays") or [] if d.get("id") == display_id), None)
+    status = window.display_status(display_id)
     if status is None:
         return None
     entry = types.SimpleNamespace(id=display_id, status=status, candidate=None)
@@ -110,10 +110,8 @@ def face_renderer(window, display_id):
         return None
 
     def draw():
-        current = next((d for d in (window.status or {}).get("displays") or [] if d.get("id") == display_id),
-                       status)
-        entry.status = current
-        frame, demo = frame_for(family, settings.merged(window.values, display_id), entry)
+        entry.status = window.display_status(display_id) or status
+        frame, demo = frame_for(family, window.shown_values(display_id), entry)
         return preview.render(family, frame, PREVIEW_SIZE, demo=demo)
     return draw
 

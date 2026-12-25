@@ -26,6 +26,7 @@ from bsmd.displays import discovery, registry  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 from gui import components as ui  # noqa: E402
 from gui import android_page, deepcool_page, smartmonitor_view  # noqa: E402
+from gui.display_names import STATE_KIND, STATE_TEXT, TRANSPORT, preview_badge  # noqa: E402
 from gui.theme_gallery import render_theme  # noqa: E402
 
 GLOBAL = "__global__"
@@ -33,11 +34,6 @@ GLOBAL = "__global__"
 SHARED = ("theme", "orientation", "brightness", "performance_profile")
 CONFIDENCE = {"confirmed": N_("Confirmed"), "probable": N_("Probable"), "ambiguous": N_("Ambiguous — choose the model"),
               "unknown": N_("Unknown")}
-STATE_TEXT = {"healthy": N_("Working"), "degraded": N_("Transient errors"), "recovering": N_("Reconnecting"),
-              "disconnected": N_("Not connected"), "retrying": N_("Retrying"), "failed": N_("Not responding"),
-              "starting": N_("Starting"), "stopped": N_("Stopped")}
-STATE_KIND = {"healthy": "success", "degraded": "warning", "recovering": "warning", "retrying": "warning",
-              "failed": "error", "disconnected": "error", "starting": "accent"}
 VALIDATION = {"A": N_("A — validated on real hardware"),
               "B": N_("B — implemented, verified against reference data; real hardware pending"),
               "C": N_("C — protocol known, implementation in progress"),
@@ -50,7 +46,6 @@ PROFILES = (("auto", N_("Automatic (recommended)")), ("economy", N_("Economy")),
 LED_LABELS = {"off": N_("Off"), "white": N_("White"), "red": N_("Red"), "green": N_("Green"), "blue": N_("Blue"),
               "cyan": N_("Cyan"), "magenta": N_("Magenta"), "yellow": N_("Yellow"), "orange": N_("Orange"),
               "purple": N_("Purple")}
-TRANSPORT = {"usb": N_("USB"), "serial": N_("USB serial"), "memory": N_("Simulated"), "android": N_("Android")}
 
 
 def send_display_command(command, run_helper):
@@ -334,12 +329,7 @@ class DisplaysPage:
             return
         card = self.grid.cards[entry.id]
         own = self._entry_settings(entry.id)
-        effective = settings.merged(self.window.values, entry.id)
-        live_theme = ((entry.status or {}).get("settings") or {}).get("theme")
-        if live_theme and effective.get("theme") == settings.merged(self.window.saved, entry.id).get("theme"):
-            # Chosen on the display itself (touch panel, Android): show what it really shows,
-            # unless the window has an unapplied change of its own.
-            effective["theme"] = live_theme
+        effective = self.window.shown_values(entry.id)
         state, _kind = self._state(entry)
         family = self._family(entry)
         if family is not None:
@@ -732,7 +722,8 @@ class DisplaysPage:
         page.brightness.set_sensitive(has_brightness)
         if not has_brightness:
             page.brightness.set_subtitle(_("This display has no adjustable brightness."))
-        page.preview.set_badge(None if status else _("Not connected · preview"), demo=not status)
+        badge = preview_badge(status)
+        page.preview.set_badge(badge, demo=badge is not None)
 
     # ---------------------------------------------------------- actions
     def model_changed(self, display_id, value):

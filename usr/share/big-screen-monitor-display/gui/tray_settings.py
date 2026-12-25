@@ -39,7 +39,7 @@ def status_changed(window, load_gui_settings, save_gui_settings):
     """A new status: a kind of device that was not there when the window opened (or
     at the last check) gets the same treatment as on window open."""
     known = getattr(window, "tray_kinds", None)
-    if known is None:                       # window-open check not done yet
+    if known is None or window.status is None:      # window-open check not done yet, or no service to ask
         return
     present = session.kinds_present(window.status)
     window.tray_kinds = present

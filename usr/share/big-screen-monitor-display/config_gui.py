@@ -253,8 +253,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.damage_banner.connect("button-clicked", lambda *_: self._repair())
         self._read_saved()
         self.values = copy.deepcopy(self.saved)
-        self.status = runtime.read_status()
-        self.service_fresh = self._status_fresh()
+        self.status = self._read_status()       # None while the service is stopped or hung
         self._loading = True
         self._widgets = {}
         self._previews = []
@@ -470,7 +469,8 @@ class ConfigWindow(Adw.ApplicationWindow):
         frame = ui.DisplayPreview(description, height=height)
         renderer = PreviewRenderer(frame.picture, max_fps)
         renderer.active = False
-        entry = {"frame": frame, "renderer": renderer, "theme": theme_id, "display": None, "mapped": False}
+        entry = {"frame": frame, "renderer": renderer, "theme": theme_id, "display": None, "mapped": False,
+                 "drawn": None}
         frame.connect("visible-changed", self._preview_visible)
         self._previews.append(entry)
         self._update_preview(entry)
@@ -497,11 +497,23 @@ class ConfigWindow(Adw.ApplicationWindow):
                 entry["display"] = display_id
                 self._update_preview(entry)
 
+    def display_status(self, display_id):
+        """What the service says of one display, or None."""
+        return next((d for d in (self.status or {}).get("displays") or [] if d.get("id") == display_id), None)
+
+    def shown_values(self, display_id):
+        """Settings a display is shown with: a theme chosen on the display itself counts, unless
+        the window has a change of its own."""
+        values = settings.merged(self.values, display_id)
+        live = ((self.display_status(display_id) or {}).get("settings") or {}).get("theme")
+        if live and values.get("theme") == settings.merged(self.saved, display_id).get("theme"):
+            values["theme"] = live
+        return values
+
     def _display_size(self, display_id):
-        for display in (self.status or {}).get("displays") or []:
-            device = display.get("device") if display.get("id") == display_id else None
-            if device and device.get("width") and device.get("height"):
-                return device["width"], device["height"]
+        device = (self.display_status(display_id) or {}).get("device")
+        if device and device.get("width") and device.get("height"):
+            return device["width"], device["height"]
         return None
 
     def _update_preview(self, entry):
@@ -510,24 +522,27 @@ class ConfigWindow(Adw.ApplicationWindow):
         if face is None and entry["display"]:
             face = smartmonitor_view.face_renderer(self, entry["display"])
             face_size = smartmonitor_view.PREVIEW_SIZE
-        entry["renderer"].face = face
         if face is not None:
-            entry["frame"].set_ratio(*face_size)
-            entry["renderer"].update(settings.merged(self.values, entry["display"]), face_size)
-            return
-        size = self._display_size(entry["display"]) if entry["display"] else None
-        if entry["display"]:
-            values = settings.merged(self.values, entry["display"])
-        elif entry["theme"]:
-            values = dict(self.values, theme=entry["theme"])
+            values, size = self.shown_values(entry["display"]), face_size
         else:
-            values = self.values
-        size = size or self._device_size()
+            size = self._display_size(entry["display"]) if entry["display"] else None
+            if entry["display"]:
+                values = self.shown_values(entry["display"])
+            elif entry["theme"]:
+                values = dict(self.values, theme=entry["theme"])
+            else:
+                values = self.values
+            size = size or self._device_size()
+        drawn = (face is not None, size, values)
+        if drawn == entry["drawn"]:
+            return
+        entry["drawn"] = copy.deepcopy(drawn)
         width, height = size
-        if str(values.get("orientation")).startswith("vertical") and width > height:
+        if face is None and str(values.get("orientation")).startswith("vertical") and width > height:
             width, height = height, width
+        entry["renderer"].face = face
         entry["frame"].set_ratio(width, height)
-        entry["renderer"].update(values, size)
+        entry["renderer"].update(entry["drawn"][2], size)
 
     # ---------------------------------------------------------- building helpers
     def _register(self, key, widget, extra):
@@ -1177,22 +1192,25 @@ class ConfigWindow(Adw.ApplicationWindow):
         dialog.present(self)
 
     # ---------------------------------------------------------- status
-    def _status_fresh(self):
+    @staticmethod
+    def _read_status():
         path = runtime.find_status_file()
         try:
-            return self.status is not None and path is not None and \
-                time.time() - os.path.getmtime(path) < control.STATUS_STALE_AFTER
+            if path is None or time.time() - os.path.getmtime(path) >= control.STATUS_STALE_AFTER:
+                return None
         except OSError:
-            return False
+            return None
+        return runtime.read_status(path)
 
     def _refresh_status(self):
         if self._closed:
             return False
         if settings.file_stamp(settings.config_path()) != self._saved_stamp and not self.apply_spinner.get_visible():
             self._reread(self.saved)
-        self.status = runtime.read_status()
-        self.service_fresh = self._status_fresh()
+        self.status = self._read_status()
         self.displays_page.refresh()
+        for entry in self._previews:
+            self._update_preview(entry)
         self._update_sidebar_status()
         tray_settings.status_changed(self, load_gui_settings, save_gui_settings)
         if self.current_section == "home" and hasattr(self, "dashboard"):
@@ -1204,7 +1222,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         return True
 
     def _update_sidebar_status(self):
-        status = self.status if self.service_fresh else None
+        status = self.status
         for kind in ("success", "warning", "error"):
             self.status_dot.remove_css_class(kind)
         displays = (status or {}).get("displays") or []
@@ -1228,7 +1246,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         problems.set_label("!")
 
     def _refresh_perf(self):
-        status = self.status if self.service_fresh else None
+        status = self.status
         if status is None:
             for row in self.perf_rows.values():
                 row.set_subtitle(_("The service is not running."))
@@ -1245,12 +1263,12 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.perf_rows["drop"].set_subtitle(str(stats.get("frames_dropped", 0)))
 
     def _refresh_diagnostics(self):
-        status = self.status if self.service_fresh else None
+        status = self.status
         if status is None:
             self.diag_card.show("error", "dialog-error-symbolic", _("The monitor service is not running"),
                                 _("Run the diagnosis to find out why, or start the service."),
-                                [(_("Start Service"), lambda: self._helper_action(["service", "start"],
-                                                                                 _("Service started.")))])
+                                [(_("Start Service"), lambda: self._helper_action(
+                                    ["service", "start"], _("Service started."), self.diag_card.pressed))])
             for row in self.diag_rows.values():
                 row.set_subtitle("—")
             self.worker.submit("is-active", lambda: diagnostics.systemctl_query("is-active"),

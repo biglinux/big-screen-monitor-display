@@ -443,6 +443,16 @@ def test_android_in_my_displays(tmp_path):
     assert 0 < checks["android_steps_width"] <= 560 - 48
 
 
+@needs_gui
+def test_home_keeps_the_choice_and_tells_states_apart(tmp_path):
+    checks = drive(tmp_path, "home", [turing("usb-1-2"), turing("usb-1-3")])
+    assert checks["choice_kept"] == [["Panel usb-1-3", ""], 2]
+    assert checks["failed"] == checks["failed_with_unknown_device"] == "The display is not responding"
+    assert checks["focus_kept"] is True
+    assert checks["disconnected"] == "The display is not connected"
+    assert checks["stale"] == ["No display connected", "The monitor service is not running", "Service stopped"]
+
+
 def test_report_text_has_version_checks_and_journal(config_gui, monkeypatch, tmp_path):
     from bsmd import __version__
     monkeypatch.setattr(config_gui.diagnostics, "run_checks",
