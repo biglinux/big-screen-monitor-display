@@ -74,10 +74,14 @@ def drive(tmp_path, scenario, displays=None, extra=None):
                BSM_PREVIEW_ALWAYS="1", BSM_NO_TRAY_START="1", BSM_SYSFS=str(tmp_path / "sysfs"))
     os.makedirs(tmp_path / "run", mode=0o700, exist_ok=True)
     os.makedirs(tmp_path / "sysfs", exist_ok=True)       # no USB devices: the PC's own never leak in
-    proc = subprocess.run(["dbus-run-session", "--", sys.executable, os.path.join(HERE, "gui_driver.py"), APP,
-                           scenario], env=env, capture_output=True, text=True, timeout=240)
-    line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT ")), None)
-    assert line, proc.stdout[-2000:] + proc.stderr[-3000:]
+    log = tmp_path / "driver.log"
+    # A file, not a pipe: desktop portals started on this bus inherit it and outlive the driver.
+    with open(log, "wb") as output:
+        subprocess.run(["dbus-run-session", "--", sys.executable, os.path.join(HERE, "gui_driver.py"), APP, scenario],
+                       env=env, stdout=output, stderr=subprocess.STDOUT, timeout=240, check=False)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    line = next((ln for ln in text.splitlines() if ln.startswith("RESULT ")), None)
+    assert line, text[-5000:]
     result = json.loads(line[7:])
     assert result["errors"] == [], "\n".join(result["errors"])
     return result["checks"]
@@ -156,6 +160,37 @@ def test_service_stopped_states(tmp_path):
     assert "not running" in checks["state_card_title"]
     assert checks["sidebar_status"] == "Service stopped"
     assert "not running" in checks["diag_card_title"]
+
+
+@needs_gui
+def test_window_and_trays_share_the_settings_file(tmp_path):
+    checks = drive(tmp_path, "shared_file", [simulated("simulated", (480, 320))])
+    for name in ("follows_the_file", "controls_follow", "pending_kept", "nothing_pending",
+                 "undone_by_hand", "restore_replaces_everything"):
+        assert checks[name] is True, name
+    assert checks["undone_restore_replaces_nothing"] == [45, "dracula"]
+    assert checks["both_saved"] == [30, "nord", {"simulated": {"name": "Desk", "theme": "planet"}}]
+
+
+@needs_gui
+def test_damaged_settings_offer_the_good_copy(tmp_path):
+    checks = drive(tmp_path, "damaged", [simulated("simulated", (480, 320))])
+    for name in ("banner_hidden", "banner_shown", "damaged_kept", "banner_gone", "banner_back"):
+        assert checks[name] is True, name
+    assert checks["repaired_file_is_kept"] == ["planet", 44, False]
+    assert checks["banner_button"] == "Restore the Last Good Copy"
+    assert checks["good_copy_and_edit_saved"] == ["planet", "nord"]
+
+
+@needs_gui
+def test_unreadable_settings_are_not_replaced(tmp_path):
+    checks = drive(tmp_path, "unreadable", [simulated("simulated", (480, 320))])
+    for name in ("banner_shown", "apply_closed", "file_untouched", "banner_gone", "apply_open", "disk_error_shown",
+                 "missing_file_opens_apply"):
+        assert checks[name] is True, name
+    assert "Repair Permissions" in checks["banner_title"] and checks["banner_button"] == "Repair Permissions"
+    assert checks["helper_asked"] == [["migrate"]] and checks["disk_error_button"] == ""
+    assert checks["values_kept"] == ["planet", "nord"]
 
 
 @needs_gui
@@ -271,12 +306,12 @@ def test_add_android_option_opens_the_pairing_code(config_gui, monkeypatch):
 def test_kojiro_inspector_builds_on_every_supported_libadwaita(config_gui, monkeypatch, libadwaita):
     """Adw.InlineViewSwitcher only exists from libadwaita 1.7; the package asks for 1.6."""
     # Gtk.init_check() can report success without a display and the widgets then
-    # crash the whole run (segfault), so the environment is checked first.
+    # crash the whole run (segfault), so the display is checked too.
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         pytest.skip("no display for GTK")
     import kojiro_page
-    from gi.repository import Adw, Gtk
-    if not Gtk.init_check():
+    from gi.repository import Adw, Gdk, Gtk
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("no display for GTK")
 
     class Adw16:

@@ -6,6 +6,7 @@ backup, rollback to the previous settings, removal, and the dependency lists
 per distribution family.
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -119,6 +120,149 @@ def test_uninstall_removes_only_installed_files(tmp_path):
     run(UNINSTALL, "--destdir", str(dest), "--purge")
     assert not settings.parent.exists()
     assert list((dest / "var/backups").glob("big-screen-monitor-display-*.tar.gz"))
+
+
+def test_purge_removes_the_service_state(tmp_path):
+    """Paired phones and this computer's key, also when the settings were never saved."""
+    dest = tmp_path / "root"
+    run(INSTALL, "--destdir", str(dest))
+    state = dest / "var/lib/private/big-screen-monitor-display"
+    (state / "android").mkdir(parents=True)
+    other = dest / "var/lib/private/another-service"
+    other.mkdir()
+    link = dest / "var/lib/big-screen-monitor-display"
+    link.symlink_to("private/big-screen-monitor-display")
+    run(UNINSTALL, "--destdir", str(dest))
+    assert state.exists() and link.is_symlink()                       # kept without --purge
+    run(UNINSTALL, "--destdir", str(dest), "--purge")
+    assert not state.exists() and not link.is_symlink() and other.exists()
+
+
+def test_uninstall_never_leaves_the_installed_places(tmp_path):
+    dest = tmp_path / "root"
+    run(INSTALL, "--destdir", str(dest))
+    foreign = dest / "home/someone/notes"
+    foreign.parent.mkdir(parents=True)
+    foreign.write_text("mine")
+    with open(dest / MANIFEST, "a") as handle:
+        handle.write("/home/someone/notes\n")
+    run(UNINSTALL, "--destdir", str(dest))
+    assert foreign.exists()
+
+
+def test_upgrade_removes_files_no_longer_shipped(tmp_path):
+    dest = tmp_path / "root"
+    run(INSTALL, "--destdir", str(dest))
+    dropped, kept = dest / "usr/bin/big-screen-monitor-old", dest / "etc/xdg/autostart/old.desktop"
+    for path in (dropped, kept):
+        path.write_text("old")
+    with open(dest / MANIFEST, "a") as handle:
+        handle.write("/usr/bin/big-screen-monitor-old\n/etc/xdg/autostart/old.desktop\n")
+    run(INSTALL, "--destdir", str(dest))
+    assert not dropped.exists() and kept.exists()                     # /etc may hold the person's changes
+    assert (dest / "usr/bin/big-screen-monitor-tray").exists()
+
+
+def test_upgrade_without_gettext_keeps_the_translations(tmp_path):
+    dest = tmp_path / "root"
+    run(INSTALL, "--destdir", str(dest))
+    catalog = dest / "usr/share/locale/pt/LC_MESSAGES/big-screen-monitor-display.mo"
+    catalog.parent.mkdir(parents=True, exist_ok=True)
+    catalog.write_bytes(b"compiled by the previous install")
+    with open(dest / MANIFEST, "a") as handle:
+        handle.write("/usr/share/locale/pt/LC_MESSAGES/big-screen-monitor-display.mo\n")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for folder in os.environ["PATH"].split(":"):
+        for program in (os.listdir(folder) if os.path.isdir(folder) else ()):
+            if program != "msgfmt" and not (tools / program).is_symlink():
+                (tools / program).symlink_to(os.path.join(folder, program))
+    run(INSTALL, "--destdir", str(dest), env={"PATH": str(tools)})
+    assert catalog.exists()
+    run(UNINSTALL, "--destdir", str(dest))
+    assert not catalog.exists()
+
+
+@pytest.mark.parametrize("script", [INSTALL, UNINSTALL])
+@pytest.mark.parametrize("arguments", [["--destdir="], ["--destdir", ""], ["--destdir"]])
+def test_empty_staging_directory_is_refused(tmp_path, script, arguments):
+    # "id" answers an ordinary user and nothing else exists for the script: it could not touch the system.
+    tools = stubs(tmp_path / "bin", id="echo 1000")
+    for name in ("dirname", "sed", "head", "tr"):
+        (tools / name).symlink_to(shutil.which(name))
+    result = subprocess.run([shutil.which("bash"), script, *arguments], capture_output=True, text=True, timeout=30,
+                            check=False, env={"PATH": str(tools), "LC_ALL": "C"})
+    assert result.returncode != 0 and "--destdir needs a directory" in result.stderr
+
+
+def test_strict_umask_still_installs_readable_files(tmp_path):
+    dest = tmp_path / "root"
+    subprocess.run(["bash", "-c", 'umask 077; exec bash "$@"', "sh", INSTALL, "--destdir", str(dest)],
+                   check=True, capture_output=True, timeout=120)
+    installed = list((dest / "usr").rglob("*"))
+    assert installed and not [p for p in installed if not p.stat().st_mode & 0o004]
+
+
+def test_unverified_settings_copy_stops_the_upgrade(tmp_path):
+    """A full disk leaves a short copy: nothing may be replaced after it."""
+    dest = tmp_path / "root"
+    settings = dest / "etc/big-screen-monitor-display/settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"theme": "planet"}\n')
+    tools = stubs(tmp_path / "bin", cp=': > "${@: -1}"')
+    result = subprocess.run(["bash", INSTALL, "--destdir", str(dest)], capture_output=True, text=True, timeout=120,
+                            check=False, env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"))
+    assert result.returncode == 1 and "could not verify" in result.stderr
+    assert not (dest / "usr").exists() and settings.read_text() == '{"theme": "planet"}\n'
+
+
+def stubs(directory, **scripts):
+    directory.mkdir()
+    for name, body in scripts.items():
+        (directory / name).write_text(f"#!{shutil.which('bash')}\n{body}\n")
+        (directory / name).chmod(0o755)
+    return directory
+
+
+@pytest.mark.parametrize("script", [INSTALL, UNINSTALL])
+@pytest.mark.parametrize("manager,query", [("pacman", "-Qq"), ("rpm", "-q")])
+def test_files_of_a_package_are_refused(tmp_path, script, manager, query):
+    # Only these programs exist for the script, so it could change nothing even without the refusal.
+    tools = stubs(tmp_path / "bin", id="echo 0", **{manager: f'[ "$1" = {query} ]'})
+    for name in ("dirname", "sed", "head", "tr"):
+        (tools / name).symlink_to(shutil.which(name))
+    result = subprocess.run([shutil.which("bash"), script], capture_output=True, text=True, timeout=30, check=False,
+                            env={"PATH": str(tools), "LC_ALL": "C"})
+    assert result.returncode == 1
+    assert "package" in result.stderr and "ERROR" in result.stderr and "python3" not in result.stderr
+
+
+def loads_without_compiling(app_dir, shown):
+    """The bytecode Python would use for bsmd/settings.py is there, unchecked and with the final path."""
+    source = app_dir / "bsmd" / "settings.py"
+    with open(importlib.util.cache_from_source(str(source)), "rb") as handle:
+        data = handle.read()
+    assert data[:4] == importlib.util.MAGIC_NUMBER and data[4:8] == b"\x01\0\0\0"      # PEP 552: hash, unchecked
+    assert shown.encode() in data and str(app_dir).encode() not in data
+
+
+def test_bytecode_is_installed(tmp_path):
+    dest = tmp_path / "root"
+    run(INSTALL, "--destdir", str(dest))
+    loads_without_compiling(dest / "usr/share/big-screen-monitor-display",
+                            "/usr/share/big-screen-monitor-display/bsmd/settings.py")
+
+
+def test_package_holds_the_bytecode(tmp_path):
+    pkgdir = tmp_path / "pkg"
+    pkgdir.mkdir()
+    recipe = os.path.join(ROOT, "pkgbuild")
+    tools = stubs(tmp_path / "bin", msgfmt='while [ "$1" != -o ]; do shift; done; : > "$2"')
+    subprocess.run(["bash", "-ec", "source PKGBUILD; package"], cwd=recipe, check=True, capture_output=True,
+                   timeout=120, env=dict(os.environ, pkgdir=str(pkgdir), srcdir=str(tmp_path), startdir=recipe,
+                                         PATH=f"{tools}:{os.environ['PATH']}"))
+    loads_without_compiling(pkgdir / "usr/share/big-screen-monitor-display",
+                            "/usr/share/big-screen-monitor-display/bsmd/settings.py")
 
 
 @pytest.mark.parametrize("os_release,family,needles", [

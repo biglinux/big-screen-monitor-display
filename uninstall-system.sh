@@ -3,7 +3,9 @@
 #
 #   sudo ./uninstall-system.sh            files and service; settings are kept
 #   sudo ./uninstall-system.sh --purge    also /etc/big-screen-monitor-display
-#                                         (a copy is left in /var/backups first)
+#                                         (a copy is left in /var/backups first) and
+#                                         /var/lib/big-screen-monitor-display: paired
+#                                         phones, this computer's key for them, history
 #   ./uninstall-system.sh --destdir DIR   remove a staged install from DIR
 #
 # Files are taken from the install manifest, so nothing else is touched.
@@ -19,9 +21,9 @@ PURGE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --destdir) DESTDIR="${2:?--destdir needs a directory}"; shift ;;
-        --destdir=*) DESTDIR="${1#*=}" ;;
+        --destdir=*) DESTDIR="${1#*=}"; : "${DESTDIR:?--destdir needs a directory}" ;;
         --purge) PURGE=1 ;;
-        -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -37,6 +39,9 @@ else
     [ "$(id -u)" -eq 0 ] || die "run as root: sudo $0"
     if command -v pacman >/dev/null 2>&1 && pacman -Qq "$PKGNAME" >/dev/null 2>&1; then
         die "these files belong to the ${PKGNAME} package: remove it with pacman -R ${PKGNAME}"
+    fi
+    if command -v rpm >/dev/null 2>&1 && rpm -q "$PKGNAME" >/dev/null 2>&1; then
+        die "these files belong to the ${PKGNAME} RPM: remove it with your package manager"
     fi
 fi
 
@@ -107,6 +112,12 @@ if [ "$PURGE" = 1 ] && [ -d "${ROOT}/etc/${PKGNAME}" ]; then
     say "Settings removed (copy: ${backup#"$ROOT"})"
 else
     [ -d "${ROOT}/etc/${PKGNAME}" ] && say "Settings kept in /etc/${PKGNAME} (use --purge to remove them)"
+fi
+
+if [ "$PURGE" = 1 ]; then
+    # systemd keeps the state of a DynamicUser service in private/, behind a link.
+    rm -rf "${ROOT}/var/lib/private/${PKGNAME:?}" "${ROOT}/var/lib/${PKGNAME:?}"
+    say "State removed (/var/lib/${PKGNAME})"
 fi
 
 if [ -z "$DESTDIR" ]; then

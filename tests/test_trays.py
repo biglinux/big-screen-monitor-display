@@ -10,11 +10,12 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
 
-from bsmd import control, distro, settings
+from bsmd import control, distro, settings, statusfile
 from conftest import APP_DIR
 
 # ------------------------------------------------------------------ control layer
@@ -47,6 +48,38 @@ def test_save_settings_direct_when_bsm_config(tmp_path, monkeypatch):
     assert json.loads(path.read_text())["brightness"] == 100
 
 
+def test_save_changes_sends_them_with_a_whole_copy(tmp_path, monkeypatch):
+    """What a newer client sends: the change for the installed helper, and the file as
+    it is with the change applied for one that does not know "changes"."""
+    path = tmp_path / "etc" / "settings.json"
+    settings.save({"theme": "planet", "brightness": 25}, str(path))
+    monkeypatch.delenv("BSM_CONFIG", raising=False)
+    monkeypatch.setattr(settings, "SYSTEM_CONFIG", str(path))
+    monkeypatch.setattr(control.os, "access", lambda *_args: False)
+    sent = []
+    monkeypatch.setattr(control, "run_helper", lambda args, payload, helper=None: sent.append(
+        (args, json.loads(payload))) or (True, ""))
+    before = settings.defaults()
+    assert control.save_changes(before, control.set_display(before, "usb-1", "theme", "kojiro"))[0]
+    assert control.save_changes(before, before) == (True, "") and len(sent) == 1
+    args, payload = sent[0]
+    assert args == ["apply-settings"]
+    assert payload.pop("changes") == {"displays": {"usb-1": {"theme": "kojiro"}}}
+    assert (payload["theme"], payload["brightness"]) == ("planet", 25)
+    assert payload["displays"] == {"usb-1": {"theme": "kojiro"}}
+    shown = dict(before, brightness=33)
+    assert control.save_changes(before, shown, over_damage=True)[0]
+    assert sent[1][1] == dict(shown, changes={"brightness": 33}, over_damage=True)
+
+
+def test_runtime_files_never_use_a_shared_directory(tmp_path, monkeypatch):
+    """A name in /tmp can be created first by another user, who would then command the service."""
+    for name in ("RUNTIME_DIRECTORY", "STATE_DIRECTORY", "XDG_RUNTIME_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert statusfile.runtime_dir().startswith(str(tmp_path) + os.sep)
+
+
 def test_status_states(tmp_path, monkeypatch):
     status = tmp_path / "status.json"
     assert control.read_status(str(tmp_path / "missing.json")).state == "missing"
@@ -60,7 +93,6 @@ def test_status_states(tmp_path, monkeypatch):
 
 def test_status_prefers_the_run_that_drives_displays(tmp_path, monkeypatch):
     """System service (no display) and a manual run (one display) both fresh: no flipping."""
-    from bsmd import statusfile
     monkeypatch.delenv("BSM_STATUS", raising=False)
     system = tmp_path / "system.json"
     monkeypatch.setattr(statusfile, "SYSTEM_STATUS", str(system))
@@ -84,7 +116,7 @@ def test_display_kinds():
 
 
 def test_runtime_reexports_light_status_module():
-    from bsmd import runtime, statusfile
+    from bsmd import runtime
     assert runtime.find_status_file is statusfile.find_status_file
     assert runtime.SYSTEM_STATUS == statusfile.SYSTEM_STATUS
 
@@ -254,6 +286,13 @@ def cooler(profile="deepcool_ak", alarm=False, temp=51.0, display_id="usb-1-3"):
             "capabilities": {"output": "segment"}, "device": {"model": "AK620 DIGITAL"}, "settings": {},
             "metrics": {"family": profile, "fields": {"temp": temp, "usage": 12.0}, "main": "temp",
                         "alarm": alarm, "fahrenheit": False, "missing": [], "updated": time.time()}}
+
+
+@pytest.fixture
+def socket_dir():
+    """A short path: a Unix socket's address holds 108 bytes, and pytest's directory may be longer."""
+    with tempfile.TemporaryDirectory(prefix="bsm-", dir="/tmp") as path:
+        yield path
 
 
 @pytest.fixture
@@ -478,16 +517,16 @@ def test_rapid_changes_never_lose_the_newest_value(qt_env, monkeypatch):
     qt_env.status([cooler()])
     qt_env.settings()
     tray = make(qt_env, DeepCoolTray)
-    real = base.control.save_settings
+    real = base.control.save_changes
     calls = []
 
-    def slow_first(values, helper=None):
-        calls.append(values)
+    def slow_first(before, after, helper=None, over_damage=False):
+        calls.append(after)
         if len(calls) == 1:
             time.sleep(0.4)
-        return real(values, helper)
+        return real(before, after, helper, over_damage)
 
-    monkeypatch.setattr(base.control, "save_settings", slow_first)
+    monkeypatch.setattr(base.control, "save_changes", slow_first)
     tray.set_mode("usage")
     tray.set_unit("f")
     tray.set_alarm(75)
@@ -495,6 +534,29 @@ def test_rapid_changes_never_lose_the_newest_value(qt_env, monkeypatch):
     assert len(calls) == 2                                  # the two later changes were merged into one write
     assert qt_env.saved()["displays"]["usb-1-3"] == {"dc_preset": "custom", "dc_main": "usage",
                                                      "dc_temp_unit": "f", "dc_alarm_temp": 75}
+
+
+def test_tray_keeps_what_another_program_saved(qt_env, monkeypatch):
+    """The window saves while the tray waits for a password, holding its older copy."""
+    from deepcooltray.app import DeepCoolTray
+    from traykit import base
+    qt_env.status([cooler()])
+    qt_env.settings(brightness=70)
+    tray = make(qt_env, DeepCoolTray)
+    real = base.control.save_changes
+
+    def window_saves_first(before, after, helper=None, over_damage=False):
+        settings.update({"brightness": 25, "displays": {"usb-1-3": {"name": "Cooler"}}},
+                        str(qt_env.path / "settings.json"))
+        return real(before, after, helper, over_damage)
+
+    monkeypatch.setattr(base.control, "save_changes", window_saves_first)
+    tray.set_unit("f")
+    qt_env.wait(tray, 5)
+    data = qt_env.saved()
+    assert data["brightness"] == 25
+    assert data["displays"]["usb-1-3"] == {"name": "Cooler", "dc_temp_unit": "f"}
+    assert tray.values["brightness"] == 25                  # and the tray shows it
 
 
 def test_failed_save_shows_the_saved_value_again(qt_env, monkeypatch):
@@ -506,13 +568,77 @@ def test_failed_save_shows_the_saved_value_again(qt_env, monkeypatch):
     tray = make(qt_env, ScreenTray)
     seen = []
     tray.notify = lambda title, message, error=False: seen.append((title, message))
-    monkeypatch.setattr(base.control, "save_settings",
-                        lambda values, helper=None: (False, "[Errno 2] No such file or directory: 'pkexec'"))
+    monkeypatch.setattr(base.control, "save_changes",
+                        lambda *_args, **_options: (False, "[Errno 2] No such file or directory: 'pkexec'"))
     tray.choose_theme("planet")
     assert tray.window.cards["planet"].isChecked()          # optimistic while saving
     qt_env.wait(tray)
     assert tray.window.cards["gkrellm"].isChecked() and not tray.window.cards["planet"].isChecked()
     assert seen and seen[0][0] == "Could not save the settings"
+
+
+def tray_classes():
+    pytest.importorskip("traykit.qt")
+    from deepcooltray.app import DeepCoolTray
+    from screentray.app import ScreenTray
+    return ScreenTray, DeepCoolTray
+
+
+def test_unreadable_settings_are_not_taken_for_saved_ones(qt_env, monkeypatch):
+    path = qt_env.path / "settings.json"
+    real_open = open
+
+    def open_as_the_person(file, *args, **kwargs):       # the tests may run as root, which opens any file
+        if file == str(path) and not os.stat(path).st_mode & 0o777:
+            raise PermissionError(13, "refused by the test", file)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(settings, "open", open_as_the_person, raising=False)
+    qt_env.status([SCREEN, cooler()])
+    for tray_class in tray_classes():
+        qt_env.settings(theme="planet", brightness=25)
+        path.chmod(0)
+        tray = make(qt_env, tray_class)
+        seen = []
+        tray.notify = lambda title, message, error=False, seen=seen: seen.append((title, error))
+        tray.poll()
+        tray.poll()
+        assert seen == [("The settings file could not be read", True)]       # said once, not at every check
+        answers = []
+        tray.save(dict(tray.values, theme="standard"), lambda ok, message, answers=answers: answers.append(ok))
+        qt_env.wait(tray)
+        assert answers == [False] and len(seen) == 2
+        path.chmod(0o644)
+        assert qt_env.saved()["theme"] == "planet"
+        tray.poll()
+        assert (tray.values["theme"], tray.values["brightness"]) == ("planet", 25)
+        tray.save(dict(tray.values, theme="standard"))
+        qt_env.wait(tray)
+        assert (qt_env.saved()["theme"], qt_env.saved()["brightness"]) == ("standard", 25)
+        path.chmod(0)
+        tray.poll()
+        assert tray.values["brightness"] == 25                    # what was read before stays
+        path.chmod(0o644)
+
+
+@pytest.mark.parametrize("good_copy", [True, False])
+def test_choice_over_a_damaged_file_is_written_as_shown(qt_env, good_copy):
+    path = qt_env.path / "settings.json"
+    backup = qt_env.path / "settings.json.bak"
+    qt_env.status([SCREEN, cooler()])
+    for tray_class in tray_classes():
+        backup.unlink(missing_ok=True)
+        if good_copy:
+            qt_env.settings(theme="planet", brightness=25)
+            qt_env.settings(theme="planet", brightness=25)
+        path.write_text("{damaged")
+        tray = make(qt_env, tray_class)
+        assert tray.values["theme"] == ("planet" if good_copy else "standard")
+        tray.save(dict(tray.values, theme="standard"))
+        shown = tray.values
+        qt_env.wait(tray)
+        assert qt_env.saved()["theme"] == "standard"
+        assert settings.read_file(str(path))[0] == shown == tray.values
 
 
 @pytest.mark.parametrize("width", [360, 500, 800])
@@ -541,11 +667,11 @@ def test_windows_never_overflow_horizontally(qt_env, width):
 # ------------------------------------------------------------------ configuration window integration
 
 
-def test_session_socket_show_and_quit(qt_env, monkeypatch):
+def test_session_socket_show_and_quit(qt_env, monkeypatch, socket_dir):
     """The GTK window talks to a running tray app through its socket (no Qt there)."""
     from screentray.app import ScreenTray
     from traykit import base, session
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(qt_env.path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
     qt_env.status([SCREEN])
     qt_env.settings()
     tray = make(qt_env, ScreenTray)
@@ -615,12 +741,12 @@ def test_kinds_present():
     assert session.kinds_present(None) == set()
 
 
-def test_session_commands_are_never_lost(qt_env, monkeypatch):
+def test_session_commands_are_never_lost(qt_env, monkeypatch, socket_dir):
     """Short clients (connect, write, close), servers created and dropped in a row:
     every command arrives and nothing aborts (PyQt6 aborts on an exception in a slot)."""
     import gc
     from traykit import base, session
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(qt_env.path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
     for _round in range(40):
         calls = []
         server = base.listen("bsm-test-commands", lambda c=calls: c.append("show"),
@@ -636,12 +762,12 @@ def test_session_commands_are_never_lost(qt_env, monkeypatch):
         gc.collect()
 
 
-def test_session_split_commands_are_kept(qt_env, monkeypatch):
+def test_session_split_commands_are_kept(qt_env, monkeypatch, socket_dir):
     """A command split across reads ("qu" + "it") still runs; the hang-up ends the last word."""
     import socket as sockets
     from screentray.app import ScreenTray
     from traykit import base, session
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(qt_env.path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
     qt_env.status([SCREEN])
     qt_env.settings()
     tray = make(qt_env, ScreenTray)

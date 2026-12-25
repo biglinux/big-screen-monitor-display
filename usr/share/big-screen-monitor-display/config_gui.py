@@ -7,8 +7,10 @@ push detail pages). Sections are built the first time they are shown.
 
 Editing model: every control edits ``self.values`` (a copy of the settings);
 previews follow at once; a bar at the bottom shows pending changes, and
-"Apply" saves them through the polkit helper (validated, atomic). The
-service reloads the file within a second, so nothing restarts.
+"Apply" sends only them to the polkit helper, which merges them into the file
+(validated, atomic): the tray apps write the same file. A file changed by
+another program is read again, keeping the pending changes. The service
+reloads the file within a second, so nothing restarts.
 """
 
 import copy
@@ -83,8 +85,13 @@ def run_helper(args, payload=None, timeout=120):
 
 
 def save_settings(values):
-    """Persist settings: directly when writable (development), else via helper."""
+    """Replace every setting: directly when writable (development), else via helper."""
     return control.save_settings(values, helper=HELPER)
+
+
+def save_changes(before, after, over_damage=False):
+    """Write only what ``after`` changes in ``before``."""
+    return control.save_changes(before, after, helper=HELPER, over_damage=over_damage)
 
 
 def play_success_sound():
@@ -240,7 +247,11 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.set_size_request(360, 480)
         ui.load_css()
         apply_style(load_gui_settings().get("style", "system"))
-        self.saved = settings.load()
+        self._replace_all = False        # defaults restored: Apply writes the whole file
+        self.saved = None
+        self.damage_banner = Adw.Banner(use_markup=False)      # it shows an error of the system
+        self.damage_banner.connect("button-clicked", lambda *_: self._repair())
+        self._read_saved()
         self.values = copy.deepcopy(self.saved)
         self.status = runtime.read_status()
         self.service_fresh = self._status_fresh()
@@ -270,6 +281,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.content_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120,
                                        hhomogeneous=False, vhomogeneous=False)
         content = Adw.ToolbarView(content=self.content_stack)
+        content.add_bottom_bar(self.damage_banner)
         content.add_bottom_bar(self._pending_bar())
         self.content_page = Adw.NavigationPage(child=content, title=_("Home"))
         self.split = Adw.NavigationSplitView(sidebar=self._build_sidebar(), content=self.content_page,
@@ -927,9 +939,11 @@ class ConfigWindow(Adw.ApplicationWindow):
                 widget.set_selected(index)
 
     def _refresh_dirty(self):
-        dirty = {k for k in self.values if self.values[k] != self.saved.get(k)}
+        dirty = settings.changes(self.saved, self.values)
+        if not dirty:
+            self._replace_all = False
         applying = self.apply_spinner.get_visible()
-        self.apply_button.set_sensitive(bool(dirty) and not applying)
+        self.apply_button.set_sensitive(bool(dirty) and not applying and not self._unreadable)
         self.revert_button.set_sensitive(bool(dirty) and not applying)
         self.changes_label.set_label(_("Unsaved changes ({count})").format(count=len(dirty)) if dirty else
                                      (_("Applying…") if applying else ""))
@@ -949,14 +963,64 @@ class ConfigWindow(Adw.ApplicationWindow):
             return device["width"], device["height"]
         return PREVIEW_SIZES.get(self.values.get("size"), (480, 320))
 
-    def _reload_widgets(self):
+    def _read_saved(self):
+        stamp = settings.file_stamp(settings.config_path())
+        saved, _problems, error = settings.read_file_checked(settings.config_path())
+        self._unreadable = error if isinstance(error, OSError) else None
+        self._damaged = error is not None and self._unreadable is None
+        self._saved_stamp = settings.READ_AGAIN if self._unreadable else stamp
+        if self.saved is None or self._unreadable is None:
+            self.saved = saved
+        self._good_copy = settings.read_backup() if self._damaged else None
+        if isinstance(self._unreadable, PermissionError):
+            self.damage_banner.set_title(_("This account may not read the settings file, so changes cannot be "
+                                           "saved. Repair Permissions allows it again."))
+            self.damage_banner.set_button_label(_("Repair Permissions"))
+        elif self._unreadable:
+            self.damage_banner.set_title(_("The settings file could not be read, so changes cannot be saved: "
+                                           "{error}. The window keeps trying. If this message stays, check the "
+                                           "disk.").format(error=self._unreadable.strerror))
+            self.damage_banner.set_button_label(None)
+        elif self._damaged:
+            self.damage_banner.set_title(_("The settings file is damaged and could not be read, so the "
+                                           "options show the default values. The damaged file is kept."))
+            self.damage_banner.set_button_label(_("Restore the Last Good Copy") if self._good_copy
+                                                else _("Use the Default Values"))
+        self.damage_banner.set_revealed(error is not None)
+
+    def _reread(self, before):
+        """Take the file as it is now and keep what was edited here since ``before``."""
+        shown, pending = self.values, settings.changes(before, self.values)
+        self._read_saved()
+        if not self._replace_all:
+            self.values = settings.patched(self.saved, pending)
+        changed = settings.changes(shown, self.values)
+        if changed:
+            self._reload_widgets(kojiro="kojiro" in changed or any(
+                "kojiro" in entry for entry in changed.get("displays", {}).values()))
+        else:
+            self._refresh_dirty()
+
+    def _repair(self):
+        """Replace the damaged file with the last good copy (else the defaults), or
+        make an unreadable one readable."""
+        if self._unreadable:
+            self._helper_action(["migrate"], _("Permissions repaired."))
+            return
+        pending = settings.changes(self.saved, self.values)
+        self.saved = self._good_copy or settings.defaults()
+        self.values = settings.patched(self.saved, pending)
+        self._reload_widgets()
+        self._apply()
+
+    def _reload_widgets(self, kojiro=True):
         self._loading = True
         for key, entries in self._widgets.items():
             for widget, extra in entries:
                 self._set_widget(widget, extra, self.values.get(key))
         self._loading = False
         self.displays_page.refresh(force=True)
-        if hasattr(self, "kojiro_page"):
+        if kojiro and hasattr(self, "kojiro_page"):
             self.kojiro_page.reload()
         if hasattr(self, "media_page"):
             self.media_page.sync_skin()
@@ -964,6 +1028,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self._refresh_dirty()
 
     def _revert(self):
+        self._replace_all = False
         self.values = copy.deepcopy(self.saved)
         self._reload_widgets()
         self.toast(_("Changes discarded."))
@@ -982,29 +1047,33 @@ class ConfigWindow(Adw.ApplicationWindow):
 
     def _restore(self):
         self.values = settings.defaults()
+        self._replace_all = True
         self._reload_widgets()
         self.toast(_("Defaults loaded. Press Apply to use them."))
 
     def _apply(self):
-        values = copy.deepcopy(self.values)
+        if self._unreadable:
+            self._error(_("Could not apply the settings"), self.damage_banner.get_title())
+            return False
+        before, values, damaged = self.saved, copy.deepcopy(self.values), self._damaged
+        restored, self._replace_all = self._replace_all, False
         self.apply_spinner.set_visible(True)
         self._refresh_dirty()
 
         def worker():
-            ok, message = save_settings(values)
-            GLib.idle_add(self._applied, ok, message, values)
+            ok, message = save_settings(values) if restored else save_changes(before, values, damaged)
+            GLib.idle_add(self._applied, ok, message, values, restored)
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _applied(self, ok, message, values):
+    def _applied(self, ok, message, values, restored):
         self.apply_spinner.set_visible(False)
         if ok:
             theme_changed = values.get("theme") != self.saved.get("theme")
-            self.saved = values
-            self._refresh_dirty()
-            self._update_sound_agent(values)
-            self._update_media_agent(values)
+            self._reread(values)
+            self._update_sound_agent(self.saved)
+            self._update_media_agent(self.saved)
             toast = Adw.Toast(title=_("Settings applied. The display updates in a moment."), timeout=4)
             if theme_changed and values.get("theme") in ("kojiro", "big_media_player", "brother_away"):
                 target = values["theme"]
@@ -1016,6 +1085,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             if values.get("ui_sound_feedback"):
                 play_success_sound()
         else:
+            self._replace_all = self._replace_all or restored
             self._refresh_dirty()
             self._error(_("Could not apply the settings"), message)
         return False
@@ -1089,13 +1159,16 @@ class ConfigWindow(Adw.ApplicationWindow):
     def _status_fresh(self):
         path = runtime.find_status_file()
         try:
-            return self.status is not None and path is not None and time.time() - os.path.getmtime(path) < 15
+            return self.status is not None and path is not None and \
+                time.time() - os.path.getmtime(path) < control.STATUS_STALE_AFTER
         except OSError:
             return False
 
     def _refresh_status(self):
         if self._closed:
             return False
+        if settings.file_stamp(settings.config_path()) != self._saved_stamp and not self.apply_spinner.get_visible():
+            self._reread(self.saved)
         self.status = runtime.read_status()
         self.service_fresh = self._status_fresh()
         self.displays_page.refresh()

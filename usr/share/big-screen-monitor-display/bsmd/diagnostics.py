@@ -11,7 +11,7 @@ import stat
 import subprocess
 import time
 
-from . import SERVICE_NAME, runtime, settings
+from . import SERVICE_NAME, control, runtime, settings
 from .displays import discovery
 from .i18n import _, ngettext
 
@@ -39,7 +39,9 @@ def find_usb_devices(sysfs=discovery.SYSFS):
                       "display_id": candidate.id, "confidence": candidate.confidence,
                       "sysfs": os.path.join(sysfs, device.path),
                       "node": f"/dev/bus/usb/{device.bus:03d}/{device.address:03d}" if device.bus else None,
-                      "tty": candidate.port, "asleep": candidate.asleep})
+                      "tty": candidate.port, "asleep": candidate.asleep,
+                      # udev grants a HID panel through its hidraw node only
+                      "hidraw": device.hidraws[0] if best.profile.transport == "hid" and device.hidraws else None})
     return found
 
 
@@ -75,7 +77,7 @@ def run_checks(status_file=None):
                          names or _("No supported display found. Check the cable and try another USB port."),
                          fix=None))
     for device in devices:
-        node = device["tty"] or device["node"]
+        node = device["hidraw"] or device["tty"] or device["node"]
         if not node:
             continue
         access, error = _node_access(node)
@@ -104,10 +106,10 @@ def run_checks(status_file=None):
     path = settings.config_path()
     _values, problems = settings.read_file(path)
     exists = os.path.exists(path)
-    legacy = settings.find_legacy_files(home_glob=os.path.expanduser("~"), root_home="/nonexistent")
-    if not exists and legacy:
+    legacy = settings.legacy_path(os.path.expanduser("~"))
+    if not exists and os.path.isfile(legacy):
         checks.append(_check("settings", _("Settings file"), False,
-                             _("Old per-user settings found in {path}; they can be imported.").format(path=legacy[0]),
+                             _("Old per-user settings found in {path}; they can be imported.").format(path=legacy),
                              severity="warning", fix="migrate"))
     else:
         checks.append(_check("settings", _("Settings file"), not problems,
@@ -120,7 +122,7 @@ def run_checks(status_file=None):
                              _("The service has not published a health report."), fix="restart"))
     else:
         age = time.time() - os.path.getmtime(status_file or runtime.find_status_file())
-        fresh = age < 15
+        fresh = age < control.STATUS_STALE_AFTER
         checks.append(_check("status", _("Service health report"), fresh,
                              _("Updated {age:.0f}s ago, state: {state}").format(age=age, state=status.get("state")),
                              fix="restart"))
@@ -160,7 +162,7 @@ def describe_state(status):
         "recovering": _("Reconnecting to the display..."),
         "disconnected": _("Display not found; waiting for it to be connected."),
         "retrying": _("Connection failed; retrying with increasing intervals."),
-        "failed": _("The display does not respond. The service will be restarted automatically."),
+        "failed": _("The display does not respond. A new attempt is made every minute."),
         "starting": _("Starting..."),
         "stopped": _("Service stopped."),
     }

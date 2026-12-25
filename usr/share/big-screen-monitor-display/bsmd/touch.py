@@ -244,7 +244,11 @@ class Thumbnailer:
             try:
                 key, work = self.jobs.get(timeout=30)
             except queue.Empty:
-                return
+                with self.lock:         # get() queues under it: no job may arrive while leaving
+                    if self.jobs.empty():
+                        self.thread = None
+                        return
+                continue
             try:
                 image = work()
             except Exception:  # noqa: BLE001 - a theme failing in a preview must not matter

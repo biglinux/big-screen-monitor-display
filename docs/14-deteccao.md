@@ -4,8 +4,9 @@
 
 1. **Somente leitura.** A descoberta lê `/sys/bus/usb/devices` (VID, PID,
    número de série, fabricante, produto, barramento/endereço, ttys). Nenhum
-   dispositivo é aberto e nada é escrito. Roda a cada 2 s no serviço
-   (hot-plug) e na interface, como usuário comum.
+   dispositivo é aberto e nada é escrito. O serviço varre quando o udev
+   anuncia um dispositivo USB (hot-plug) e, por garantia, a cada 10 s; sem os
+   anúncios do udev, a cada 2 s. A interface também varre, como usuário comum.
 2. **Nada de sondagem experimental.** Um dispositivo desconhecido nunca
    recebe comandos para "ver se responde". O handshake só acontece em
    `open()`, e só para a família que os identificadores apontam (ou que o

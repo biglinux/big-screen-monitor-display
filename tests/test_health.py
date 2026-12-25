@@ -76,3 +76,17 @@ def test_incident_log_is_bounded_on_disk(tmp_path):
     assert json.loads(lines[-1])["message"] == "n54"
     reloaded = health.IncidentLog(path, maxlen=10)
     assert reloaded.recent(1)[0]["message"] == "n54"
+
+
+def test_backoff_survives_days_of_attempts():
+    """A display that is plugged in but never answers is retried for as long as it stays there."""
+    backoff = health.Backoff(base=1.0, cap=30.0, jitter=0)
+    assert [backoff.next_delay() for _ in range(3000)][-1] == 30
+
+
+def test_incident_log_with_a_cut_write_still_loads(tmp_path):
+    path = tmp_path / "incidents.jsonl"
+    good = json.dumps({"kind": "x", "severity": "info", "message": "ação"}, ensure_ascii=False).encode()
+    path.write_bytes(good + b"\nnull\n[1]\n" + good[:good.index(b"\xc3") + 1])
+    log = health.IncidentLog(str(path))
+    assert [entry["message"] for entry in log.recent()] == ["ação"]

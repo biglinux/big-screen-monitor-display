@@ -68,11 +68,12 @@ class Backoff:
 
     def __init__(self, base=1.0, factor=2.0, cap=30.0, jitter=0.2, rng=None):
         self.base, self.factor, self.cap, self.jitter = base, factor, cap, jitter
-        self.attempt = 0
         self._rng = rng or random.Random()
+        self.reset()
 
     def next_delay(self):
-        delay = min(self.cap, self.base * (self.factor ** self.attempt))
+        delay = self._delay
+        self._delay = min(self.cap, delay * self.factor)
         self.attempt += 1
         if self.jitter:
             delay *= 1 + self._rng.uniform(-self.jitter, self.jitter)
@@ -80,6 +81,7 @@ class Backoff:
 
     def reset(self):
         self.attempt = 0
+        self._delay = min(self.cap, self.base)
 
 
 class Heartbeat:
@@ -171,7 +173,8 @@ class IncidentLog:
 
     def _load(self):
         try:
-            with open(self.path, "r", encoding="utf-8") as handle:
+            # replace: a write cut by a full disk leaves half a character
+            with open(self.path, "r", encoding="utf-8", errors="replace") as handle:
                 lines = handle.readlines()
         except OSError:
             self._file_lines = 0
@@ -179,9 +182,11 @@ class IncidentLog:
         self._file_lines = len(lines)
         for line in lines[-self.items.maxlen:]:
             try:
-                self.items.append(json.loads(line))
+                entry = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(entry, dict):
+                self.items.append(entry)
 
     def record(self, kind, severity, message, **fields):
         entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "kind": kind,

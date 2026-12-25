@@ -29,7 +29,8 @@ faltava, porque o driver proprietário não registra hwmon.
 - **Custo:** `nvidia-smi` a cada segundo cria um processo (~30 ms). A NVML em
   processo leva microssegundos por chamada.
 - **Sem dependência nova:** a `libnvidia-ml.so.1` vem com o driver. Sem ela (AMD,
-  Intel, nouveau) o módulo nem é carregado, e uma falha é tentada uma vez só.
+  Intel, nouveau) o módulo nem é carregado, e uma falha só é tentada de novo depois de 1 min.
+  Uma placa suspensa (`power/runtime_status`) não é lida: a leitura a acordaria.
 - **Sandbox:** o serviço tem `DevicePolicy=closed`. Foram liberados só os grupos
   `char-nvidia-frontend` e `char-nvidia` (major 195: `/dev/nvidiactl` e
   `/dev/nvidiaN`). Em máquinas sem NVIDIA o systemd ignora os grupos (verificado
@@ -45,7 +46,7 @@ honesto do que abrir o sandbox para isso.
 ## Testes (`tests/test_gpu.py`)
 
 - NVML com uma biblioteca falsa que grava pelos `byref()`: leitura completa, placa
-  inexistente, biblioteca ausente e driver não carregado (tentado uma vez só);
+  inexistente, biblioteca ausente e driver não carregado (tentado de novo só depois de 1 min);
   layout das estruturas C.
 - `find_gpus` num sysfs falso com AMD, NVIDIA e Intel (fabricante e slot PCI).
 - AMD com `gpu_busy_percent`, NVIDIA com e sem NVML, Intel i915 e xe.

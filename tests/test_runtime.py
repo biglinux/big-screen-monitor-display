@@ -1,11 +1,14 @@
 """End-to-end pipeline tests against the simulated panel with fault injection."""
 
+import dataclasses
+import signal
 import threading
 import time
 
 import pytest
 
 from bsmd import drivers, health, runtime, settings
+from bsmd.displays.base import DisplayError
 
 
 class FakeNotifier:
@@ -135,15 +138,84 @@ def test_hung_transfer_stops_watchdog_pings(env):
     start, _config = env
     app, panel, _ = start()
     assert wait_for(lambda: panel.frames >= 1)
+    during_stall, ping = [], app.notifier.watchdog
+    app.notifier.watchdog = lambda: (during_stall.append(app.stalled_since), ping())
     panel.faults = [("hang", 2.5)]
     app.request("invalidate")   # force a non-empty transfer
     assert wait_for(lambda: app.stall_reported, timeout=6)
     pings = app.notifier.pings
-    time.sleep(0.5)
-    assert app.notifier.pings == pings       # no fake heartbeat while stuck
     assert "pipeline_stalled" in kinds(app)
-    assert wait_for(lambda: not app.stall_reported, timeout=6)  # resumes after the hang
-    assert app.notifier.pings > pings
+    assert wait_for(lambda: not app.stall_reported and app.notifier.pings > pings, timeout=6)  # resumes after
+    assert not any(during_stall)             # no fake heartbeat while stuck
+
+
+def pings_stop(app):
+    """True once supervision goes on without watchdog pings."""
+    if not wait_for(lambda: app.stall_reported, timeout=6):
+        return False
+    pings = app.notifier.pings
+    time.sleep(0.5)
+    return app.notifier.pings == pings
+
+
+@pytest.mark.parametrize("loop", ["_render_loop", "_transport_loop"])
+def test_crashed_thread_stops_watchdog_pings(env, monkeypatch, loop):
+    monkeypatch.setattr(runtime.DisplaySession, loop, lambda self: 1 / 0)
+    start, _config = env
+    app, _panel, _ = start()
+    assert pings_stop(app)
+    assert "thread_crash" in kinds(app)
+
+
+def test_stuck_sensor_read_stops_watchdog_pings(env, monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(runtime.telemetry.Collector, "sample_once", lambda self, now=None: release.wait(20))
+    start, _config = env
+    app, _panel, _ = start(OP_TIMEOUT=dict(FastRuntime.OP_TIMEOUT, telemetry=0.3))
+    assert pings_stop(app)
+    release.set()
+    assert wait_for(lambda: not app.stall_reported)
+
+
+def test_display_lost_during_a_sensor_read_recovers(env):
+    """The read every 5 s may be the first to notice the unplugged cable."""
+    panel = drivers.SimulatedDisplay((320, 240))
+    panel.capabilities = dataclasses.replace(panel.capabilities, sensors=("temperature",))
+
+    def read_sensors():
+        if panel.opens == 1:
+            raise DisplayError(drivers.DISCONNECTED, "unplugged")
+        return (21.5,)
+
+    panel.read_sensors = read_sensors
+    start, _config = env
+    app, panel, _ = start(panel)
+    assert wait_for(lambda: panel.opens >= 2 and app.link.state == health.HEALTHY)
+    assert "thread_crash" not in kinds(app)
+
+
+@pytest.fixture
+def signals():
+    names = (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGHUP)
+    old = {signum: signal.getsignal(signum) for signum in names}
+    yield
+    for signum, handler in old.items():
+        signal.signal(signum, handler)
+
+
+def test_signals_never_take_a_lock_in_the_handler(env, signals):
+    """The interrupted code may hold the very lock the reload needs."""
+    start, _config = env
+    app, panel, result = start(SUPERVISE_EVERY=30.0)
+    assert wait_for(lambda: panel.frames >= 1)
+    reloads = []
+    app._apply_settings = lambda changed: reloads.append(changed)
+    app.install_signal_handlers()
+    with app.store._lock:
+        signal.raise_signal(signal.SIGHUP)              # returns: the work waits for the supervisor
+    assert wait_for(lambda: reloads, timeout=3)          # at once, not at the next supervision
+    signal.raise_signal(signal.SIGTERM)
+    assert wait_for(lambda: "code" in result, timeout=6)
 
 
 def test_persistent_failure_exits_for_systemd_restart(env):

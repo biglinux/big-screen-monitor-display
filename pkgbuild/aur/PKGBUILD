@@ -87,6 +87,9 @@ package() {
     # Never ship development caches
     find "${pkgdir}" \( -name "__pycache__" -o -name ".ruff_cache" -o -name ".pytest_cache" \) \
         -type d -prune -exec rm -rf {} +
+    # Nobody can write bytecode under /usr: without it every start compiles all modules again
+    python -I -m compileall -q --invalidation-mode unchecked-hash -s "${pkgdir}" -p / \
+        "${pkgdir}/usr/share/${_pkgname}"
 
     # Compiled translations (empty catalogs are skipped; a broken machine
     # translation is skipped too instead of failing the whole package)

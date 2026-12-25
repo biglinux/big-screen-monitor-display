@@ -51,7 +51,8 @@ display pode ter o seu em `displays.<id>.kojiro`.
   formas da tabela (nunca um caminho).
 - `migrate()` converte versões antigas (o campo `version` permite evoluir o formato).
 - Cada gravação guarda o arquivo anterior válido em `settings.json.bak`; um
-  arquivo corrompido nunca substitui um `.bak` bom.
+  arquivo corrompido nunca substitui um `.bak` bom: fica guardado como
+  `settings.json.damaged`.
 - Se alguém deixar o arquivo quebrado (edição manual, disco cheio), o serviço
   **mantém a última configuração válida** em vez de voltar aos padrões.
 
