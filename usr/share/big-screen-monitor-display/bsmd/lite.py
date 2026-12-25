@@ -125,8 +125,14 @@ def decode(line):
 
 # --- commands from the client -------------------------------------------------------
 
-def _volume(delta):
+def _volume(delta, run):
     if shutil.which("pactl"):
+        if delta > 0:               # pactl has no ceiling of its own
+            read = run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=3)
+            levels = [int(level) for level in re.findall(r"(\d+)%", read.stdout)]
+            if not levels:
+                raise ValueError("pactl did not tell the volume")
+            return ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{min(100, max(levels) + delta)}%"]
         return ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{delta:+d}%"]
     if shutil.which("wpctl"):
         return ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{abs(delta)}%{'+' if delta > 0 else '-'}"]
@@ -134,11 +140,11 @@ def _volume(delta):
 
 
 COMMANDS = {
-    "PLAY_PAUSE": lambda: ["playerctl", "play-pause"],
-    "NEXT": lambda: ["playerctl", "next"],
-    "PREV": lambda: ["playerctl", "previous"],
-    "VOL_UP": lambda: _volume(+5),
-    "VOL_DOWN": lambda: _volume(-5),
+    "PLAY_PAUSE": lambda _run: ["playerctl", "play-pause"],
+    "NEXT": lambda _run: ["playerctl", "next"],
+    "PREV": lambda _run: ["playerctl", "previous"],
+    "VOL_UP": lambda run: _volume(+5, run),
+    "VOL_DOWN": lambda run: _volume(-5, run),
 }
 
 
@@ -153,17 +159,19 @@ def handle_command(line, run=subprocess.run, log=print):
     if factory is None:
         log(f"[CMD] unknown action {action!r}")
         return None
-    argv = factory()
     log(f"[CMD] {action}")
-    if not argv:
-        log("[CMD] neither pactl nor wpctl found for the volume")
-        return action
     try:
+        argv = factory(run)
+        if not argv:
+            log("[CMD] neither pactl nor wpctl found for the volume")
+            return action
         run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     except FileNotFoundError as error:
         log(f"[CMD] tool not found: {error}")
-    except subprocess.TimeoutExpired:
-        log(f"[CMD] {argv[0]} did not answer")
+    except subprocess.TimeoutExpired as error:
+        log(f"[CMD] {error.cmd[0]} did not answer")
+    except ValueError as error:
+        log(f"[CMD] {error}")
     return action
 
 

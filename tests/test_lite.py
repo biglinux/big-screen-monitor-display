@@ -77,6 +77,29 @@ def test_commands_are_a_closed_list():
     assert len(calls) == 1
 
 
+def test_volume_up_stops_at_full(monkeypatch):
+    monkeypatch.setattr(lite.shutil, "which", lambda name: "/usr/bin/" + name)
+    for level, wanted in (("50%", "55%"), ("98%", "100%"), ("100%", "100%"), ("140%", "100%")):
+        calls = []
+
+        def run(argv, level=level, calls=calls, **kw):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=f"Volume: front-left: 1 / {level} / 0.00 dB\n")
+        assert lite.handle_command("CMD|VOL_UP", run=run, log=lambda *_: None) == "VOL_UP"
+        assert calls[-1] == ["pactl", "set-sink-volume", "@DEFAULT_SINK@", wanted]
+
+
+def test_volume_up_needs_the_current_level(monkeypatch):
+    monkeypatch.setattr(lite.shutil, "which", lambda name: "/usr/bin/" + name)
+    calls, said = [], []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 1, stdout="")
+    assert lite.handle_command("CMD|VOL_UP", run=run, log=said.append) == "VOL_UP"
+    assert [argv[1] for argv in calls] == ["get-sink-volume"] and "volume" in said[-1]
+
+
 def test_line_reader_splits_and_bounds_the_buffer():
     seen = []
     reader = bridge.LineReader(handle=seen.append)
