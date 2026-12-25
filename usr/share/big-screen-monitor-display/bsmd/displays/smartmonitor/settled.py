@@ -71,7 +71,8 @@ class Settled:
         held = self.held or {"card": None, "left": ()}
         cards = {_identity(gpu): gpu for gpu in gpus if gpu.get("path")}
         shown = cards.pop(held["card"] and held["card"]["id"], None)
-        best = max((gpu for name, gpu in cards.items() if name not in held["left"]), default=None,
+        left = held["left"] if shown else ()                 # without the shown one there are no turns to take
+        best = max((gpu for name, gpu in cards.items() if name not in left), default=None,
                    key=lambda gpu: (bool(gpu.get("usage_known")), gpu.get("mem_total_mb") or 0))
         if best is None or (shown and (shown.get("usage_known") or not best.get("usage_known"))):
             return shown
@@ -90,9 +91,10 @@ class Settled:
         if card is not None:
             found["card"] = {"id": _identity(card), "name": card.get("name", ""),
                              "mem_total_mb": card.get("mem_total_mb") or (0 if other else old["mem_total_mb"])}
+            found["left"] = [name for name in held["left"] if name != _identity(card)]
         if other and named is None and any(gpu.get("path") and old and _identity(gpu) == old["id"]
                                            for gpu in stats.get("gpus") or []):
-            found["left"] = [*held["left"], old["id"]]       # it slept: not taken again, or the two take turns
+            found["left"] = [*found["left"], old["id"]]       # it slept: not taken again, or the two take turns
         return found
 
     @staticmethod

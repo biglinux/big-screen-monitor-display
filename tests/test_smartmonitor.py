@@ -983,6 +983,25 @@ def test_the_card_of_the_picture_changes_only_for_a_measured_one(make_driver, st
     assert fields._gpu(drv.last_frame.stats)["name"] == "GPU b"
 
 
+def test_a_card_left_behind_returns_when_the_shown_one_is_removed(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _two(True, False), 0.1)
+    day[0] += settled.EVERY
+    _watch(drv, stats, day, _two(False, True), 0.1)
+    assert drv.settled.held["left"] == ["/a"] and drv.settled.held["card"]["id"] == "/b"
+    alone = _awake(0)
+    _watch(drv, stats, day, lambda t: alone, 0.2)
+    assert drv.settled.held["card"]["id"] == "/b"                      # one picture a day all the same
+    day[0] += settled.EVERY
+    _watch(drv, stats, day, lambda t: alone, 0.1)
+    assert fields._gpu(drv.last_frame.stats)["temp_value"] == 50.0
+    assert drv.settled.held["card"]["id"] == "/a" and drv.settled.held["left"] == []
+    day[0] += settled.EVERY
+    changed = drv.settled.changed
+    _watch(drv, stats, day, _two(True, True), 0.1)                     # the other is plugged in again
+    assert drv.settled.held["card"]["id"] == "/a" and drv.settled.changed == changed
+
+
 def test_the_card_kojiro_names_is_the_one_of_the_layout_drawn():
     def widgets(index):
         return [{"type": "clock"}, {"type": "gpu", "index": index}]
@@ -1057,7 +1076,8 @@ def test_no_telemetry_sends_two_pictures_in_a_day(stats, day, seed, named):
     shown = held.view(sample, named, day[0])
     assert not set(held.held["missing"]) - set(fields.missing(shown))
     assert fields.hardware(shown)["disk"] == round(computer.total)
-    others = [gpu for gpu in sample["gpus"] if gpu["usage_known"] and gpu["path"] not in held.held["left"]]
+    left = held.held["left"] if fields._gpu(shown)["path"] in [gpu["path"] for gpu in sample["gpus"]] else ()
+    others = [gpu for gpu in sample["gpus"] if gpu["usage_known"] and gpu["path"] not in left]
     assert fields._gpu(shown).get("usage_known") or not others or named is not None
 
 
