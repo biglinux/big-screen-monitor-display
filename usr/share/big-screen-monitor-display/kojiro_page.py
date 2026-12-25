@@ -1360,10 +1360,10 @@ class KojiroPage:
                                 "uses them."))
         cpu_temp = stats.get("cpu_temp_value")
         crit = stats.get("cpu_temp_crit")
-        sensors.add(Adw.ActionRow(title=_("CPU"), subtitle=f"{stats.get('cpu_model') or '?'} · "
-                                  f"{kdata.temperature_text(cpu_temp)}"
-                                  + (f" · {_('limit')} {crit:.0f}°C" if crit
-                                     else f" · {_('no hardware limit reported')}")))
+        sensors.add(ui.plain_row(_("CPU"), f"{stats.get('cpu_model') or '?'} · "
+                                 f"{kdata.temperature_text(cpu_temp)}"
+                                 + (f" · {_('limit')} {crit:.0f}°C" if crit
+                                    else f" · {_('no hardware limit reported')}")))
         for index, gpu in enumerate(stats.get("gpus") or []):
             if not gpu.get("path"):
                 continue
@@ -1371,13 +1371,13 @@ class KojiroPage:
             if gpu.get("mem_total_mb"):
                 parts.append(f"VRAM {kdata.size_text(gpu['mem_total_mb'])}")
             parts.append(_("video encode/decode: {v}").format(v=gpu.get("video_engine") or _("not reported")))
-            sensors.add(Adw.ActionRow(title=f"GPU {index}: {gpu.get('name')}", subtitle=" · ".join(parts)))
+            sensors.add(ui.plain_row(f"GPU {index}: {gpu.get('name')}", " · ".join(parts)))
         fans = telemetry.find_fans()
-        sensors.add(Adw.ActionRow(title=_("Fans"), subtitle=", ".join(f["id"] for f in fans) or _("none reported")))
+        sensors.add(ui.plain_row(_("Fans"), ", ".join(f["id"] for f in fans) or _("none reported")))
         disks = stats.get("disks") or {}
         for mount, entry in disks.items():
             if entry.get("available"):
-                sensors.add(Adw.ActionRow(title=_("Disk {m}").format(m=mount), subtitle=(
+                sensors.add(ui.plain_row(_("Disk {m}").format(m=mount), (
                     f"{entry.get('device') or '?'} · {entry['percent']:.0f}% · "
                     + (kdata.temperature_text(entry.get("temp")) if entry.get("temp") is not None
                        else _("no temperature sensor")))))

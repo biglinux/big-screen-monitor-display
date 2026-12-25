@@ -82,9 +82,17 @@ def set_pill(label, text, kind=None):
     label.set_tooltip_text(text)
 
 
+def plain_row(title, subtitle="", **properties):
+    """Row that shows text from outside (devices, players, files) as it is, never as markup."""
+    row = Adw.ActionRow(use_markup=False, **properties)
+    row.set_title(title)            # a property of the constructor would still be read as markup once
+    row.set_subtitle(subtitle)
+    return row
+
+
 def info_row(title, subtitle="—", lines=0):
-    """Read-only row; text from outside (devices, players, files) shows as it is, never as markup."""
-    row = Adw.ActionRow(use_markup=False, title=title, subtitle=subtitle, subtitle_selectable=True)
+    """Read-only :func:`plain_row` whose text can be copied."""
+    row = plain_row(title, subtitle, subtitle_selectable=True)
     row.add_css_class("property")
     if lines:
         row.set_subtitle_lines(lines)
@@ -109,23 +117,23 @@ def group_column(*groups):
 
 
 def set_busy(widget, busy):
-    """Hold a row or button back while what it started runs, with a spinner in it."""
+    """Hold a control back while what it started runs, with a spinner in a row or button."""
     if busy:
         widget.had_focus = widget.is_focus()
         widget.busy = Adw.Spinner()
         if isinstance(widget, Adw.ActionRow):
             widget.add_suffix(widget.busy)
-        else:
+        elif isinstance(widget, Gtk.Button):
             widget.idle_label = widget.get_label()
             content = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
             content.append(widget.busy)
             content.append(Gtk.Label(label=widget.idle_label))
             widget.set_child(content)
-    elif isinstance(widget, Adw.ActionRow):
-        widget.remove(widget.busy)
-        widget.busy = None
     else:
-        widget.set_label(widget.idle_label)
+        if isinstance(widget, Adw.ActionRow):
+            widget.remove(widget.busy)
+        elif isinstance(widget, Gtk.Button):
+            widget.set_label(widget.idle_label)
         widget.busy = None
     widget.set_sensitive(not busy)
     root = widget.get_root()

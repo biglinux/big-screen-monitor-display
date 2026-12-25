@@ -902,14 +902,15 @@ class ConfigWindow(Adw.ApplicationWindow):
         tools = self._group(_("Tools"))
         for title, subtitle, icon, callback in (
                 (_("Recover the display now"), _("Reconnects and redraws without restarting the service."),
-                 "view-refresh-symbolic", lambda *_: self._helper_action(["recover"], _("Recovery requested."))),
+                 "view-refresh-symbolic",
+                 lambda row: self._helper_action(["recover"], _("Recovery requested."), row)),
                 (_("Restart the service"), _("Use if the display stays frozen."), "system-reboot-symbolic",
-                 lambda *_: self._helper_action(["service", "restart"], _("Service restarted."))),
+                 lambda row: self._helper_action(["service", "restart"], _("Service restarted."), row)),
                 (_("Export diagnostics"), _("Saves a report to share when asking for help."),
-                 "document-save-symbolic", lambda *_: self._export()),
+                 "document-save-symbolic", self._export),
                 (_("Report a problem"), _("Copies the diagnostic report and opens the issue form. "
                                           "Review it before posting."),
-                 "dialog-question-symbolic", lambda *_: self._report_problem())):
+                 "dialog-question-symbolic", self._report_problem)):
             row = Adw.ActionRow(title=title, subtitle=subtitle, activatable=True)
             row.add_prefix(Gtk.Image.new_from_icon_name(icon))
             row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
@@ -1044,7 +1045,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         """Replace the damaged file with the last good copy (else the defaults), or
         make an unreadable one readable."""
         if self._unreadable:
-            self._helper_action(["migrate"], _("Permissions repaired."))
+            self._helper_action(["migrate"], _("Permissions repaired."), self.damage_banner)
             return
         pending = settings.changes(self.saved, self.values)
         self.saved = self._good_copy or settings.defaults()
@@ -1115,17 +1116,15 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._reread(values)
             self._update_sound_agent(self.saved)
             self._update_media_agent(self.saved)
-            toast = Adw.Toast(title=_("Settings applied. The display updates in a moment."), timeout=4)
-            if theme_changed and values.get("theme") in ("kojiro", "big_media_player", "brother_away"):
-                target = values["theme"]
-                toast.set_button_label(_("Customise"))
-                toast.connect("button-clicked", lambda *_: self.show_section(target))
-            self.toasts.add_toast(toast)
-            if message:
-                self.toast(_("Some values were corrected: {details}").format(details=message))
+            editor = values.get("theme") if theme_changed else None
+            self.toast(_("Settings applied. The display updates in a moment."),
+                       (_("Customise"), lambda: self.show_section(editor))
+                       if editor in ("kojiro", "big_media_player", "brother_away") else None)
             if values.get("ui_sound_feedback"):
                 play_success_sound()
-            if closing:
+            if message:
+                self._error(_("Some values were corrected"), message)
+            elif closing:
                 self.close()
         else:
             self._replace_all = self._replace_all or restored
@@ -1142,7 +1141,7 @@ class ConfigWindow(Adw.ApplicationWindow):
                 subprocess.Popen([sys.executable, main_py, "--sound-agent"], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as error:
-            self.toast(_("Could not configure the sound agent: {error}").format(error=error))
+            self._error(_("The sound agent did not start"), str(error))
 
     def _update_media_agent(self, values):
         """The session agent feeds the display; start it when a display uses the theme
@@ -1154,7 +1153,7 @@ class ConfigWindow(Adw.ApplicationWindow):
                 subprocess.Popen([sys.executable, main_py, "--media-agent"], start_new_session=True,
                                  stdout=subprocess.DEVNULL)
             except OSError as error:
-                self.toast(_("Could not start the media agent: {error}").format(error=error))
+                self._error(_("The media agent did not start"), str(error))
 
     def run_busy(self, work, done, widget=None):
         """Run ``work`` off the main loop and give what it returns to ``done``; ``widget``, the
@@ -1183,26 +1182,26 @@ class ConfigWindow(Adw.ApplicationWindow):
         if self._loading:
             return
         verb = "enable" if row.get_active() else "disable"
-        row.set_sensitive(False)
 
-        def worker():
-            ok, message = run_helper(["service", verb])
+        def done(ok, message):
+            if ok:
+                self.toast(_("The service will start with the computer.") if verb == "enable"
+                           else _("The service will no longer start with the computer."))
+            else:
+                self._loading = True
+                row.set_active(not row.get_active())
+                self._loading = False
+                self._error(_("Could not change the startup setting"), message)
+        self.run_busy(lambda: run_helper(["service", verb]), done, row)
 
-            def done():
-                row.set_sensitive(True)
-                if ok:
-                    self.toast(_("The service will start with the computer.") if verb == "enable"
-                               else _("The service will no longer start with the computer."))
-                else:
-                    self._loading = True
-                    row.set_active(not row.get_active())
-                    self._loading = False
-                    self._error(_("Could not change the startup setting"), message)
-            GLib.idle_add(done)
-        threading.Thread(target=worker, daemon=True).start()
-
-    def toast(self, text):
-        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+    def toast(self, text, action=None):
+        """A confirmation; ``action``: (label, callback) of its button. A failure goes to ``_error``."""
+        toast = Adw.Toast(use_markup=False, title=text, timeout=4)
+        if action is not None:
+            label, callback = action
+            toast.set_button_label(label)
+            toast.connect("button-clicked", lambda _t: callback())
+        self.toasts.add_toast(toast)
 
     def _error(self, heading, body):
         dialog = Adw.AlertDialog(heading=heading, body=body or _("Unknown error"))
@@ -1324,9 +1323,8 @@ class ConfigWindow(Adw.ApplicationWindow):
         for incident in list(reversed(incidents))[:12]:
             icon = {"info": "object-select-symbolic", "warning": "dialog-warning-symbolic"}.get(
                 incident.get("severity"), "dialog-error-symbolic")
-            row = Adw.ActionRow(title=GLib.markup_escape_text(incident.get("message", "")),
-                                subtitle=incident.get("time", "")[:19].replace("T", " "))
-            row.set_title_lines(2)
+            row = ui.plain_row(incident.get("message", ""), incident.get("time", "")[:19].replace("T", " "),
+                               title_lines=2)
             image = Gtk.Image.new_from_icon_name(icon)
             set_accessible_label(image, incident.get("severity", ""))
             row.add_prefix(image)
@@ -1355,9 +1353,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         for check in report["checks"]:
             icon = "object-select-symbolic" if check["ok"] else (
                 "dialog-error-symbolic" if check["severity"] == "error" else "dialog-warning-symbolic")
-            row = Adw.ActionRow(title=GLib.markup_escape_text(check["title"]),
-                                subtitle=GLib.markup_escape_text(check["detail"]))
-            row.set_subtitle_lines(3)
+            row = ui.plain_row(check["title"], check["detail"], subtitle_lines=3)
             image = Gtk.Image.new_from_icon_name(icon)
             set_accessible_label(image, _("OK") if check["ok"] else _("Problem"))
             row.add_prefix(image)
@@ -1368,7 +1364,7 @@ class ConfigWindow(Adw.ApplicationWindow):
                 args = {"restart": ["service", "restart"], "recover": ["recover"], "enable": ["service", "enable"],
                         "migrate": ["migrate"]}[fix]
                 button = Gtk.Button(label=labels[fix], valign=Gtk.Align.CENTER)
-                button.connect("clicked", lambda _b, a=args: self._helper_action(a, _("Done.")))
+                button.connect("clicked", lambda b, a=args: self._helper_action(a, _("Done."), b))
                 row.add_suffix(button)
             self.results_group.add(row)
             self._result_rows.append(row)
@@ -1393,40 +1389,41 @@ class ConfigWindow(Adw.ApplicationWindow):
             parts.append(str(error))
         return "\n".join(parts)
 
-    def _report_problem(self):
+    def _report_problem(self, row):
         """Copy a report (shorter journal: it is pasted into a web form) and open the issue chooser."""
-        def worker():
-            text = self._report_text(journal_lines=80)
-            GLib.idle_add(finish, f"```text\n{text}\n```")
-
-        def finish(text):
-            self.get_clipboard().set(text)
+        def done(text):
+            self.get_clipboard().set(f"```text\n{text}\n```")
             Gtk.UriLauncher.new(ISSUES_NEW_URL).launch(self, None, None, None)
             self.toast(_("Report copied. Paste it into the form."))
-            return False
-        threading.Thread(target=worker, daemon=True).start()
+        self.run_busy(lambda: (self._report_text(journal_lines=80),), done, row)
 
-    def _export(self):
+    def _export(self, row):
         dialog = Gtk.FileDialog(title=_("Export diagnostics"),
                                 initial_name=f"big-screen-monitor-{time.strftime('%Y%m%d-%H%M%S')}.txt")
-        dialog.save(self, None, self._export_finish)
+        dialog.save(self, None, self._export_finish, row)
 
-    def _export_finish(self, dialog, result):
+    def _export_finish(self, dialog, result, row):
         try:
             target = dialog.save_finish(result)
-        except GLib.Error:
+        except GLib.Error as error:
+            if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                self._error(_("Could not save the report"), error.message)
             return
-        path = target.get_path()
 
-        def worker():
-            text = self._report_text()
+        def work():
+            """The folder may be on a phone or in the network: only GIO can write there."""
             try:
-                with open(path, "w", encoding="utf-8") as handle:
-                    handle.write(text)
-                GLib.idle_add(self.toast, _("Report saved to {path}").format(path=path))
-            except OSError as error:
-                GLib.idle_add(self._error, _("Could not save the report"), str(error))
-        threading.Thread(target=worker, daemon=True).start()
+                target.replace_contents(self._report_text().encode(), None, False, Gio.FileCreateFlags.NONE, None)
+            except GLib.Error as error:
+                return False, error.message
+            return True, target.get_parse_name()
+
+        def done(saved, text):
+            if saved:
+                self.toast(_("Report saved to {path}").format(path=text))
+            else:
+                self._error(_("Could not save the report"), text)
+        self.run_busy(work, done, row)
 
     def _ask_to_close(self):
         """Keep the window open for what would be lost: True while the person or Apply decides."""

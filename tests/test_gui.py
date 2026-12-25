@@ -222,6 +222,15 @@ def test_service_stopped_states(tmp_path):
 
 
 @needs_gui
+def test_diagnostic_tools_run_once_and_tell_the_result(tmp_path):
+    checks = drive(tmp_path, "tools", [simulated("simulated", (480, 320))])
+    assert (checks["held"], checks["asked"], checks["free_again"]) == (True, 1, True)
+    assert checks["saved"] == "report"
+    assert checks["saved_told"] == [f"Report saved to {tmp_path}/config/R&D <1>.txt"]
+    assert checks["failure_told"] == "Could not save the report"
+
+
+@needs_gui
 def test_window_and_trays_share_the_settings_file(tmp_path):
     checks = drive(tmp_path, "shared_file", [simulated("simulated", (480, 320))])
     for name in ("follows_the_file", "controls_follow", "pending_kept", "nothing_pending",

@@ -22,7 +22,7 @@ APP, SCENARIO = sys.argv[1], sys.argv[2]
 sys.path.insert(0, APP)
 
 import config_gui  # noqa: E402
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from bsmd import settings  # noqa: E402
 from bsmd.displays import discovery, registry  # noqa: E402
@@ -378,6 +378,46 @@ def run_stopped(window):
     window.show_section("diagnostics")
     pump(0.5)
     check("diag_card_title", window.diag_card.title.get_label())
+    window.close()
+
+
+def run_tools(window):
+    """The tools of the Diagnostics page: one request at a time, and a report saved anywhere."""
+    class Chosen:
+        def __init__(self, file):
+            self.file = file
+
+        def save_finish(self, _result):
+            return self.file
+
+    calls = []
+    config_gui.run_helper = lambda args: calls.append(args) or time.sleep(0.6) or (True, "")
+    window._report_text = lambda *_args, **_kw: "report"
+    pump(1.0)
+    window.show_section("diagnostics")
+    pump(0.5)
+    recover = row(window, "Recover the display now")
+    for _click in range(3):
+        if recover.get_sensitive():
+            recover.activate()
+        pump(0.1)
+    check("held", not recover.get_sensitive())
+    pump(1.0)
+    check("asked", len(calls))
+    check("free_again", recover.get_sensitive())
+    export = row(window, "Export diagnostics")
+    path = os.path.join(os.environ["XDG_CONFIG_HOME"], "R&D <1>.txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    window._export_finish(Chosen(Gio.File.new_for_path(path)), None, export)
+    pump(5.0)                           # the message of the recovery leaves first
+    with open(path, encoding="utf-8") as handle:
+        check("saved", handle.read())
+    check("saved_told", [w.get_label() for w in widgets(window.toasts) if isinstance(w, Gtk.Label)
+                         and w.get_label().startswith("Report saved")])
+    window._export_finish(Chosen(Gio.File.new_for_uri("nowhere://phone/report.txt")), None, export)
+    pump(0.5)
+    dialog = window.get_visible_dialog()
+    check("failure_told", dialog.get_heading() if dialog else "")
     window.close()
 
 

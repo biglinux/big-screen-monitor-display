@@ -317,9 +317,8 @@ class DisplaysPage:
         self.other_rows = []
         for candidate in self.unknown:
             device = candidate.device
-            row = Adw.ActionRow(use_markup=False, title=device.product or device.manufacturer or device.ids,
-                                subtitle=f"{device.ids} · {candidate.port}" + (f" · {device.serial}"
-                                                                               if device.serial else ""))
+            row = ui.plain_row(device.product or device.manufacturer or device.ids,
+                               f"{device.ids} · {candidate.port}" + (f" · {device.serial}" if device.serial else ""))
             row.add_prefix(Gtk.Image.new_from_icon_name("dialog-question-symbolic"))
             button = Gtk.Button(label=_("Choose Model…"), valign=Gtk.Align.CENTER)
             button.connect("clicked", lambda _b, c=candidate: self._assist(c))
@@ -333,7 +332,7 @@ class DisplaysPage:
             self.deepcool_group.remove(row)
         self.deepcool_rows = []
         for title, subtitle in rows:
-            row = Adw.ActionRow(use_markup=False, title=title, subtitle=subtitle)
+            row = ui.plain_row(title, subtitle)
             row.add_prefix(Gtk.Image.new_from_icon_name("dialog-information-symbolic"))
             self.deepcool_group.add(row)
             self.deepcool_rows.append(row)
@@ -834,10 +833,10 @@ class DisplaysPage:
             row.add_prefix(Gtk.Image.new_from_icon_name(icon))
             row.connect("activated", lambda r, a=action: self.command({"action": a, "display": display_id}, r))
             group.add(row)
-        install_row = Adw.ActionRow(
-            use_markup=False, title=_("Install the client on the navigator"),
-            subtitle=_("With the navigator connected as USB storage: copies bsmd-ce.exe to its BigScreen folder. "
-                       "Then reset the navigator and choose BigScreen\\bsmd-ce.exe as its navigation path."),
+        install_row = ui.plain_row(
+            _("Install the client on the navigator"),
+            _("With the navigator connected as USB storage: copies bsmd-ce.exe to its BigScreen folder. "
+              "Then reset the navigator and choose BigScreen\\bsmd-ce.exe as its navigation path."),
             activatable=True)
         install_row.add_prefix(Gtk.Image.new_from_icon_name("document-save-symbolic"))
         install_row.connect("activated", self._foston_install)

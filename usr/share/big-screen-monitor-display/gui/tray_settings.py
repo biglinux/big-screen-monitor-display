@@ -129,7 +129,7 @@ class TrayGroup:
                     # Still starting (no socket yet): ask again until it can hear it.
                     GLib.timeout_add(500, self._stop_launch, app_id, 20)
         except OSError as error:
-            self.window.toast(str(error))
+            self.window._error(_("The tray could not be changed"), str(error))
         # The app needs a moment to start (or to end) before its state is right.
         for delay in (1500, 4000):
             GLib.timeout_add(delay, self.refresh)

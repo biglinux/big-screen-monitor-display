@@ -121,8 +121,7 @@ class RequestRows:
             return
 
     def _row(self, request):
-        row = Adw.ActionRow(use_markup=False, title=_("{name} wants to connect").format(name=request["name"]),
-                            subtitle=request_text(request))
+        row = ui.plain_row(_("{name} wants to connect").format(name=request["name"]), request_text(request))
         row.add_prefix(Gtk.Image.new_from_icon_name("phone-symbolic"))
         row.add_css_class("android-request")
         row.refuse = Gtk.Button(label=_("Refuse"), valign=Gtk.Align.CENTER)
@@ -211,8 +210,7 @@ class AndroidGroup:
         self.usb_rows = []
         for phone, paired in phones:
             name = " ".join(part for part in (phone.get("manufacturer"), phone.get("product")) if part) or _("Phone")
-            row = Adw.ActionRow(use_markup=False, title=name,
-                                subtitle=_("On the USB cable · paired") if paired else _("On the USB cable"))
+            row = ui.plain_row(name, _("On the USB cable · paired") if paired else _("On the USB cable"))
             row.add_prefix(Gtk.Image.new_from_icon_name("drive-removable-media-symbolic"))
             button = Gtk.Button(label=_("Use as Display"), valign=Gtk.Align.CENTER)
             button.set_tooltip_text(_("Asks the phone to open the Big Screen Monitor Display app (USB accessory, "
@@ -273,7 +271,7 @@ class AndroidGroup:
                 _("last seen {when}").format(when=ago(device.get("last_seen")))) if part))
 
     def _paired_row(self, device, live):
-        row = Adw.ActionRow(use_markup=False, title=device.get("name") or _("Android"))
+        row = ui.plain_row(device.get("name") or _("Android"))
         row.add_prefix(Gtk.Image.new_from_icon_name("phone-symbolic"))
         if live:
             row.add_prefix(ui.pill(_("Connected"), "success"))

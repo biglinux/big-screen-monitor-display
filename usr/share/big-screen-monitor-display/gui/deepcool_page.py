@@ -229,8 +229,7 @@ class DeepCoolDetail:
                                  subtitle=_("How each theme is represented on this cooler"))
         for info in themes.available():
             state, text = metrics.compatibility(family, info.id)
-            row = Adw.ActionRow(use_markup=False, title=_(info.name.split(" — ")[0]),
-                                subtitle=_(text) if text else "—", subtitle_lines=4)
+            row = ui.plain_row(_(info.name.split(" — ")[0]), _(text) if text else "—", subtitle_lines=4)
             row.add_suffix(ui.pill(_(metrics.COMPATIBILITY[state]), COMPAT_KIND.get(state)))
             matrix.add_row(row)
         hardware.add(matrix)
