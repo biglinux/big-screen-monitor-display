@@ -3,12 +3,13 @@
 import itertools
 import re
 import time
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 from PIL import ImageDraw
 
-from bsmd import dashboard, settings, telemetry, themes
+from bsmd import dashboard, legacy_themes, settings, telemetry, themes
 
 SIZES = [(320, 240), (480, 320), (320, 480), (240, 320), (800, 480), (1920, 480)]
 GPU = {"path": "/x", "name": "NVIDIA GeForce RTX 4090 Laptop GPU", "usage_known": True, "percent": 100.0,
@@ -94,8 +95,23 @@ def test_graph_and_figure_show_the_same_card(monkeypatch):
 def test_unknown_readings_are_dashes(monkeypatch, written, theme):
     """Before the first sample, and for a GPU that reports neither its use nor its memory."""
     draw(monkeypatch, theme, (800, 480), "starting")
-    assert not [text for text, _box, _size in written if re.search(r"\b0(\.0)?(%|K| KB/s| kb/s)", text)]
+    assert not [text for text, _box, _size in written if re.search(r"\b0(\.0)?(%|K| ?GB?| KB/s| kb/s)", text)]
     written.clear()
     draw(monkeypatch, theme, (800, 480), "intel")
     assert not [text for text, _box, _size in written if "0%" in text.replace("100%", "")]
     assert any("\u2014" in text for text, _box, _size in written)
+
+
+def test_planet_is_painted_once_a_minute(monkeypatch):
+    minutes = []
+    sun = legacy_themes._planet_sun_position
+    monkeypatch.setattr(legacy_themes, "_planet_sun_position", lambda when: minutes.append(when) or sun(when))
+    legacy_themes._planet_sky.cache_clear()
+    legacy_themes._planet_globe.cache_clear()
+    for second in (5, 20, 59):
+        monkeypatch.setattr(legacy_themes, "ASTRONOMY_TIME", datetime(2030, 5, 1, 12, 0, second))
+        draw(monkeypatch, "planet", (480, 320))
+    drawn = len(minutes)
+    monkeypatch.setattr(legacy_themes, "ASTRONOMY_TIME", datetime(2030, 5, 1, 12, 1))
+    draw(monkeypatch, "planet", (480, 320))
+    assert len(minutes) == 2 * drawn

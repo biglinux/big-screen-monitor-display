@@ -329,6 +329,11 @@ def _percent_text(value):
     return "—" if value is None else f"{value:.0f}%"
 
 
+def _gigabytes(key, unit):
+    megabytes = _reading(key)
+    return "—" if megabytes is None else f"{megabytes / 1024:.1f}{unit}"
+
+
 def _rate_text(key, short):
     """Network rate in the panel's KB/s, or MB/s from 10 000 on, so it keeps its width."""
     mbps = _reading(key)
@@ -864,8 +869,7 @@ def render_dashboard_planet_portrait(width, height, settings):
     ram_h = max(18, height - margin - ram_y)
     panel(inner_x, ram_y, inner_w, ram_h, (5, 14, 31))
     text(inner_x + 5, ram_y + max(2, int(2 * scale)), "RAM", font_mono_bold, colors["text_label"])
-    ram_values = (f"{SYSTEM_STATS.get('ram_used_mb', 0) / 1024:.1f}G / "
-                  f"{SYSTEM_STATS.get('ram_total_mb', 0) / 1024:.1f}G")
+    ram_values = f"{_gigabytes('ram_used_mb', 'G')} / {_gigabytes('ram_total_mb', 'G')}"
     ram_value_w = get_text_width(d, ram_values, font_mono)
     text(inner_x + inner_w - ram_value_w - max(34, int(40 * scale)),
          ram_y + max(2, int(2 * scale)), ram_values, font_mono, colors["text_main"])
@@ -1188,10 +1192,10 @@ def render_dashboard_planet(width, height, settings):
     panel(hardware_x, ram_y, hardware_w, ram_h, (5, 14, 31))
     text(hardware_x + 7, ram_y + 5, "RAM", font_medium, colors["text_label"])
     text(hardware_x + 7, ram_y + max(21, int(24 * scale)),
-         f"{SYSTEM_STATS.get('ram_total_mb', 0) / 1024:.1f} GB TOTAL",
+         f"{_gigabytes('ram_total_mb', ' GB')} TOTAL",
          font_mono, colors["text_main"])
     text(hardware_x + 7, ram_y + max(31, int(43 * scale)),
-         f"{SYSTEM_STATS.get('ram_used_mb', 0) / 1024:.1f} G USED",
+         f"{_gigabytes('ram_used_mb', ' G')} USED",
          font_mono_bold, colors["good"])
     ram_donut_cx = hardware_x + hardware_w - max(25, int(31 * scale))
     ram_donut_cy = ram_y + ram_h // 2
@@ -1429,8 +1433,6 @@ def render_dashboard_old_computer(width, height, settings):
     cpu_freq_text = f"{cpu_freq:.0f}MHz" if cpu_freq else "—"
     cpu_model = _planet_cpu_model()
     gpu_model = str(gpu.get("name", "GPU"))
-    ram_total_gb = SYSTEM_STATS.get("ram_total_mb", 0) / 1024.0
-    ram_used_gb = SYSTEM_STATS.get("ram_used_mb", 0) / 1024.0
 
     # Window chrome and header.
     titlebar_h = max(18, int(height * (0.045 if portrait else 0.052))) if settings.get("oc_titlebar", True) else 0
@@ -1497,8 +1499,9 @@ def render_dashboard_old_computer(width, height, settings):
     graph_data = [
         ("CPU", cpu_usage, cpu_model, CPU_USAGE_HISTORY,
          f"CLOCK {cpu_freq_text}  |  {average_and_peak(CPU_USAGE_HISTORY, cpu_usage)}", "cpu"),
-        ("RAM", ram_usage, f"{ram_total_gb:.1f}GB MEMORY" if ram_total_gb else "MEMORY", RAM_USAGE_HISTORY,
-         f"{ram_used_gb:.1f}/{ram_total_gb:.1f}GB  |  {average_and_peak(RAM_USAGE_HISTORY, ram_usage)}", "ram"),
+        ("RAM", ram_usage, f"{_gigabytes('ram_total_mb', 'GB')} MEMORY", RAM_USAGE_HISTORY,
+         f"{_gigabytes('ram_used_mb', '')}/{_gigabytes('ram_total_mb', 'GB')}  |  "
+         f"{average_and_peak(RAM_USAGE_HISTORY, ram_usage)}", "ram"),
     ]
     if settings.get("oc_show_gpu", True) and gpu.get("path"):
         gpu_clock = f"{gpu['clock_mhz']}MHz" if gpu.get("clock_mhz") else "—"
@@ -1518,7 +1521,7 @@ def render_dashboard_old_computer(width, height, settings):
             ("DISK", disk_percent, "ROOT FILESYSTEM /", [disk_percent] * 30,
              f"{disk_used:.0f}/{disk_total:.0f}GB  |  I/O {SYSTEM_STATS.get('disk_io_kbs', 0) / 1024:.1f}MB/S", "disk"),
             ("SWAP", swap_percent, "VIRTUAL MEMORY", [swap_percent] * 30,
-             f"{SYSTEM_STATS.get('swap_used_mb', 0) / 1024:.1f}/{SYSTEM_STATS.get('swap_total_mb', 0) / 1024:.1f}GB",
+             f"{_gigabytes('swap_used_mb', '')}/{_gigabytes('swap_total_mb', 'GB')}",
              "swap"),
         ]
 

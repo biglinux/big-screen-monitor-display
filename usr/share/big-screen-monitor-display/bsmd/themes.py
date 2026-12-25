@@ -43,9 +43,9 @@ class ThemeInfo:
 STATIC_PERIOD_FACTOR = {"economy": 2.0, "balanced": 1.0, "auto": 1.0, "fluid": 0.5}
 
 
-def static_period(settings, ctx, base=0.5):
-    """Seconds between renders of a theme that only changes with data, never
-    faster than the frame rate the runtime allows for the panel."""
+def static_period(settings, ctx, base=1.0):
+    """Seconds between renders of a theme that only changes with the data (one
+    sample a second), never faster than the frame rate the runtime allows."""
     factor = STATIC_PERIOD_FACTOR.get(settings.get("performance_profile", "auto"), 1.0)
     period = min(1.0, base * factor)
     fps = getattr(ctx, "target_fps", 0) if ctx is not None else 0
@@ -54,7 +54,7 @@ def static_period(settings, ctx, base=0.5):
     return period
 
 
-def static_interval(settings, ctx, base=0.5):
+def static_interval(settings, ctx, base=1.0):
     """Seconds until the next render, aligned to the wall clock so the clock
     never lags visibly."""
     period = static_period(settings, ctx, base)

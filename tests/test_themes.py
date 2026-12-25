@@ -202,6 +202,14 @@ def test_static_themes_follow_the_performance_profile(monkeypatch, profile, base
         max(expected, 0.5) + 0.01)
 
 
+@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer", "gkrellm"])
+def test_static_themes_are_drawn_once_per_sample(monkeypatch, theme):
+    """The sampler and the clock advance once a second: a second frame would be the same."""
+    monkeypatch.setattr(themes.time, "time", lambda: 1000.4)
+    interval = themes.create(theme).frame_interval(settings.defaults(), None)
+    assert interval == pytest.approx(0.61)
+
+
 def test_link_stats_without_sockets(tmp_path):
     """psutil.net_if_stats() fails with EAFNOSUPPORT under RestrictAddressFamilies."""
     for name, flags, speed in (("enp3s0", "0x1003", "1000"), ("wlan0", "0x1002", None)):

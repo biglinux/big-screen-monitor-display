@@ -81,6 +81,9 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   medida no lugar de `V --  P --`.
 - **Old Computer:** o modelo da peça não é mais cortado pelo gráfico, e o relógio não
   fica por cima do texto; sem medição aparece um traço, não 0 %.
+- **Mais leve:** Padrão, Planet, Old Computer e GKrellM são desenhados uma vez por
+  segundo, logo depois de cada medição, e não duas; o globo do Planet só é refeito
+  quando o minuto muda.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 
