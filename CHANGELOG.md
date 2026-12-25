@@ -63,6 +63,16 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   computador falso no cabo não consegue mais repassar a resposta de um celular com
   o app novo; certificado ou lista de celulares danificados não impedem mais o
   serviço de aceitar conexões, e uma cópia deles é guardada.
+- **Big Media Player:** a transição e o fundo usam a capa certa ao trocar de música,
+  e as cores da capa não se perdem depois de muitas músicas.
+- **GKrellM:** os gráficos dos núcleos aparecem inteiros em processadores com muitas
+  threads.
+- **Tema padrão de volta:** só falhas seguidas do tema escolhido fazem o painel
+  voltar ao Padrão; falhas isoladas ao longo de dias, não.
+- **Brother Away:** as falas cabem sempre no painel, também no WeAct de 0,96"; ele
+  dorme com a cabeça à sombra da palmeira e dentro da tela; os números continuam
+  legíveis sobre nuvens e areia; sol, lua e estrelas somem com a chuva e a neblina; e
+  caranguejos e cocos não se acumulam mais com os dias.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

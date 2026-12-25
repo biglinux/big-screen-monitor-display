@@ -14,8 +14,9 @@ from datetime import datetime
 
 from PIL import Image, ImageDraw
 
+from .. import compact
 from . import overlay, stories
-from .character import tint
+from .character import LYING_HEAD, tint
 from .dialogue import Dialogue
 from .narrative import EVENT, REACTION, Engine, Hero, Memory
 from .world import World
@@ -211,10 +212,14 @@ class BrotherAwayTheme:
         sprite = tint(sprite, max(0.42, world.light), warm)
         ax, ay = hero.puppet.anchor(pose)
         y_feet = hero.y + hero.offset_y + (3 if pose.get("submerge") else 0)
-        img.paste(sprite, (int(round(hero.x)) - ax, int(round(y_feet)) - ay), sprite)
-        self.head_logical = (hero.x + (hero.puppet.head_world_offset(pose)[0] if not pose.get("lying")
-                                       else -14 * hero.facing),
-                             y_feet + (hero.puppet.head_world_offset(pose)[1] - 8 if not pose.get("lying") else -6))
+        left = int(round(hero.x)) - ax
+        if pose["lying"]:
+            left = max(0, min(left, lay.w - sprite.width))      # wider than the beach of a narrow panel
+            self.head_logical = (left + ax - LYING_HEAD * hero.facing, y_feet - 13)
+        else:
+            head_x, head_y = hero.puppet.head_world_offset(pose)
+            self.head_logical = (hero.x + head_x, y_feet + head_y - 8)
+        img.paste(sprite, (left, int(round(y_feet)) - ay), sprite)
         for actor in world.actors:
             if actor.layer == "front":
                 actor.draw(d, img, world)
@@ -226,15 +231,18 @@ class BrotherAwayTheme:
         s = self.scale
         stats = self.ctx.telemetry() if self.ctx else {}
         dim = settings.get("overlay_auto_dim", True) and self.engine.state in (EVENT, REACTION)
-        hud = overlay.draw_hud(image, settings, stats, now, dim=dim)
+        speech = self.hero.speech[0] if self.hero.speech and settings.get("ba_subtitles", True) else None
+        # A tiny panel has no room for both: the readings come back when he stops talking.
+        hud = None if speech and compact.needed(*image.size) else \
+            overlay.draw_hud(image, settings, stats, now, dim=dim)
         for text, x, y, _left, color in self.world.floaters:
             overlay.draw_floater(image, text, (int(x * s), int(y * s)), s, color)
         hero = self.hero
         hx, hy = self.head_logical
         if hero.emote:
             overlay.draw_floater(image, hero.emote[0], (int(hx * s), int((hy - 4) * s)), s, (255, 230, 120))
-        if hero.speech and settings.get("ba_subtitles", True):
-            overlay.draw_bubble(image, hero.speech[0], (int(hx * s), int(hy * s)), avoid=hud, scale=s)
+        if speech:
+            overlay.draw_bubble(image, speech, (int(hx * s), int(hy * s)), avoid=hud, scale=s)
 
     def frame_interval(self, settings, ctx):
         if not settings.get("ba_animation", True):
