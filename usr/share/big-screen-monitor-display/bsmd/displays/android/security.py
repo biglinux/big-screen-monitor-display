@@ -79,7 +79,7 @@ class ServerIdentity:
                 log.warning("android: %s is damaged, kept as %s.damaged: new computer id, paired phones must "
                             "pair again", self.info_path, os.path.basename(self.info_path))
             server_id = secrets.token_hex(16)
-            atomic_write_json(self.info_path, {"server_id": server_id}, mode=0o600)
+            atomic_write_json(self.info_path, {"server_id": server_id}, mode=0o600, durable=True)
         self.server_id = server_id
         if os.path.exists(self.key_path) or os.path.exists(self.cert_path):
             try:
@@ -194,9 +194,9 @@ class DeviceStore:
                         "pair again", dropped, len(devices), self.path)
             self._save()
 
-    def _save(self):
+    def _save(self, durable=True):
         try:
-            atomic_write_json(self.path, {"version": 1, "devices": self.devices}, mode=0o600)
+            atomic_write_json(self.path, {"version": 1, "devices": self.devices}, mode=0o600, durable=durable)
         except OSError as error:
             log.warning("android: cannot save paired devices: %s", error)
 
@@ -209,7 +209,7 @@ class DeviceStore:
         entry = self.get(dev_id)
         return bsdp.b64d(entry["token"], 64) if entry else None
 
-    def add(self, hello):
+    def add(self, hello, transport=None, usb=None):
         """Pair ``hello``'s device; returns its new token and what undoes this pairing."""
         token = secrets.token_bytes(32)
         now = self.clock()
@@ -221,9 +221,11 @@ class DeviceStore:
             self.devices[hello.device_id] = {
                 "display_id": bsdp.display_id(hello.device_id), "token": bsdp.b64e(token),
                 "name": hello.name, "model": hello.model, "manufacturer": hello.manufacturer,
-                "paired_at": now, "last_seen": now, "last_transport": hello.transport,
+                "paired_at": now, "last_seen": now, "last_transport": transport or hello.transport,
                 # The commitment and the proof of the channel came in the same version of the app.
                 "channel_proof": bool(hello.commit)}
+            if usb:
+                self.devices[hello.device_id]["usb"] = usb
             self._save()
 
         def undo():
@@ -239,7 +241,7 @@ class DeviceStore:
         return token, undo
 
     def seen(self, dev_id, transport, name=None, usb=None, channel_proof=False):
-        """``channel_proof``: the app sent one, so from now on it always must."""
+        """A login. ``channel_proof``: the app sent one, so from now on it always must."""
         with self.lock:
             entry = self.devices.get(dev_id)
             if entry is None:
@@ -252,7 +254,7 @@ class DeviceStore:
                 entry["channel_proof"] = True
             if usb:
                 entry["usb"] = usb          # hash of the USB serial (aoa.serial_hash): replug -> display again
-            self._save()
+            self._save(durable=False)       # a lost "last seen" costs nothing
 
     def revoke(self, display_id):
         with self.lock:

@@ -586,6 +586,7 @@ class AndroidHub:
         paired = self.store.get(hello.device_id)       # again: it may have been removed meanwhile
         previous = bsdp.b64d(paired["token"], 64) if paired else None
         token = None
+        usb = getattr(link, "usb_hash", None)
         bound = False                     # the app proved which channel it is on
         if msg.kind == bsdp.AUTH:
             if previous is None:
@@ -614,7 +615,7 @@ class AndroidHub:
                 raise Guess("wrong proof of the pairing ticket")
             if self.pairing.take(ticket) is None:      # another phone was faster
                 return self._reject(link, bsdp.R_EXPIRED, "the pairing code expired: show a new one")
-            token, _undo = self.store.add(hello)
+            token, _undo = self.store.add(hello, link.transport, usb)
         elif body.get("method") == "confirm":
             if not hello.commit:
                 return self._reject(link, bsdp.R_VERSION, "update the app to pair with a code, or use the QR code")
@@ -646,7 +647,7 @@ class AndroidHub:
                 self._reject(link, bsdp.R_DENIED)
             if not decision:
                 raise Guess("the code was not approved")
-            token, undo = self.store.add(hello)
+            token, undo = self.store.add(hello, link.transport, usb)
             link.on_cancelled = undo
             if link.bye_reason == bsdp.CANCELLED:  # said while this computer was storing it
                 undo()
@@ -656,8 +657,8 @@ class AndroidHub:
         if token is not None:
             self.counters["paired"] += 1
             log.info("android %s: %s paired", link.address, hello.name)
-        self.store.seen(hello.device_id, link.transport, hello.name, usb=getattr(link, "usb_hash", None),
-                        channel_proof=bound)
+        else:
+            self.store.seen(hello.device_id, link.transport, hello.name, usb=usb, channel_proof=bound)
         with self.lock:
             self.failures.pop(link.address, None)
         link.device_id = hello.device_id

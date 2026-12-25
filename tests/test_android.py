@@ -455,7 +455,7 @@ def test_a_fault_of_the_computer_closes_the_link_without_blaming_the_phone(hub, 
     made = hub(lan=True)
     ticket, secret = open_ticket(made)
 
-    def broken(_hello):
+    def broken(*_args):
         raise KeyError("a bug")
     monkeypatch.setattr(made.store, "add", broken)
     client = Client(made.port)
@@ -1042,13 +1042,39 @@ def test_only_the_pairing_that_was_cancelled_is_undone(tmp_path):
     assert store.token(hello.device_id) == newer
 
 
+def test_pairings_wait_for_the_disk_and_logins_do_not(hub, monkeypatch):
+    from bsmd.displays.android import security
+    made = hub()
+    write, waited = security.atomic_write_json, []
+
+    def writing(*args, durable=False, **kwargs):
+        waited.append(durable)
+        write(*args, durable=durable, **kwargs)
+    monkeypatch.setattr(security, "atomic_write_json", writing)
+
+    def written():
+        done, waited[:] = list(waited), []
+        return done
+    phone = Client(made.port)
+    assert phone.login(*open_ticket(made)) and written() == [True]
+    phone.close()
+    again = Client(made.port, device_id=phone.device_id, token=phone.token)
+    assert again.login() and written() == [False]
+    again.close()
+    _token, undo = made.store.add(bsdp.Hello.parse(hello_body()))
+    undo()
+    assert written() == [True, True]
+    made.revoke(phone.welcome["display_id"])
+    assert written() == [True]
+
+
 def test_a_cancel_that_arrives_while_the_pairing_is_stored(hub, monkeypatch):
     made = hub()
     add = made.store.add
 
-    def slow_disk(hello):
+    def slow_disk(*args):
         link = made.slots[0].link
-        result = add(hello)
+        result = add(*args)
         client.send_json(bsdp.BYE, {"reason": "cancelled"})
         assert wait_for(lambda: link.bye_reason == "cancelled" and not link.alive)
         return result
