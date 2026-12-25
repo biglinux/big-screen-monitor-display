@@ -3,7 +3,7 @@
 # Toolchain: CeGCC arm-mingw32ce (https://cegcc.sourceforge.net, 0.59.1 or the
 # GCC 4.6+/9.x builds of github.com/MaxKellermann/cegcc-build).
 #   make CROSS=/opt/mingw32ce/bin/arm-mingw32ce-
-# Host test of the portable core (no cross compiler needed):
+# Host test of the portable core (native C compiler, pytest and numpy):
 #   make host-test
 
 CROSS ?= arm-mingw32ce-
@@ -25,11 +25,8 @@ $(OUT): $(SRC) src/fsp.h src/splash_data.h
 	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(DEFS) -o $@ $(SRC) $(LIBS)
 	$(STRIP) $@
 
-build/host_decode: tests/host_decode.c src/fsp.c src/fsp.h
-	mkdir -p build
-	cc -O2 -Wall -Wextra -std=c99 -o $@ tests/host_decode.c src/fsp.c
-
-host-test: build/host_decode
+host-test:
+	cd ../.. && python3 -m pytest -q tests/test_foston.py -k c_core
 
 clean:
 	rm -rf build
