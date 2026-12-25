@@ -46,8 +46,8 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 - **Pareamento do celular Android por código:** o código de 6 dígitos passa a
   impedir um intermediário na rede, e é confirmado no computador **e no celular**:
-  sem os dois, nada é guardado, e cancelar no celular desfaz o que o computador
-  já permitiu. **Atualize o app e o programa juntos:** com um dos dois antigo, só
+  sem os dois, nada é guardado, e cancelar ou sair da tela do código no celular
+  desfaz o que o computador já permitiu. **Atualize o app e o programa juntos:** com um dos dois antigo, só
   o pareamento por código é recusado; o QR Code e os celulares já pareados
   continuam funcionando.
 - **App Android:** reconecta pelo cabo USB sem religá-lo, também quando o serviço
@@ -58,7 +58,8 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   desconhecido pede confirmação antes de conectar.
 - **Serviço, Android:** um aparelho na rede não consegue mais ocupar todas as
   conexões nem a fila de pedidos de pareamento, e códigos demais em um minuto são
-  recusados; um celular que só tenta de novo não é mais bloqueado; um
+  recusados, assim como conexões sem parar que nunca autenticam; um celular que só
+  tenta de novo não é bloqueado; um
   computador falso no cabo não consegue mais repassar a resposta de um celular com
   o app novo; certificado ou lista de celulares danificados não impedem mais o
   serviço de aceitar conexões, e uma cópia deles é guardada.

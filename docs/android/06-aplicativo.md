@@ -27,9 +27,11 @@ Desenho: `DisplayView` (View com aceleração de hardware) desenha o quadro com 
   Sem conexão o menu traz só configurações, diagnóstico e desconectar.
 * **Código de pareamento**: o código, "O computador mostra este mesmo código" e cancelar; o foco do
   teclado ou controle começa em cancelar. Depois da confirmação, a tela pede para permitir no computador.
+  Voltar, sair do app ou apagar a tela aqui também cancela, e o computador desfaz o que já permitiu; girar
+  o celular não.
 * **Computador novo por link**: pergunta com o nome e o endereço antes de conectar (ver
   [04](04-conexao-rede.md#pareamento)). Se o Android encerra o app, ele volta ao último computador
-  alcançado sem perguntar.
+  alcançado sem perguntar, pelo cabo se era por ele.
 * **Configurações**: Conexão (nome do display, conectar automaticamente), Este celular (tela cheia,
   apresentação, brilho pelo computador), Aparência (orientação), Tela (manter ligada, burn-in), Desempenho (perfil, qualidade,
   tamanho do desenho), Interação (toque, controles de mídia), Sistema (versão, licença, projeto).

@@ -85,7 +85,7 @@ endereço** (`192.168.1.20` ou `192.168.1.20:7717`). O broadcast vai só à UDP 
   responde em um deles (o mesmo IP privado na rede de outra pessoa), só esse endereço é descartado.
   A recusa só é definitiva quando todos recusam; se algum apenas não respondeu, o app tenta de novo.
   Um link que diz ser de um computador conhecido e leva a outro não o substitui nem oferece esquecê-lo:
-  o app volta aos endereços guardados.
+  o app volta aos endereços guardados e, se eles não respondem, diz também que o link foi recusado.
 * Com o cabo ligado, uma recusa pela rede não encerra as tentativas: a próxima é pelo cabo.
 * Certificado diferente do fixado: não conecta ("A identidade do computador mudou"); só esquecer o
   computador (botão na própria mensagem) e parear de novo resolve (reinstalação do PC). Vale também
