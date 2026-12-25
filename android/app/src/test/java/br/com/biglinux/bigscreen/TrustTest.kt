@@ -50,7 +50,8 @@ class TrustTest {
     @Test
     fun onlyAProvenComputerReplacesWhatIsStoredOverTheCable() {
         fun cable(pin: String, announced: String, hasToken: Boolean, newToken: Boolean, proven: Boolean) =
-            Trust.pinAfter(pin, "", announced, hasToken, newToken, proven)
+            Trust.pinAfter(if (newToken) Proof.CODES else Proof.TOKEN, hasToken, pin, "", announced, hasToken, newToken,
+                proven)
         assertNull(cable("A", "B", hasToken = true, newToken = false, proven = false))
         assertNull(cable("A", "A", hasToken = true, newToken = true, proven = false))
         assertNull(cable("", "B", hasToken = true, newToken = false, proven = false))
@@ -62,9 +63,26 @@ class TrustTest {
         assertEquals("", cable("", "", hasToken = false, newToken = true, proven = false))
     }
 
+    private fun network(proof: Proof, knownThere: Boolean, pin: String = "", hasToken: Boolean = true,
+                        proven: Boolean = false) =
+        Trust.pinAfter(proof, knownThere, pin, "A", "B", hasToken, newToken = proof != Proof.TOKEN, proven = proven)
+
     @Test
     fun theCertificateSeenIsTheOneStoredOverTheNetwork() {
-        assertEquals("A", Trust.pinAfter("A", "A", "B", hasToken = true, newToken = false, proven = false))
-        assertEquals("A", Trust.pinAfter("", "A", "", hasToken = false, newToken = true, proven = false))
+        assertEquals("A", network(Proof.TOKEN, knownThere = true, pin = "A"))
+        assertEquals("A", network(Proof.TICKET, knownThere = true, pin = "A"))      // an older computer proves nothing
+        assertEquals("A", network(Proof.TICKET, knownThere = false, hasToken = false))
+        assertEquals("A", network(Proof.CODES, knownThere = true, hasToken = false))
+    }
+
+    @Test
+    fun aTokenWithoutAPinIsReplacedOnlyWithAProof() {
+        assertNull(network(Proof.CODES, knownThere = true))
+        assertEquals("A", network(Proof.CODES, knownThere = true, proven = true))
+        assertNull(network(Proof.TICKET, knownThere = true))
+        assertNull(network(Proof.TICKET, knownThere = false))
+        assertEquals("A", network(Proof.TICKET, knownThere = true, proven = true))
+        // The computer forgot this phone: the person chose to pair and compared the codes.
+        assertEquals("A", network(Proof.CODES, knownThere = false))
     }
 }

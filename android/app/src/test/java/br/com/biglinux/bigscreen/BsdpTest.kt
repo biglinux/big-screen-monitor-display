@@ -30,6 +30,10 @@ class BsdpTest {
         val dev = vectors.getString("device_id")
         assertEquals(vectors.getString("auth_proof"),
             B64.encode(Bsdp.authProof(bytes("token"), bytes("server_nonce"), bytes("client_nonce"), dev)))
+        for ((key, fingerprint) in listOf("channel_proof" to bytes("fingerprint"), "channel_proof_cable" to ByteArray(0))) {
+            assertEquals(key, vectors.getString(key), B64.encode(Bsdp.channelProof(bytes("token"),
+                bytes("server_nonce"), bytes("client_nonce"), dev, fingerprint)))
+        }
         assertEquals(vectors.getString("pair_proof"),
             B64.encode(Bsdp.pairProof(bytes("token"), bytes("server_nonce"), bytes("client_nonce"), dev)))
         assertEquals(vectors.getString("sas"),

@@ -30,6 +30,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.lang.ref.WeakReference
+import java.util.UUID
 import kotlin.random.Random
 
 /**
@@ -49,11 +50,13 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private lateinit var overlayProgress: ProgressBar
     private lateinit var overlayButtons: LinearLayout
     private lateinit var menuButton: ImageButton
-    private val canvas = FrameCanvas()
+    private var canvas = FrameCanvas()           // of the current session, which releases it
     private val handler = Handler(Looper.getMainLooper())
-    private var session: Session? = null
+    @Volatile private var session: Session? = null
     private var target: Target? = null
     private var pairing: Pairing = Pairing.Token
+    private var question: Route? = null          // waits for the person's answer
+    private var questionDialog: AlertDialog? = null
 
     /** The phone was opened by the USB cable: tried first at each connection, then the network. */
     private var cable = false
@@ -66,6 +69,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private var attempts = 0
     private var started = false
     private var reconnectPending = false
+    private val reconnect = Runnable { if (reconnectPending) connect() }
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var config = JSONObject()
     private var viewW = 0
@@ -75,14 +79,14 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         super.onCreate(savedInstanceState)
         store = Store(this)
         setContentView(build())
-        readIntent(intent)
+        follow(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        readIntent(intent)
-        if (started) restart()
+        val followed = follow(intent)
+        if (!started) return
+        if (followed) restart() else ask()
     }
 
     override fun onStart() {
@@ -91,7 +95,10 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         activeRef = WeakReference(this)
         applyImmersive()
         watchNetwork(true)
-        display.post { connect() }
+        display.post {
+            ask()
+            connect()
+        }
     }
 
     override fun onResume() {
@@ -105,15 +112,11 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         if (activeRef?.get() === this) activeRef = null
         handler.removeCallbacksAndMessages(null)
         watchNetwork(false)
+        questionDialog?.dismiss()                // asked again when the person comes back
         session?.close("paused")
         session = null
         canvas.clear()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        canvas.release()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -207,6 +210,9 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(this@DisplayActivity, 8) })
         }
+        // The arrow keys do not leave a focused picture that fills the screen. With a code on the
+        // screen the last button, which cancels: a key already on its way must not confirm it.
+        overlayButtons.getChildAt(if (code == null) 0 else buttons.size - 1)?.requestFocus()
     }
 
     private fun hideOverlay() {
@@ -214,53 +220,95 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     }
 
     // ------------------------------------------------------------ intents
-    private fun readIntent(intent: Intent) {
-        cable = intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED
+    /** Where an intent leads, before anything changes. [target] is null for the USB cable. */
+    private class Route(val intent: Intent, val serverId: String?, val name: String, val target: Target.Network?,
+                        val pairing: Pairing)
+
+    /**
+     * Goes where [intent] leads; false when it changed nothing: it leads nowhere (the session in
+     * progress stays), or to a computer this phone does not know, which the person did not choose
+     * in this app. Any web page or app can send such a link: [ask] comes first, and until then
+     * nothing is sent to that address.
+     */
+    private fun follow(intent: Intent): Boolean {
+        val route = route(intent)
+        if (route == null) {
+            if (intent.data != null) Ui.toast(this, R.string.link_incomplete)
+            return false
+        }
+        val known = route.serverId?.let { store.computer(it) } != null
+        question = if (route.target == null || known || intent.getStringExtra(EXTRA_CHOSEN) == chosenHere) null else route
+        if (question == null) take(route)
+        return question == null
+    }
+
+    private fun take(route: Route) {
+        questionDialog?.dismiss()
+        setIntent(route.intent)
+        cable = route.target == null
         cableSilent = false
         pendingSettings.clear()
-        if (cable) {
-            pairing = Pairing.Token                 // for the network, once the cable is gone
-            serverId = null
-            computerName = getString(R.string.connect_usb)
-            target = null
-            return
+        serverId = route.serverId
+        computerName = route.name
+        target = route.target
+        pairing = route.pairing
+    }
+
+    private fun ask() {
+        val route = question ?: return
+        questionDialog?.dismiss()
+        questionDialog = AlertDialog.Builder(this).setTitle(R.string.unknown_title)
+            .setMessage(getString(R.string.unknown_text, route.name,
+                route.target?.addresses.orEmpty().joinToString(", ")))
+            .setPositiveButton(R.string.connect) { _, _ ->
+                question = null
+                take(route)
+                restart()
+            }
+            .setNegativeButton(android.R.string.cancel) { dialog, _ -> dialog.cancel() }
+            .setOnCancelListener {
+                question = null
+                if (target == null && !cable) goHome()
+            }
+            .show()
+    }
+
+    private fun route(intent: Intent): Route? {
+        if (intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED) {
+            // The token is for the network, once the cable is gone.
+            return Route(intent, null, getString(R.string.connect_usb), null, Pairing.Token)
         }
         val data: Uri? = intent.data
-        if (data != null && data.scheme == "bsmd" && data.host == "pair") {
-            val addresses = (data.getQueryParameter("a") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-            val secret = data.getQueryParameter("s") ?: ""
-            val ticket = data.getQueryParameter("t") ?: ""
-            serverId = data.getQueryParameter("id")
-            computerName = data.getQueryParameter("n") ?: "Linux"
-            val port = data.getQueryParameter("p")?.toIntOrNull() ?: DEFAULT_PORT
-            val secretBytes = try { B64.decode(secret) } catch (error: IllegalArgumentException) { null }
-            if (addresses.isNotEmpty() && ticket.length == 16 && secretBytes != null && secretBytes.size >= 16) {
-                target = Target.Network(addresses, port, serverId, data.getQueryParameter("fp"))
-                pairing = Pairing.Ticket(ticket, secretBytes)
-                return
-            }
-        }
-        val id = intent.getStringExtra(EXTRA_SERVER)
-        val known = id?.let { store.computer(it) }
+        if (data != null) return linkRoute(intent, data)
+        val known = intent.getStringExtra(EXTRA_SERVER)?.let { store.computer(it) }
         if (known != null) {
-            serverId = known.serverId
-            computerName = known.name
-            val preferred = intent.getStringExtra(EXTRA_ADDRESS)
-            val addresses = (listOfNotNull(preferred) + known.addresses).distinct()
-            target = networkTarget(known, addresses)
-            pairing = if (store.token(known.serverId) != null) Pairing.Token else Pairing.Confirm
-            return
+            val addresses = (listOfNotNull(intent.getStringExtra(EXTRA_ADDRESS)) + known.addresses).distinct()
+            return Route(intent, known.serverId, known.name, networkTarget(known, addresses),
+                if (store.token(known.serverId) != null) Pairing.Token else Pairing.Confirm)
         }
-        val addresses = intent.getStringArrayExtra(EXTRA_ADDRESSES)?.toList()
-        if (!addresses.isNullOrEmpty()) {
-            serverId = intent.getStringExtra(EXTRA_SERVER_HINT)
-            computerName = addresses.first()
-            target = Target.Network(addresses, intent.getIntExtra(EXTRA_PORT, DEFAULT_PORT), serverId,
-                intent.getStringExtra(EXTRA_FP))
-            pairing = Pairing.Confirm
-            return
+        val addresses = Net.usable(intent.getStringArrayExtra(EXTRA_ADDRESSES)?.filterNotNull().orEmpty())
+        if (addresses.isEmpty()) return null
+        val hint = intent.getStringExtra(EXTRA_SERVER_HINT)
+        return Route(intent, hint, addresses.first(), Target.Network(addresses,
+            intent.getIntExtra(EXTRA_PORT, DEFAULT_PORT), hint, intent.getStringExtra(EXTRA_FP)), Pairing.Confirm)
+    }
+
+    /** A bsmd://pair link, usually from the QR code; null when something is missing in it. */
+    private fun linkRoute(intent: Intent, data: Uri): Route? {
+        if (data.scheme != "bsmd" || data.host != "pair") return null
+        val addresses = Net.usable((data.getQueryParameter("a") ?: "").split(","))
+        val port = (data.getQueryParameter("p") ?: "$DEFAULT_PORT").toIntOrNull()
+        val ticket = data.getQueryParameter("t") ?: ""
+        val secret = try {
+            B64.decode(data.getQueryParameter("s") ?: "")
+        } catch (error: IllegalArgumentException) {
+            ByteArray(0)
         }
-        target = null
+        if (addresses.isEmpty() || port == null || port !in 1..65535 || ticket.length != 16 || secret.size < 16) return null
+        val id = data.getQueryParameter("id")
+        val name = Net.readableName(data.getQueryParameter("n") ?: "").ifEmpty { "Linux" }
+        return Route(intent, id, name, Target.Network(addresses, port, id, data.getQueryParameter("fp")),
+            Pairing.Ticket(ticket, secret))
     }
 
     private fun networkTarget(known: Computer, addresses: List<String> = known.addresses) =
@@ -274,6 +322,9 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         null                                     // unplugged meanwhile, or no permission for it
     }
 
+    private fun cablePlugged(): Boolean =
+        !(getSystemService(Context.USB_SERVICE) as? UsbManager)?.accessoryList.isNullOrEmpty()
+
     private fun cableTarget(): Target? {
         val network = serverId?.let { store.computer(it) }?.let { networkTarget(it) }
         return if (cableSilent && network != null) network else openCable() ?: network
@@ -283,10 +334,15 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private fun connect() {
         if (!started || session != null) return
         reconnectPending = false
+        handler.removeCallbacks(reconnect)
         if (cable) target = cableTarget()
         val t = target
         if (t == null && cable && store.bool(MainActivity.PREF_AUTO, true)) {
             scheduleReconnect(getString(R.string.reason_usb))
+            return
+        }
+        if (t == null && question != null) {
+            showOverlay(getString(R.string.app_name), "", false)       // behind the question
             return
         }
         if (t == null) {
@@ -300,6 +356,8 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         viewW = display.safeWidth.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         viewH = display.safeHeight.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         showOverlay(getString(R.string.state_connecting, computerName), "", true)
+        canvas = FrameCanvas()                   // its own: an earlier session may still be painting
+        display.canvas = canvas
         // On the cable: the token when paired, otherwise the codes on both screens.
         val s = Session(store, t, if (t is Target.Accessory) Pairing.Confirm else pairing, hello(t), canvas, this)
         session = s
@@ -325,7 +383,8 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private fun hello(t: Target): JSONObject {
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
-        canvas.maxSide = maxOf(metrics.widthPixels, metrics.heightPixels)
+        // The view too: right after the phone was turned or unfolded its size may be the old one.
+        canvas.maxSide = maxOf(maxOf(metrics.widthPixels, metrics.heightPixels), maxOf(viewW, viewH))
         val version = try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "1"
         } catch (error: PackageManager.NameNotFoundException) {
@@ -363,14 +422,15 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         }
     }
 
-    private fun scheduleReconnect(why: String) {
+    /** [buttons]: what the person can do about [why] meanwhile. */
+    private fun scheduleReconnect(why: String, buttons: List<Pair<String, () -> Unit>> = emptyList()) {
         if (!started || reconnectPending) return
         reconnectPending = true
         attempts++
         val delay = longArrayOf(1000, 2000, 4000, 8000, 15000, 30000)[minOf(attempts - 1, 5)]
         showOverlay(getString(R.string.state_reconnecting, attempts), why, true,
-            buttons = listOf(getString(R.string.choose_computer) to { goHome() }))
-        handler.postDelayed({ if (reconnectPending) connect() }, delay)
+            buttons = buttons + (getString(R.string.choose_computer) to { goHome() }))
+        handler.postDelayed(reconnect, delay)
     }
 
     private fun watchNetwork(on: Boolean) {
@@ -379,13 +439,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     // A network came back: try now instead of waiting for the backoff.
-                    handler.post {
-                        if (reconnectPending) {
-                            handler.removeCallbacksAndMessages(null)
-                            reconnectPending = false
-                            connect()
-                        }
-                    }
+                    handler.post(reconnect)
                 }
             }
             try {
@@ -409,7 +463,13 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         if (from !== session) return@runOnUiThread
         // The code must stay readable while the person walks to the computer.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        showOverlay(getString(R.string.state_pairing), getString(R.string.pair_code_text), true, code)
+        val cancel = getString(android.R.string.cancel) to { goHome() }
+        val match = getString(R.string.codes_match) to {
+            showOverlay(getString(R.string.state_allow), getString(R.string.pair_allow_text), true, code, listOf(cancel))
+            from.codesMatch()
+        }
+        showOverlay(getString(R.string.state_pairing), getString(R.string.pair_code_text), false, code,
+            listOf(match, cancel))
     }
 
     override fun onReady(from: Session, computer: Computer) = runOnUiThread {
@@ -443,6 +503,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     }
 
     override fun onFrame(from: Session) {
+        if (from !== session) return
         if (overlayPanel.visibility == View.VISIBLE) runOnUiThread { if (from === session) hideOverlay() }
         display.postInvalidate()
     }
@@ -483,12 +544,14 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             connect()
             return@runOnUiThread
         }
-        // Without an answer over the cable the network has its turn, then the cable again.
-        cableSilent = target is Target.Accessory && from.stats.connectedAt == 0L && retry
-        if (retry && store.bool(MainActivity.PREF_AUTO, true)) {
-            scheduleReconnect(text)
+        if (retry && from.keptWaiting && from.stats.connectedAt != 0L &&
+            SystemClock.elapsedRealtime() - from.stats.connectedAt < 15_000) {
+            connect()                       // paired; the computer gave up while the code was compared here
             return@runOnUiThread
         }
+        // Without an answer over the cable the network has its turn, then the cable again.
+        cableSilent = target is Target.Accessory && from.stats.connectedAt == 0L && retry
+        val cableIsNext = cable && target is Target.Network && cablePlugged()
         val buttons = ArrayList<Pair<String, () -> Unit>>()
         if (reason in setOf("unknown_device", "revoked", "auth_failed")) {
             buttons.add(getString(R.string.pair_again) to {
@@ -498,7 +561,12 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             })
         } else if (reason == "certificate" && id != null && store.computer(id) != null) {
             buttons.add(getString(R.string.forget_this) to { forget(id) })
-        } else if (reason !in setOf("certificate", "mitm", "other_computer", "disabled")) {
+        }
+        if ((retry || cableIsNext) && store.bool(MainActivity.PREF_AUTO, true)) {
+            scheduleReconnect(text, buttons)
+            return@runOnUiThread
+        }
+        if (buttons.isEmpty() && reason !in setOf("certificate", "mitm", "other_computer", "disabled")) {
             buttons.add(getString(R.string.retry) to { retry() })
         }
         buttons.add(getString(R.string.choose_computer) to { goHome() })
@@ -666,6 +734,10 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         const val EXTRA_ADDRESSES = "addresses"
         const val EXTRA_PORT = "port"
         const val EXTRA_FP = "fingerprint"
+
+        /** Marks the intents of [forAddress], which other apps cannot know: the person chose that computer here. */
+        private const val EXTRA_CHOSEN = "chosen"
+        private val chosenHere = UUID.randomUUID().toString()
         const val PREF_BRIGHTNESS = "computer_brightness"
         const val PREF_IMMERSIVE = "immersive"
         const val PREF_PRESENTATION = "presentation"
@@ -693,5 +765,6 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
                        fingerprint: String?): Intent =
             Intent(context, DisplayActivity::class.java).putExtra(EXTRA_ADDRESSES, addresses.toTypedArray())
                 .putExtra(EXTRA_PORT, port).putExtra(EXTRA_SERVER_HINT, serverId).putExtra(EXTRA_FP, fingerprint)
+                .putExtra(EXTRA_CHOSEN, chosenHere)
     }
 }

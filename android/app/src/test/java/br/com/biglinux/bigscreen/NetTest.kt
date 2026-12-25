@@ -52,6 +52,20 @@ class NetTest {
     }
 
     @Test
+    fun linkAddressesAreFilteredAndLimited() {
+        assertEquals(listOf("192.168.1.20", "pc.ts.net"),
+            Net.usable(listOf(" 192.168.1.20", "", "http://x", "pc.ts.net", "192.168.1.20", "a b")))
+        assertEquals(Net.MAX_ADDRESSES, Net.usable((1..200).map { "10.0.0.$it" }).size)
+    }
+
+    @Test
+    fun namesFromOutsideStayOneReadableLine() {
+        assertEquals("My PC (192.168.1.2)?", Net.readableName("My\n PC\u202E (192.168.1.2)?\u0000 "))
+        assertEquals(40, Net.readableName("x".repeat(500)).length)
+        assertEquals("", Net.readableName("\u200B\u2028"))
+    }
+
+    @Test
     fun typedAddressesAreReadOrRefused() {
         fun read(text: String) = Net.parse(text)?.let { "${it.host} ${it.port}" }
         assertEquals("192.168.1.20 7717", read(" 192.168.1.20 "))

@@ -154,9 +154,11 @@ class DisplayView(context: Context) : View(context) {
     }
 
     private fun send(kind: Int, event: MotionEvent) {
-        if (dest.width() <= 0 || dest.height() <= 0) return
-        val x = ((event.getX(0) - dest.left) * canvas.width / dest.width()).toInt().coerceIn(0, canvas.width - 1)
-        val y = ((event.getY(0) - dest.top) * canvas.height / dest.height()).toInt().coerceIn(0, canvas.height - 1)
+        val w = canvas.width                 // 0 as soon as the session ended, in its own thread
+        val h = canvas.height
+        if (w <= 0 || h <= 0 || dest.width() <= 0 || dest.height() <= 0) return
+        val x = ((event.getX(0) - dest.left) * w / dest.width()).toInt().coerceIn(0, w - 1)
+        val y = ((event.getY(0) - dest.top) * h / dest.height()).toInt().coerceIn(0, h - 1)
         listener?.onTouch(kind, x, y)
     }
 }

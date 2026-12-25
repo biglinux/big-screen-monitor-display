@@ -18,6 +18,7 @@ import java.net.Socket
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -44,6 +45,7 @@ sealed class Pairing {
 
 /** Called from the threads of the session given first, which may already have been replaced. */
 interface SessionListener {
+    /** Nothing is stored or drawn until the person compared the codes: [Session.codesMatch]. */
     fun onPairCode(from: Session, code: String, seconds: Int)
     fun onReady(from: Session, computer: Computer)
     fun onConfig(from: Session, config: JSONObject)
@@ -94,7 +96,7 @@ class FpsMeter {
 /**
  * One connection to a computer, in its own thread. Writes go through a queue
  * drained by a writer thread (never the UI thread); the reader decodes
- * rectangles into [canvas] and acknowledges each PRESENT.
+ * rectangles into [canvas], which belongs to this session, and acknowledges each PRESENT.
  */
 class Session(
     private val store: Store,
@@ -109,6 +111,11 @@ class Session(
     /** The computer that answered, once known. */
     @Volatile var serverId: String? = null
         private set
+
+    /** The computer approved long before the person here did: it may have given up meanwhile. */
+    @Volatile var keptWaiting = false
+        private set
+    private val codesCompared = CountDownLatch(1)
     private val closed = AtomicBoolean(false)
     @Volatile private var lastRx = 0L
     @Volatile private var handshakeDeadline = 0L
@@ -134,6 +141,9 @@ class Session(
         if (closed.compareAndSet(false, true)) shutdown(reason)
     }
 
+    /** The person saw the same code on both screens. */
+    fun codesMatch() = codesCompared.countDown()
+
     /** The session ended by itself: tells the listener, without waiting for a thread that may be blocked. */
     private fun end(reason: String, message: String, retry: Boolean) {
         if (!closed.compareAndSet(false, true)) return
@@ -146,6 +156,7 @@ class Session(
         writer?.interrupt()
         pinger?.interrupt()
         watchdog?.interrupt()
+        codesCompared.countDown()
         Thread({
             // In a thread of its own: a computer that stopped reading blocks every write, and
             // the connection must close all the same.
@@ -205,20 +216,25 @@ class Session(
             end(rejected.reason, rejected.detail,
                 rejected.reason in setOf("busy", "rate_limited", "shutdown", "closed", "paused"))
         } catch (other: OtherComputer) {
-            end(other.reason, other.detail, false)
+            end(other.reason, other.detail, other.retry)
         } catch (error: Bsdp.ProtocolException) {
             end("protocol", error.message ?: "", false)
         } catch (error: IOException) {
             end("io", error.message ?: error.javaClass.simpleName, true)
         } catch (error: Exception) {
             end("error", error.toString(), true)
+        } finally {
+            canvas.release()
         }
     }
 
     private class Rejected(val reason: String, val detail: String) : Exception(reason)
 
-    /** Not the computer this phone knows or was sent to (``certificate`` or ``other_computer``). */
-    private class OtherComputer(val reason: String, val detail: String) : Exception(reason)
+    /**
+     * Not the computer this phone knows or was sent to (``certificate`` or ``other_computer``).
+     * [retry]: it was only at some of the addresses, and the others did not answer.
+     */
+    private class OtherComputer(val reason: String, val detail: String, val retry: Boolean = false) : Exception(reason)
 
     /** After the handshake. */
     private class Channel(val input: DataInputStream, val output: OutputStream, val computer: Computer)
@@ -238,6 +254,10 @@ class Session(
         stats.transport = "usb-accessory"
         stats.address = "USB"
         socket = accessory.fd
+        if (closed.get()) {                              // close() found nothing to close yet
+            closeSocket()
+            throw IOException("closed")
+        }
         startWatchdog()
         val fd = accessory.fd.fileDescriptor
         return handshake(FileInputStream(fd), BufferedOutputStream(FileOutputStream(fd), 65536))
@@ -254,7 +274,7 @@ class Session(
             val winner = try {
                 race(addresses, network.port)
             } catch (error: IOException) {
-                throw refused ?: error
+                throw refused?.let { OtherComputer(it.reason, it.detail, retry = true) } ?: error
             }
             try {
                 val (input, out) = secure(winner.socket, winner.address, network)
@@ -263,7 +283,7 @@ class Session(
                 closeSocket()
                 refused = other
                 addresses = addresses - winner.address
-                if (addresses.isEmpty()) throw other
+                if (addresses.isEmpty()) throw other      // every one of them
             }
         }
     }
@@ -377,7 +397,9 @@ class Session(
         ssl.soTimeout = ANSWER_TIMEOUT_MS
         ssl.startHandshake()
         val fp = trust.fingerprint ?: throw IOException("no certificate")
-        if (!Trust.certificateHolds(target.fingerprint, B64.encode(fp))) {
+        // A link may name a computer this phone knows with a fingerprint of its own: both must hold.
+        val stored = target.serverId?.let { store.computer(it) }?.fingerprint
+        if (!listOf(target.fingerprint, stored).all { Trust.certificateHolds(it, B64.encode(fp)) }) {
             throw OtherComputer("certificate", "the computer's certificate changed")
         }
         certFingerprint = fp
@@ -433,12 +455,15 @@ class Session(
         val serverNonce = B64.decode(challenge.optString("nonce"))
         val deviceId = hello.getString("device_id")
         val token = store.token(answered)
+        val knownThere = challenge.optString("need") == "auth"
         val proof = Trust.proof(ticket = pairing is Pairing.Ticket, mayPair = pairing !is Pairing.Token,
-            knownThere = challenge.optString("need") == "auth", hasToken = token != null,
+            knownThere = knownThere, hasToken = token != null,
             pinned = pin.isNotEmpty(), cable = target is Target.Accessory)
         if (proof == Trust.Proof.TOKEN && token != null) {
             write(out, Bsdp.json(Bsdp.AUTH, JSONObject()
-                .put("proof", B64.encode(Bsdp.authProof(token, serverNonce, clientNonce, deviceId)))))
+                .put("proof", B64.encode(Bsdp.authProof(token, serverNonce, clientNonce, deviceId)))
+                .put("channel", B64.encode(Bsdp.channelProof(token, serverNonce, clientNonce, deviceId,
+                    certFingerprint)))))
         } else if (proof == Trust.Proof.TICKET && pairing is Pairing.Ticket) {
             write(out, Bsdp.json(Bsdp.PAIR, JSONObject().put("method", "ticket").put("ticket", pairing.ticket)
                 .put("proof", B64.encode(Bsdp.pairProof(pairing.secret, serverNonce, clientNonce, deviceId)))))
@@ -459,13 +484,15 @@ class Session(
         } else {
             throw Rejected("unknown_device", "this phone is no longer paired with the computer")
         }
-        val welcome = expect(input, Bsdp.WELCOME,
-            if (proof == Trust.Proof.CODES) DECISION_TIMEOUT_MS else ANSWER_TIMEOUT_MS).json()
+        val waitMs = if (proof == Trust.Proof.CODES) DECISION_TIMEOUT_MS else ANSWER_TIMEOUT_MS
+        val deadline = SystemClock.elapsedRealtime() + waitMs
+        val welcome = expect(input, Bsdp.WELCOME, waitMs).json()
+        if (proof == Trust.Proof.CODES) waitForThePerson(deadline)
         val newToken = welcome.optString("token")
         val announcedPin = welcome.optString("fp")
         val proven = token != null && MessageDigest.isEqual(B64.decode(welcome.optString("proof")),
             Bsdp.welcomeProof(token, serverNonce, clientNonce, deviceId, newToken, announcedPin))
-        val newPin = Trust.pinAfter(pin, seen, announcedPin, hasToken = token != null,
+        val newPin = Trust.pinAfter(proof, knownThere, pin, seen, announcedPin, hasToken = token != null,
             newToken = newToken.isNotEmpty(), proven = proven)
             ?: throw OtherComputer("certificate", "the computer did not prove that it is the paired one")
         if (newToken.isNotEmpty()) store.setToken(answered, B64.decode(newToken))
@@ -481,6 +508,15 @@ class Session(
         store.save(computer)
         store.lastServer = answered
         return Channel(input, out, computer)
+    }
+
+    /** Whoever answered may be in the middle and approve itself: only the person here can tell. */
+    private fun waitForThePerson(deadline: Long) {
+        keptWaiting = codesCompared.count > 0L
+        handshakeDeadline = deadline + ANSWER_TIMEOUT_MS       // the cable's watchdog leaves it to this wait
+        val compared = codesCompared.await(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)
+        if (closed.get()) throw IOException("closed")
+        if (!compared) throw Rejected("expired", "nobody confirmed the code on this phone")
     }
 
     private fun expect(input: DataInputStream, kind: Int, waitMs: Int = ANSWER_TIMEOUT_MS): Bsdp.Message {

@@ -29,6 +29,16 @@ object Net {
     fun isHost(text: String): Boolean = text.isNotEmpty() && text.length <= 253 &&
         text.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == ':' || it == '%' }
 
+    /** The addresses given by a link or another app that are worth trying, never more than are remembered. */
+    fun usable(given: List<String>): List<String> =
+        given.map { it.trim() }.filter { isHost(it) }.distinct().take(MAX_ADDRESSES)
+
+    /** A name from outside for a question to the person: one line, nothing invisible or reordering. */
+    fun readableName(given: String): String = given.filter {
+        !it.isISOControl() && it.category != CharCategory.FORMAT && it.category != CharCategory.LINE_SEPARATOR &&
+            it.category != CharCategory.PARAGRAPH_SEPARATOR
+    }.trim().take(40)
+
     class Endpoint(val host: String, val port: Int)
 
     /**

@@ -214,6 +214,11 @@ object Bsdp {
     fun authProof(token: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String): ByteArray =
         mac(token, "bsmd-auth-v1", serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII))
 
+    /** Sent beside [authProof]: covers the certificate this phone sees, none on the USB cable. */
+    fun channelProof(token: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String,
+                     fingerprint: ByteArray): ByteArray =
+        mac(token, "bsmd-channel-v1", serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII), fingerprint)
+
     fun pairProof(secret: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String): ByteArray =
         mac(secret, "bsmd-pair-v1", serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII))
 

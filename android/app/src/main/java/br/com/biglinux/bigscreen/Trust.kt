@@ -27,13 +27,19 @@ object Trust {
     }
 
     /**
-     * The pin to store after WELCOME, or null when the answer must be refused. Over the network
-     * the pin, the QR code or the codes on both screens already vouch for [seen]. Over the cable
-     * only [proven] (the computer knows the stored token) lets it replace what is stored.
+     * The pin to store after WELCOME, or null when the answer must be refused. [proven]: the
+     * computer knows the stored token. Over the network the pin vouches for [seen], and so does
+     * the person who compared the codes when the computer does not know this phone. A token
+     * without a pin is replaced only by a computer that proves it when that computer says it
+     * knows this phone, or when a link brought us there: its fingerprint is the link's word.
+     * Over the cable only the proof lets anything stored be replaced.
      */
-    fun pinAfter(pin: String, seen: String, announced: String, hasToken: Boolean, newToken: Boolean,
-                 proven: Boolean): String? {
-        if (seen.isNotEmpty()) return seen
+    fun pinAfter(proof: Proof, knownThere: Boolean, pin: String, seen: String, announced: String,
+                 hasToken: Boolean, newToken: Boolean, proven: Boolean): String? {
+        if (seen.isNotEmpty()) {
+            val mustProve = hasToken && pin.isEmpty() && (knownThere || proof == Proof.TICKET)
+            return if (mustProve && !proven) null else seen
+        }
         val newPin = announced.isNotEmpty() && announced != pin
         val accepted = if (hasToken) proven || !newToken && !newPin else pin.isEmpty() || !newPin
         return if (accepted) announced.ifEmpty { pin } else null
