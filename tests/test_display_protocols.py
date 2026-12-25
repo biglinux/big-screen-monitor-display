@@ -306,6 +306,25 @@ def test_turing_usb_open_and_frame(pid, size, shape):
     assert driver.present(sample_image(*size)).bytes == 0     # unchanged frames are not re-sent
 
 
+@pytest.mark.parametrize("wanted", [{"pid": 0x0028}, {"bus": 3, "address": 8}])
+def test_turing_usb_leaves_other_panels_alone(wanted):
+    store = {}
+    driver = turing_usb.TuringUSB(usb_module=fake_usb(FakeUsbDevice(0x0088, store)), **wanted)
+    with pytest.raises(DisplayError) as raised:
+        driver.open()
+    assert raised.value.kind == base.NOT_FOUND and not store
+
+
+def test_turing_usb_without_its_endpoints_is_refused():
+    store = {"answers": [ok_answer()]}
+    device_ = FakeUsbDevice(0x0088, store)
+    device_.interface = device_.interface[:1]
+    driver = turing_usb.TuringUSB(usb_module=fake_usb(device_))
+    with pytest.raises(DisplayError) as raised:
+        driver.open()
+    assert raised.value.kind == base.PROTOCOL and "writes" not in store and driver.dev is None
+
+
 def test_turing_usb_jpeg_fallback(monkeypatch):
     monkeypatch.setattr(turing_usb, "MAX_PAYLOAD", 20_000)
     cmd, data = turing_usb.encode_frame(sample_image(480, 480), max_bytes=20_000)
@@ -392,7 +411,9 @@ def test_sysfs_scan(tmp_path):
     for name, values in (("3-2", {"idVendor": "1a86", "idProduct": "5722", "serial": "USB35INCHIPSV2",
                                   "busnum": "3", "devnum": "9"}),
                          ("3-2:1.0", {}), ("usb3", {"idVendor": "1d6b", "idProduct": "0002"}),
-                         ("4-1", {"idVendor": "046d", "idProduct": "c52b"})):
+                         ("4-1", {"idVendor": "046d", "idProduct": "c52b"}),
+                         ("4-2", {"idVendor": "1a86", "idProduct": "5722", "serial": "USB35INCHIPSV2",
+                                  "authorized": "0"})):            # refused by the administrator (USBGuard)
         folder = root / name
         folder.mkdir(parents=True)
         for key, value in values.items():

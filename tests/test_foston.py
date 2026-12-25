@@ -68,6 +68,16 @@ def test_parser_resynchronises_and_rejects_bad_crc():
     assert parser.crc_errors == 1 and parser.dropped > 0
 
 
+def test_parser_refuses_a_damaged_or_endless_header():
+    good = fsp.message(fsp.PONG, b"abcd")
+    damaged = bytearray(good)
+    damaged[4] ^= 0x01                            # sequence number: only the header CRC covers it
+    head = struct.pack("<2sBBHHIH", fsp.MAGIC, fsp.VERSION, fsp.PONG, 0, 0, fsp.MAX_PAYLOAD + 1, 0)
+    endless = head + struct.pack("<H", fsp.crc16(head))
+    parser = fsp.Parser()
+    assert [m.payload for m in parser.feed(bytes(damaged) + endless + good)] == [b"abcd"]
+
+
 def test_oversized_payload_refused():
     with pytest.raises(ValueError):
         fsp.message(fsp.RECT, b"\0" * (fsp.MAX_PAYLOAD + 1))
@@ -104,6 +114,8 @@ def test_hello_ack_parse():
     assert (ack.width, ack.height, ack.bpp, ack.os_version) == (800, 480, 16, (5, 0, 1400))
     assert ack.touch and ack.usb_switched and ack.brightness == 1
     assert ack.strings["port"] == "COM9:" and ack.strings["usb_previous"] == "Mass_Storage_Class"
+    with pytest.raises(ValueError):
+        fsp.HelloAck.parse(payload[:20])
 
 
 # ------------------------------------------------------- C core of the client
@@ -264,6 +276,16 @@ def test_impossible_panel_size_is_refused(width, height):
     with pytest.raises(DisplayError) as error:
         panel.open()
     assert error.value.kind == PROTOCOL and panel.hello is None
+
+
+def test_client_of_another_protocol_version_is_refused(monkeypatch):
+    panel = EmulatedPanel()
+    reply = panel.device._reply
+    panel.device._reply = lambda kind, payload: reply(
+        kind, struct.pack("<H", fsp.VERSION + 1) + payload[2:] if kind == fsp.HELLO_ACK else payload)
+    with pytest.raises(DisplayError) as error:
+        panel.open()
+    assert error.value.kind == PROTOCOL
 
 
 def test_short_touch_ends_the_link():
@@ -710,7 +732,7 @@ def test_bar_hides_brightness_when_the_panel_has_no_backlight_control():
     assert ui.buttons and not [b for b in ui.buttons if b[1] == "brightness"]
 
 
-def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_path):
+def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_path, monkeypatch):
     from bsmd.displays.foston import install
     sysfs = tmp_path / "sys"
     for block, ids in (("sdf", ("045e", "ffff")), ("sde", ("0781", "55bb"))):
@@ -733,6 +755,12 @@ def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_pat
     assert target == str(nav / "BigScreen" / "bsmd-ce.exe")
     assert pathlib.Path(target).read_bytes() == client.read_bytes()
     assert not os.path.exists(target + ".new")
+    # A volume that keeps other bytes than it was given: the client is not started from it.
+    copy = shutil.copyfile
+    monkeypatch.setattr(install.shutil, "copyfile", lambda source, new: (
+        copy(source, new), pathlib.Path(new).write_bytes(b"MZ" + bytes(2560))))
+    with pytest.raises(OSError, match="verification"):
+        install.install(str(nav), str(client))
 
 
 def test_packaged_client_matches_its_checksum():

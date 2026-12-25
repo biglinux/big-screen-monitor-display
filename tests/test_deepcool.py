@@ -15,7 +15,7 @@ import pytest
 
 from bsmd import health, runtime, settings, telemetry
 from bsmd.displays import discovery, registry
-from bsmd.displays.base import DISCONNECTED, PERMISSION, TELEMETRY, TIMEOUT, DisplayError
+from bsmd.displays.base import DISCONNECTED, IO, PERMISSION, PROTOCOL, TELEMETRY, TIMEOUT, DisplayError
 from bsmd.displays.deepcool import conflicts, drivers, hid, metrics, models, protocols
 from bsmd.displays.discovery import UsbDevice
 
@@ -240,6 +240,7 @@ def test_gather_never_invents_values():
     assert set(values.reasons) == {"temp", "power", "freq", "gpu_temp"}
     assert "permission" in values.reasons["power"] and values.usage == 42.0
     assert metrics.gather({"valid": False}, now).usage is None
+    assert metrics.gather(stats(now, cpu_power_at=now - 30), now).power is None
     assert metrics.gather(stats(now), now, "average").freq == 3900.0
 
 
@@ -394,6 +395,20 @@ def test_hid_write_errors_map_to_recovery_kinds(fake_hidraw, monkeypatch):
     with pytest.raises(DisplayError) as error:
         driver.hid.write(bytes(64))
     assert error.value.kind == TIMEOUT
+    monkeypatch.setattr(hid.os, "write", lambda fd, data: len(data) - 1)
+    with pytest.raises(DisplayError) as error:
+        driver.hid.write(bytes(64))
+    assert error.value.kind == IO
+    driver.close()
+
+
+@pytest.mark.parametrize("size", [0, 65])
+def test_hid_report_of_another_size_is_never_written(fake_hidraw, size):
+    driver = drivers.DeepCoolHid(FAMILY["deepcool_ak_pro"], 0x0012, str(fake_hidraw.path), "", "1-2")
+    driver.open()
+    with pytest.raises(ValueError):
+        driver.hid.write(bytes(size))
+    assert fake_hidraw.path.read_bytes() == b""
     driver.close()
 
 
@@ -500,6 +515,23 @@ def test_mystique_errors(fake_usb):
     with pytest.raises(DisplayError) as error:
         driver.present(metrics.build_frame(driver.family, {}, metrics.gather(stats(0.0), 0.0), 0.0))
     assert error.value.kind == DISCONNECTED
+
+
+def test_mystique_without_its_vendor_interface_is_left_alone(fake_usb):
+    class Keyboard(FakeInterface):
+        bInterfaceClass = 0x03
+    for interface in (Keyboard(FakeEndpoint(a) for a in (0x01, 0x81, 0x02, 0x82)), FakeInterface([FakeEndpoint(1)])):
+        fake_usb.get_active_configuration = lambda i=interface: [i]
+        with pytest.raises(DisplayError) as error:
+            drivers.DeepCoolMystique(FAMILY["deepcool_mystique"], 0x0009, 3, 9).open()
+        assert error.value.kind == PROTOCOL and not fake_usb.claimed and not fake_usb.writes
+
+
+def test_mystique_short_write_is_an_error(fake_usb):
+    fake_usb.write = lambda endpoint, data, timeout=None: len(data) - 1
+    with pytest.raises(DisplayError) as error:
+        drivers.DeepCoolMystique(FAMILY["deepcool_mystique"], 0x0009, 3, 9).open()
+    assert error.value.kind == IO and not fake_usb.claimed
 
 
 # ---------------------------------------------------------------- conflicts

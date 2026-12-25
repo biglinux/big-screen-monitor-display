@@ -41,6 +41,8 @@ def test_sensor_reports_split_at_20_pairs_and_clamp():
     pairs = {first[2 + 3 * i]: int.from_bytes(first[3 + 3 * i:5 + 3 * i], "big") for i in range(20)}
     assert pairs[5] == 0 and pairs[6] == 0xFFFF
     assert reports[1][1:3] == bytes([protocol.SENSOR, 2])
+    # Channels are one byte, and 0 is not one.
+    assert protocol.sensor_reports({0: 1, 256: 1, 257: 1}) == []
 
 
 def test_datetime_report_carries_the_backlight():
@@ -112,6 +114,12 @@ def test_theme_check_refuses_what_the_panel_cannot_serve():
     assert any("number widgets" in p for p in theme.check())
     with pytest.raises(ValueError):
         imgdat.compile_theme(theme)
+
+
+@pytest.mark.parametrize("widths,height,size", [((1,) * 11, 2, 22), ((1,) * 12, 2, 23)])
+def test_atlas_that_would_read_past_its_cells_is_refused(widths, height, size):
+    with pytest.raises(ValueError):
+        imgdat.Atlas(widths, height, bytes(size))
 
 
 def test_layout_key_follows_the_look_not_the_values(stats):
@@ -292,6 +300,42 @@ def test_driver_flashes_once_then_pushes_values(make_driver, stats):
     # A new driver (service restart) trusts the remembered layout.
     again = make_driver(FakePanel())
     assert again.flashed == drv.picture.key
+
+
+@pytest.mark.parametrize("size", [protocol.THEME_MIN - 1, protocol.THEME_MAX + 1])
+def test_picture_of_an_impossible_size_never_reaches_the_panel(make_driver, size):
+    panel = FakePanel()
+    drv = make_driver(panel)
+    writes = len(panel.writes)
+    with pytest.raises(DisplayError, match="out of range"):
+        drv.flash(layout.Compiled("k", bytes(size), None, {}))
+    assert len(panel.writes) == writes
+
+
+class OddAnswers(FakePanel):
+    """Answers the last block, or the end of the file, with something else."""
+
+    def __init__(self, at_end):
+        super().__init__()
+        self.at_end = at_end
+
+    def _handle(self, payload):
+        end = self.state == "ymodem" and not self.buffer and payload[0] == protocol.EOT
+        super()._handle(payload)
+        if end and self.at_end:
+            self.inbox[:] = [bytes([protocol.NAK]) + bytes(63)]
+
+    def _ack(self, value):
+        super()._ack(0x55 if value == protocol.ACK_DONE and not self.at_end else value)
+
+
+@pytest.mark.parametrize("at_end,what", [(False, "acknowledgement 85"), (True, "end of file refused")])
+def test_upload_with_an_unexpected_answer_is_not_taken_as_done(make_driver, stats, monkeypatch, at_end, what):
+    monkeypatch.setattr(sm_driver, "UPLOAD_ATTEMPTS", 1)
+    drv = make_driver(OddAnswers(at_end))
+    with pytest.raises(DisplayError, match=what):
+        drv.present(drv.build_frame(dict(settings.defaults()), stats))
+    assert drv.flashed is None
 
 
 def test_driver_follows_a_panel_that_restarts_on_reset(make_driver, stats):
@@ -801,6 +845,29 @@ def test_new_pictures_are_captured_while_the_current_one_stays_live(make_driver,
     drv._job["done"].wait(30)
     drv.present(other)
     assert drv.picture.source_key == other.key
+
+
+def test_one_capture_runs_at_a_time_and_waits_for_its_data(make_driver, stats, monkeypatch):
+    monkeypatch.setattr(sm_driver, "FLASH_SETTLE", 0.0)
+    drv = make_driver(FakePanel())
+    base = dict(settings.defaults(), brightness=40)
+    drv.present(drv.build_frame(base, stats))
+    drv.background_capture = True
+    release, started, dashboard = threading.Event(), [], layout.compiled
+
+    def slow(theme_spec, settings_, stats_, progress=None):
+        started.append(settings_["theme"])
+        release.wait(10)
+        return dashboard(theme_spec, settings_, stats_, progress)
+    monkeypatch.setattr(layout, "compiled", slow)
+    monkeypatch.setattr(sm_driver, "_lacks_data", lambda _settings, _stats: True)
+    drv.present(drv.build_frame(dict(base, theme="kojiro"), stats))
+    assert drv._job is None
+    monkeypatch.setattr(sm_driver, "_lacks_data", lambda _settings, _stats: False)
+    for theme_id in ("gkrellm", "planet", "old_computer"):
+        drv.present(drv.build_frame(dict(base, theme=theme_id), stats))
+    release.set()
+    assert drv._job["done"].wait(10) and started == ["gkrellm"]
 
 
 def test_media_hub_starts_once_when_sessions_ask_together(tmp_path, monkeypatch):

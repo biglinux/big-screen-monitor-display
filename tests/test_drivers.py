@@ -79,6 +79,47 @@ def test_ax206_bad_csw_is_protocol_error():
     assert error.value.kind == drivers.PROTOCOL
 
 
+def test_ax206_failed_command_is_not_taken_as_done():
+    driver, device = make_ax206()
+    driver.open()
+    driver.present(Image.new("RGB", (480, 320)))
+    read = device.read
+    device.read = lambda endpoint, length, timeout=None: read(endpoint, length)[:12] + b"\x01"
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.present(Image.new("RGB", (480, 320), (9, 90, 200)))
+    assert error.value.kind == drivers.PROTOCOL and driver._prev is None
+
+
+@pytest.mark.parametrize("width,height", [(2049, 480), (480, 2049), (0, 320)])
+def test_ax206_impossible_size_is_refused(width, height):
+    driver, _device = make_ax206(width, height)
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.open()
+    assert error.value.kind == drivers.PROTOCOL and driver.dev is None
+
+
+def test_ax206_never_touches_another_device():
+    driver, device = make_ax206()
+    device.idProduct = 0x0103
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.open()
+    assert error.value.kind == drivers.PROTOCOL and not device.writes
+    device.idProduct = driver.PID
+    driver.open()
+    device.idProduct = 0x0103
+    assert not driver.reset_port() and not device.reset_called
+
+
+def test_ax206_probe_notices_another_panel():
+    driver, device = make_ax206()
+    driver.open()
+    driver.probe()
+    device.width = 800
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.probe()
+    assert error.value.kind == drivers.PROTOCOL
+
+
 def test_ax206_status_of_an_earlier_command_is_skipped():
     driver, device = make_ax206()
     driver.open()
@@ -124,6 +165,31 @@ def test_turing_write_timeout_becomes_display_error():
     with pytest.raises(drivers.DisplayError) as error:
         driver.present(Image.new("RGB", (480, 320)))
     assert error.value.kind == drivers.TIMEOUT
+
+
+def test_serial_short_write_is_an_error():
+    class Short(fakes.FakeSerial):
+        def write(self, data):
+            return len(data) - 1
+    module = types.SimpleNamespace(Serial=Short, SerialTimeoutException=fakes.SerialTimeoutException)
+    port = transport.SerialTransport("/dev/null", serial_module=module).open()
+    with pytest.raises(drivers.DisplayError) as error:
+        port.write(b"abc")
+    assert error.value.kind == drivers.IO
+
+
+def test_failed_blit_resends_the_whole_frame():
+    driver = make_turing()
+    driver.open()
+    driver.present(Image.new("RGB", driver.native_size))
+    with pytest.raises(ValueError):
+        driver.present(Image.new("RGB", (10, 10)))
+    fakes.FakeSerial.instances[-1].faults = [fakes.SerialTimeoutException("Write timeout")]
+    changed = Image.new("RGB", driver.native_size)
+    changed.putpixel((3, 3), (255, 255, 255))
+    with pytest.raises(drivers.DisplayError):
+        driver.present(changed)
+    assert driver.present(changed).full
 
 
 def test_closing_a_stuck_port_discards_what_is_left(monkeypatch):
