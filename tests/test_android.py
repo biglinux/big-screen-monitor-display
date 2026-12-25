@@ -10,7 +10,6 @@ import operator
 import os
 import queue
 import secrets
-import select
 import socket
 import ssl
 import threading
@@ -547,8 +546,9 @@ def test_phones_waiting_for_a_session_are_limited(hub, monkeypatch):
 
 
 def test_discovery_answers_only_requests_and_not_too_many(hub):
-    clock = [100.0]
+    clock, judged = [100.0], []
     made = hub(clock=lambda: clock[0])
+    made._discovery = lambda judge=made._discovery: judged.append(judge())
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(3)
         answers = []
@@ -559,12 +559,13 @@ def test_discovery_answers_only_requests_and_not_too_many(hub):
         def read_until(nonce):
             while not answers or answers[-1] != nonce:
                 answers.append(json.loads(sock.recv(2048)[6:])["nonce"])
-        for data in (b"BSMD!1strange", b"", b"BSMD?1" + b"x" * 59):
+        refused = (b"BSMD!1strange", b"", b"BSMD?1" + b"x" * 59)
+        for data in refused:
             ask(data)
         for number in range(DISCOVERY_PER_SECOND + 10):
             ask(b"BSMD?1%d" % number)
         read_until(str(DISCOVERY_PER_SECOND - 1))
-        assert wait_for(lambda: not select.select([made.udp], [], [], 0)[0])
+        assert wait_for(lambda: len(judged) == len(refused) + DISCOVERY_PER_SECOND + 10)
         clock[0] += 1
         ask(b"BSMD?1next")
         read_until("next")
