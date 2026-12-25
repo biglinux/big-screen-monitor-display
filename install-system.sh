@@ -33,7 +33,7 @@ usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --destdir) DESTDIR="${2:?--destdir needs a directory}"; shift ;;
-        --destdir=*) DESTDIR="${1#*=}" ;;
+        --destdir=*) DESTDIR="${1#*=}"; : "${DESTDIR:?--destdir needs a directory}" ;;
         --skip-deps) SKIP_DEPS=1 ;;
         --print-deps) PRINT_DEPS=1 ;;
         --force) FORCE=1 ;;
@@ -259,7 +259,15 @@ install_files() {
                 rm -f "${ROOT}/${rel}"; warn "skipped invalid catalog ${lang}.po"; fi
         done
     else
-        warn "msgfmt not found: the interface stays in English (install gettext)"
+        # The catalogs of the previous install stay, and stay in the list.
+        if [ -f "${ROOT}/${MANIFEST_REL}" ]; then
+            while IFS= read -r file; do
+                case "$file" in
+                    /usr/share/locale/*/LC_MESSAGES/"${PKGNAME}.mo") INSTALLED+=("$file") ;;
+                esac
+            done < "${ROOT}/${MANIFEST_REL}"
+        fi
+        warn "msgfmt not found: translations were not updated (install gettext)"
     fi
     find "${ROOT}/usr/share/${PKGNAME}" -name __pycache__ -type d -prune -exec rm -rf {} +
     # Nobody can write bytecode under /usr: without it every start compiles all modules again.

@@ -163,6 +163,36 @@ def test_upgrade_removes_files_no_longer_shipped(tmp_path):
     assert (dest / "usr/bin/big-screen-monitor-tray").exists()
 
 
+@pytest.mark.skipif(shutil.which("msgfmt") is None, reason="needs gettext")
+def test_upgrade_without_gettext_keeps_the_translations(tmp_path):
+    dest = tmp_path / "root"
+    run(INSTALL, "--destdir", str(dest))
+    catalog = dest / "usr/share/locale/pt/LC_MESSAGES/big-screen-monitor-display.mo"
+    assert catalog.exists()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for folder in os.environ["PATH"].split(":"):
+        for program in (os.listdir(folder) if os.path.isdir(folder) else ()):
+            if program != "msgfmt" and not (tools / program).is_symlink():
+                (tools / program).symlink_to(os.path.join(folder, program))
+    run(INSTALL, "--destdir", str(dest), env={"PATH": str(tools)})
+    assert catalog.exists()
+    run(UNINSTALL, "--destdir", str(dest))
+    assert not catalog.exists()
+
+
+@pytest.mark.parametrize("script", [INSTALL, UNINSTALL])
+@pytest.mark.parametrize("arguments", [["--destdir="], ["--destdir", ""], ["--destdir"]])
+def test_empty_staging_directory_is_refused(tmp_path, script, arguments):
+    # "id" answers an ordinary user and nothing else exists for the script: it could not touch the system.
+    tools = stubs(tmp_path / "bin", id="echo 1000")
+    for name in ("dirname", "sed", "head", "tr"):
+        (tools / name).symlink_to(shutil.which(name))
+    result = subprocess.run([shutil.which("bash"), script, *arguments], capture_output=True, text=True, timeout=30,
+                            check=False, env={"PATH": str(tools), "LC_ALL": "C"})
+    assert result.returncode != 0 and "--destdir needs a directory" in result.stderr
+
+
 def test_strict_umask_still_installs_readable_files(tmp_path):
     dest = tmp_path / "root"
     subprocess.run(["bash", "-c", 'umask 077; exec bash "$@"', "sh", INSTALL, "--destdir", str(dest)],

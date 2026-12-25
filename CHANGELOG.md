@@ -35,6 +35,12 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Instalação manual:** a atualização apaga o que a versão nova não traz mais, os
   arquivos ficam legíveis com qualquer `umask`, e `--purge` apaga também os
   celulares pareados e o histórico.
+- **Depois de atualizar:** feche e abra de novo os aplicativos da bandeja (ou saia
+  da sessão e entre): os que já estavam abertos continuam na versão anterior. O
+  pacote passa a trazer os módulos compilados; se o gerenciador de pacotes reclamar
+  de arquivos `__pycache__` já existentes em
+  `/usr/share/big-screen-monitor-display`, são sobras de uma execução como root:
+  apague essas pastas e atualize de novo.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 

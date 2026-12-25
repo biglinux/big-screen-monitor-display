@@ -21,7 +21,7 @@ PURGE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --destdir) DESTDIR="${2:?--destdir needs a directory}"; shift ;;
-        --destdir=*) DESTDIR="${1#*=}" ;;
+        --destdir=*) DESTDIR="${1#*=}"; : "${DESTDIR:?--destdir needs a directory}" ;;
         --purge) PURGE=1 ;;
         -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
