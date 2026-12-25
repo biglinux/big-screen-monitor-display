@@ -307,7 +307,6 @@ def fake_hidraw(tmp_path, monkeypatch):
     node = types.SimpleNamespace(path=tmp_path / "hidraw7", pid=0x0012)
     node.path.write_bytes(b"")
     monkeypatch.setattr(hid, "hidraw_identity", lambda fd: (0x3633, node.pid))
-    monkeypatch.setattr(conflicts, "find_conflicts", lambda: [])
     return node
 
 
@@ -478,7 +477,6 @@ def fake_usb(monkeypatch):
     monkeypatch.setitem(sys.modules, "usb", module)
     monkeypatch.setitem(sys.modules, "usb.core", core)
     monkeypatch.setitem(sys.modules, "usb.util", util)
-    monkeypatch.setattr(conflicts, "find_conflicts", lambda: [])
     monkeypatch.setattr(drivers.time, "sleep", lambda s: None)
     return device
 
