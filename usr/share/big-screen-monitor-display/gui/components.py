@@ -90,6 +90,16 @@ def info_row(title, subtitle="—", lines=0):
     return row
 
 
+def slider(low, high, step=1):
+    """Horizontal scale. The wheel over it scrolls the page, as over any other row."""
+    scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+    scale.set_hexpand(True)
+    for controller in scale.observe_controllers():
+        if isinstance(controller, Gtk.EventControllerScroll):
+            controller.set_propagation_phase(Gtk.PropagationPhase.NONE)
+    return scale
+
+
 def group_column(*groups):
     column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
     for group in groups:

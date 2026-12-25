@@ -25,6 +25,7 @@ from bsmd.kojiro import data as kdata  # noqa: E402
 from bsmd.kojiro import model, presets, store, wallpaper  # noqa: E402
 from bsmd.kojiro.engine import KojiroTheme  # noqa: E402
 from bsmd.themes import REGISTRY  # noqa: E402
+from gui import components as ui  # noqa: E402
 from kojiro_editor import DesignCanvas, EditorState, PreviewWorker  # noqa: E402
 
 PREVIEW_SIZES = (("800x480", (800, 480)), ("480x320", (480, 320)), ("1024x600", (1024, 600)),
@@ -570,9 +571,8 @@ class KojiroPage:
 
     def _scale_row(self, title, low, high, value, callback, step=1):
         row = Adw.ActionRow(title=title)
-        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        scale = ui.slider(low, high, step)
         scale.set_value(value)
-        scale.set_hexpand(True)
         scale.set_size_request(150, -1)
         scale.set_draw_value(True)
         scale.set_value_pos(Gtk.PositionType.RIGHT)

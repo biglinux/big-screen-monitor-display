@@ -138,6 +138,10 @@ def run_main(window):
         pump(0.8)
         built.append(key in window.sections and window.content_stack.get_visible_child_name() == key)
     check("all_sections_built", all(built))
+    sliders = [w for w in widgets(window) if isinstance(w, Gtk.Scale)]
+    check("sliders_leave_the_wheel", len(sliders) > 10 and not any(
+        isinstance(c, Gtk.EventControllerScroll) and c.get_propagation_phase() != Gtk.PropagationPhase.NONE
+        for scale in sliders for c in scale.observe_controllers()))
     check("collapsed_at_default_width", window.split.get_collapsed())
 
     # Unfocused window: the visible preview shows a still frame and does not animate.

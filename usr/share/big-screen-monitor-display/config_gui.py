@@ -573,9 +573,8 @@ class ConfigWindow(Adw.ApplicationWindow):
         row = Adw.ActionRow(title=title)
         if subtitle:
             row.set_subtitle(subtitle)
-        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        scale = ui.slider(low, high, step)
         scale.set_value(self.values.get(key, low))
-        scale.set_hexpand(True)
         scale.set_size_request(200, -1)
         scale.set_valign(Gtk.Align.CENTER)
         scale.set_draw_value(True)

@@ -94,8 +94,8 @@ def test_window_flows(tmp_path):
     checks = drive(tmp_path, "main", [simulated("simulated", (480, 320)), simulated("simulated-1", (320, 480))])
     assert checks["sections"] == ["home", "displays", "themes", "kojiro", "big_media_player", "brother_away",
                                   "performance", "diagnostics", "preferences"]
-    for name in ("all_sections_built", "unfocused_preview_still", "visible_preview_renders", "hidden_previews_idle",
-                 "renderers_inactive",
+    for name in ("all_sections_built", "sliders_leave_the_wheel", "unfocused_preview_still",
+                 "visible_preview_renders", "hidden_previews_idle", "renderers_inactive",
                  "bar_hidden_initially", "bar_shown_after_edit", "apply_enabled", "applied_value_saved",
                  "bar_hidden_after_apply", "discard_restores", "brightness_synced", "restore_loads_defaults",
                  "restore_not_saved", "use_theme_selects", "search_filters", "story_queued", "skin_selected",
