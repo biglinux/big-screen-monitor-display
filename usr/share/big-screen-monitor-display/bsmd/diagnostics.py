@@ -106,10 +106,10 @@ def run_checks(status_file=None):
     path = settings.config_path()
     _values, problems = settings.read_file(path)
     exists = os.path.exists(path)
-    legacy = settings.find_legacy_files(home_glob=os.path.expanduser("~"), root_home="/nonexistent")
-    if not exists and legacy:
+    legacy = settings.legacy_path(os.path.expanduser("~"))
+    if not exists and os.path.isfile(legacy):
         checks.append(_check("settings", _("Settings file"), False,
-                             _("Old per-user settings found in {path}; they can be imported.").format(path=legacy[0]),
+                             _("Old per-user settings found in {path}; they can be imported.").format(path=legacy),
                              severity="warning", fix="migrate"))
     else:
         checks.append(_check("settings", _("Settings file"), not problems,

@@ -7,6 +7,7 @@ GSettings and private XDG directories. Never touches the desktop or /etc.
     python3 tests/gui_driver.py APP_DIR SCENARIO
 """
 
+import copy
 import json
 import os
 import sys
@@ -57,6 +58,14 @@ def applied(window):
     while window.apply_spinner.get_visible() and time.monotonic() < deadline:
         pump(0.1)
     pump(0.5)
+
+
+def until(condition):
+    """Wait for what the window notices by itself, at its next check of the file (2 to 3 s)."""
+    deadline = time.monotonic() + 10
+    while not condition() and time.monotonic() < deadline:
+        pump(0.2)
+    return condition()
 
 
 def check(name, value):
@@ -448,6 +457,20 @@ def run_shared_file(window):
     saved = settings.read_file(path)[0]
     check("both_saved", (saved["brightness"], saved["std_scheme"], saved["displays"]))
     check("nothing_pending", not window.pending_revealer.get_reveal_child())
+    before = copy.deepcopy(window.saved)
+    window._restore()                                     # then every value put back by hand
+    for key in settings.changes(window.values, before):
+        if key != "displays":
+            window._set(key, before[key])
+    for key, value in before["displays"]["simulated"].items():
+        window.displays_page._set("simulated", key, value)
+    check("undone_by_hand", not window.pending_revealer.get_reveal_child())
+    settings.update({"brightness": 45}, path)
+    window._set("std_scheme", "dracula")
+    window._apply()
+    applied(window)
+    saved = settings.read_file(path)[0]
+    check("undone_restore_replaces_nothing", (saved["brightness"], saved["std_scheme"]))
     window._restore()
     window._apply()
     applied(window)
@@ -459,12 +482,11 @@ def run_damaged(window):
     path = os.environ["BSM_CONFIG"]
     settings.save(dict(settings.defaults(), theme="planet"), path)
     settings.save(dict(settings.defaults(), theme="planet", brightness=30), path)
-    pump(2.5)
+    until(lambda: window.values["brightness"] == 30)
     check("banner_hidden", not window.damage_banner.get_revealed())
     with open(path, "a", encoding="utf-8") as handle:
         handle.write(",")
-    pump(2.5)
-    check("banner_shown", window.damage_banner.get_revealed())
+    check("banner_shown", until(window.damage_banner.get_revealed))
     check("banner_button", window.damage_banner.get_button_label())
     window._set("std_scheme", "nord")
     window.damage_banner.emit("button-clicked")
@@ -474,11 +496,42 @@ def run_damaged(window):
     with open(path + ".damaged", encoding="utf-8") as handle:
         check("damaged_kept", handle.read().endswith(","))
     check("banner_gone", not window.damage_banner.get_revealed())
+    good = settings.read_file(path)[0]
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(",")
+    check("banner_back", until(window.damage_banner.get_revealed))
+    settings.atomic_write_json(path, dict(good, brightness=44))      # repaired by hand, unseen
+    window._set("std_header", False)
+    window._apply()
+    applied(window)
+    saved = settings.read_file(path)[0]
+    check("repaired_file_is_kept", (saved["theme"], saved["brightness"], saved["std_header"]))
+    window.close()
+
+
+def run_unreadable(window):
+    """The file is good but cannot be opened: nothing is offered in its place."""
+    path = os.environ["BSM_CONFIG"]
+    settings.save(dict(settings.defaults(), theme="planet"), path)
+    until(lambda: window.values["theme"] == "planet")
+    window._set("std_scheme", "nord")
+    os.chmod(path, 0)
+    check("banner_shown", until(window.damage_banner.get_revealed))
+    check("banner_title", window.damage_banner.get_title())
+    check("banner_button", window.damage_banner.get_button_label() or "")
+    check("values_kept", (window.values["theme"], window.values["std_scheme"]))
+    check("apply_closed", not window.apply_button.get_sensitive() and not window._apply())
+    os.chmod(path, 0o644)
+    check("file_untouched", settings.read_file(path)[0]["theme"] == "planet"
+          and not os.path.exists(path + ".damaged"))
+    check("banner_gone", until(lambda: not window.damage_banner.get_revealed()))
+    check("apply_open", window.apply_button.get_sensitive())
     window.close()
 
 
 SCENARIOS = {"main": run_main, "stopped": run_stopped, "narrow": run_narrow, "deepcool": run_deepcool,
-             "android": run_android, "empty": run_empty, "shared_file": run_shared_file, "damaged": run_damaged}
+             "android": run_android, "empty": run_empty, "shared_file": run_shared_file, "damaged": run_damaged,
+             "unreadable": run_unreadable}
 original = config_gui.ConfigWindow.__init__
 
 

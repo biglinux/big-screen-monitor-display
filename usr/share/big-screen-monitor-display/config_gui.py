@@ -89,18 +89,18 @@ def save_settings(values):
     return control.save_settings(values, helper=HELPER)
 
 
-def save_changes(before, after):
+def save_changes(before, after, over_damage=False):
     """Write only what ``after`` changes in ``before``."""
-    return control.save_changes(before, after, helper=HELPER)
+    return control.save_changes(before, after, helper=HELPER, over_damage=over_damage)
 
 
 def settings_stamp():
-    """Changes whenever the settings file is replaced."""
+    """Changes whenever the settings file is replaced or its permissions change."""
     try:
         info = os.stat(settings.config_path())
     except OSError:
         return None
-    return info.st_mtime_ns, info.st_size, info.st_ino
+    return info.st_ctime_ns, info.st_size, info.st_ino
 
 
 def play_success_sound():
@@ -256,9 +256,9 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.set_size_request(360, 480)
         ui.load_css()
         apply_style(load_gui_settings().get("style", "system"))
-        self._replace_all = False        # defaults or the good copy restored: Apply writes the whole file
-        self.damage_banner = Adw.Banner(title=_("The settings file is damaged and could not be read, so the "
-                                                "options show the default values. The damaged file is kept."))
+        self._replace_all = False        # defaults restored: Apply writes the whole file
+        self.saved = None
+        self.damage_banner = Adw.Banner()
         self.damage_banner.connect("button-clicked", lambda *_: self._repair())
         self._read_saved()
         self.values = copy.deepcopy(self.saved)
@@ -949,8 +949,10 @@ class ConfigWindow(Adw.ApplicationWindow):
 
     def _refresh_dirty(self):
         dirty = settings.changes(self.saved, self.values)
+        if not dirty:
+            self._replace_all = False
         applying = self.apply_spinner.get_visible()
-        self.apply_button.set_sensitive(bool(dirty) and not applying)
+        self.apply_button.set_sensitive(bool(dirty) and not applying and not self._unreadable)
         self.revert_button.set_sensitive(bool(dirty) and not applying)
         self.changes_label.set_label(_("Unsaved changes ({count})").format(count=len(dirty)) if dirty else
                                      (_("Applying…") if applying else ""))
@@ -971,12 +973,24 @@ class ConfigWindow(Adw.ApplicationWindow):
         return PREVIEW_SIZES.get(self.values.get("size"), (480, 320))
 
     def _read_saved(self):
-        self._saved_stamp = settings_stamp()
-        self.saved, _problems, readable = settings.read_file_checked(settings.config_path())
-        self._good_copy = None if readable else settings.read_backup()
-        self.damage_banner.set_button_label(_("Restore the Last Good Copy") if self._good_copy
-                                            else _("Use the Default Values"))
-        self.damage_banner.set_revealed(not readable)
+        stamp = settings_stamp()
+        saved, _problems, error = settings.read_file_checked(settings.config_path())
+        self._unreadable = error if isinstance(error, OSError) else None
+        self._damaged = error is not None and self._unreadable is None
+        self._saved_stamp = None if self._unreadable else stamp      # unreadable: tried again at each check
+        if self.saved is None or self._unreadable is None:
+            self.saved = saved
+        self._good_copy = settings.read_backup() if self._damaged else None
+        if self._unreadable:
+            self.damage_banner.set_title(_("The settings file could not be read, so changes cannot be saved: "
+                                           "{error}").format(error=self._unreadable.strerror))
+            self.damage_banner.set_button_label(None)
+        elif self._damaged:
+            self.damage_banner.set_title(_("The settings file is damaged and could not be read, so the "
+                                           "options show the default values. The damaged file is kept."))
+            self.damage_banner.set_button_label(_("Restore the Last Good Copy") if self._good_copy
+                                                else _("Use the Default Values"))
+        self.damage_banner.set_revealed(error is not None)
 
     def _reread(self, before):
         """Take the file as it is now and keep what was edited here since ``before``."""
@@ -987,15 +1001,15 @@ class ConfigWindow(Adw.ApplicationWindow):
         changed = settings.changes(shown, self.values)
         if changed:
             self._reload_widgets(kojiro="kojiro" in changed or any(
-                entry is None or "kojiro" in entry for entry in changed.get("displays", {}).values()))
+                "kojiro" in entry for entry in changed.get("displays", {}).values()))
         else:
             self._refresh_dirty()
 
     def _repair(self):
         """Replace the damaged file with the last good copy (else the defaults)."""
-        self.values = settings.patched(self._good_copy or settings.defaults(),
-                                       settings.changes(self.saved, self.values))
-        self._replace_all = True
+        pending = settings.changes(self.saved, self.values)
+        self.saved = self._good_copy or settings.defaults()
+        self.values = settings.patched(self.saved, pending)
         self._reload_widgets()
         self._apply()
 
@@ -1038,15 +1052,16 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.toast(_("Defaults loaded. Press Apply to use them."))
 
     def _apply(self):
-        before, values = self.saved, copy.deepcopy(self.values)
+        if self._unreadable:
+            self._error(_("Could not apply the settings"), self.damage_banner.get_title())
+            return False
+        before, values, damaged = self.saved, copy.deepcopy(self.values), self._damaged
         restored, self._replace_all = self._replace_all, False
-        # Over a damaged file, what the window shows is what is written.
-        replace = restored or self.damage_banner.get_revealed()
         self.apply_spinner.set_visible(True)
         self._refresh_dirty()
 
         def worker():
-            ok, message = save_settings(values) if replace else save_changes(before, values)
+            ok, message = save_settings(values) if restored else save_changes(before, values, damaged)
             GLib.idle_add(self._applied, ok, message, values, restored)
 
         threading.Thread(target=worker, daemon=True).start()

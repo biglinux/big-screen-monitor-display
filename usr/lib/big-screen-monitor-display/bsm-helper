@@ -4,10 +4,11 @@
 Only these fixed verbs exist - no argument is ever passed to a shell:
 
     bsm-helper apply-settings      validated JSON on stdin -> /etc/.../settings.json. With a
-                                   "changes" member only that part is merged into the file
+                                   "changes" member only that part is merged into the file;
+                                   with "over_damage" too, the rest replaces a damaged file
     bsm-helper service VERB        VERB in start|stop|restart|enable|disable
     bsm-helper recover             ask the running service to reconnect (SIGUSR1)
-    bsm-helper migrate             import the newest legacy per-user settings once
+    bsm-helper migrate             import the 3.x per-user settings once
     bsm-helper display-command     validated JSON on stdin -> command spool of the
                                    running service (test pattern, identify, reconnect)
     bsm-helper import-wallpaper    PNG on stdin (already normalised by the window, as the
@@ -59,11 +60,16 @@ def spool(command):
     except OSError:
         fail("the service is not running")
     name = f"{time.time_ns()}-{os.getpid()}.json"
+    partial = f".{name}"
     try:
-        fd = os.open(f".{name}", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=directory)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(command, handle)
-        os.rename(f".{name}", name, src_dir_fd=directory, dst_dir_fd=directory)
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(command, handle)
+            os.rename(partial, name, src_dir_fd=directory, dst_dir_fd=directory)
+        except OSError:
+            os.unlink(partial, dir_fd=directory)      # the service leaves dot files alone
+            raise
     finally:
         os.close(directory)
 
@@ -101,7 +107,8 @@ def main(argv):
             if changed is None:
                 clean, problems = settings.save(data, settings.SYSTEM_CONFIG)
             else:
-                clean, problems = settings.update(changed, settings.SYSTEM_CONFIG)
+                clean, problems = settings.update(changed, settings.SYSTEM_CONFIG,
+                                                  over_damage=data if data.get("over_damage") is True else None)
         except OSError as error:
             fail(str(error))
         log(f"settings written ({len(clean)} keys, {len(problems)} corrected)")
@@ -155,7 +162,14 @@ def main(argv):
         print(json.dumps({"ok": True}))
         return 0
     if verb == "migrate" and len(argv) == 1:
-        source = settings.migrate_legacy(settings.SYSTEM_CONFIG)
+        directory = os.path.dirname(settings.SYSTEM_CONFIG)
+        try:
+            for path in (directory, os.path.join(directory, "wallpapers")):
+                if os.path.isdir(path):
+                    os.chmod(path, 0o755)      # closed when an earlier version ran under a private umask
+            source = settings.migrate_legacy(settings.SYSTEM_CONFIG)
+        except OSError as error:
+            fail(str(error))
         log(f"migrate -> {source or 'nothing to do'}")
         print(json.dumps({"ok": True, "source": source}))
         return 0

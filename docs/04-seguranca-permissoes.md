@@ -33,10 +33,10 @@ funcionando com a AX206.
 
 | Verbo | Efeito |
 | --- | --- |
-| `apply-settings` | JSON pela entrada padrão (≤ 8 MiB), validado pelo esquema, gravado atomicamente. Com o membro `changes`, só essa parte é mesclada ao arquivo, sob trava; sem ele, o arquivo todo é substituído |
+| `apply-settings` | JSON pela entrada padrão (≤ 8 MiB), validado pelo esquema, gravado atomicamente. Com o membro `changes`, só essa parte é mesclada ao arquivo, sob trava; com `over_damage` também, o resto substitui um arquivo danificado; sem `changes`, o arquivo todo é substituído |
 | `service start\|stop\|restart\|enable\|disable` | `systemctl` só para `big-screen-monitor-display.service` (`enable` usa `--now`) |
 | `recover` | `systemctl kill --signal=SIGUSR1 --kill-whom=main` |
-| `migrate` | importa uma única vez o arquivo antigo por usuário |
+| `migrate` | importa uma única vez o arquivo da série 3.x (ver abaixo) e devolve o modo 0755 ao diretório das configurações |
 | `display-command` | JSON validado (≤ 4 KiB; ações `identify`, `pattern`, `clear_pattern`, `reconnect`) gravado no spool do serviço em execução; recusa link simbólico, cria com `O_EXCL\|O_NOFOLLOW` e só então dá o nome definitivo |
 
 Nenhum argumento chega a um shell; o interpretador roda com `python3 -I`;
@@ -51,13 +51,20 @@ alcance do sudoers anterior, mas restrito às operações validadas.
 - Validação (`bsmd/settings.py`): tipos, faixas e opções; chaves desconhecidas
   descartadas; valores inválidos voltam ao padrão **e são relatados**; arquivo
   corrompido nunca derruba o serviço.
-- Gravação atômica: arquivo temporário + `fsync` + `rename`.
+- Gravação atômica: arquivo temporário + `fsync` + `rename`. O arquivo anterior
+  fica, byte a byte, em `settings.json.bak`, ou em `settings.json.damaged` quando
+  não é um objeto JSON. Um arquivo que não pôde ser aberto nunca é substituído: a
+  gravação falha com o motivo.
 - O serviço detecta mudanças por `stat` a cada 1 s e aplica **sem reiniciar**:
   brilho, tema, orientação, idioma e até o modelo do display (reabre o driver).
 - Migração: na instalação/atualização, `bsm-helper migrate` copia o arquivo
-  antigo **mais recente** (`~/.config/big-screen-monitor/settings.json` de
-  `/root` ou `/home/*`), convertendo valores legados (brilho 1–7, modelo
-  "other"). Nunca sobrescreve um arquivo existente.
+  `~/.config/big-screen-monitor/settings.json` da série 3.x, convertendo valores
+  legados (brilho 1–7, modelo "other"). Procura primeiro na conta que iniciou a
+  operação (`PKEXEC_UID`, `SUDO_UID`), depois em `/root` e por fim nos
+  administradores (grupos `wheel` e `sudo`, o mais recente antes); nunca na conta
+  de outra pessoa, que assim escolheria o que o Polkit protege. Como o root lê um
+  caminho que a conta controla, só serve um arquivo comum dela, de até 8 MiB, sem
+  seguir link. Nunca sobrescreve um arquivo existente.
 - Separação: configurações do dispositivo (`model`, `size`, `orientation`,
   `brightness`), da aplicação (tema, Brother Away, overlay, desempenho) e
   administrativas (habilitar/iniciar o serviço, via helper).

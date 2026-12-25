@@ -532,13 +532,13 @@ msgid "Authorization was cancelled or denied."
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/control.py:56
-#: usr/share/big-screen-monitor-display/config_gui.py:1139
+#: usr/share/big-screen-monitor-display/config_gui.py:1154
 #: usr/share/big-screen-monitor-display/kojiro_page.py:1018
 #: usr/share/big-screen-monitor-display/media_player_page.py:610
 msgid "Unknown error"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/control.py:107
+#: usr/share/big-screen-monitor-display/bsmd/control.py:111
 #: usr/share/big-screen-monitor-display/displays_page.py:59
 msgid "Invalid command."
 msgstr ""
@@ -1621,8 +1621,8 @@ msgid "Gradients"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/patterns.py:20
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:763
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:892
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:767
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:896
 #: usr/share/big-screen-monitor-display/config_gui.py:587
 #: usr/share/big-screen-monitor-display/displays_page.py:410
 #: usr/share/big-screen-monitor-display/screentray/app.py:229
@@ -1939,8 +1939,8 @@ msgid "Skin"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:152
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:765
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:889
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:769
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:893
 #: usr/share/big-screen-monitor-display/config_gui.py:656
 #: usr/share/big-screen-monitor-display/config_gui.py:703
 #: usr/share/big-screen-monitor-display/config_gui.py:733
@@ -1958,14 +1958,14 @@ msgstr ""
 msgid "Stories"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:533
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:537
 #: usr/share/big-screen-monitor-display/media_player_page.py:700
 msgid "No media player"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:539
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:885
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:1003
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:543
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:889
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:1007
 #: usr/share/big-screen-monitor-display/config_gui.py:75
 #: usr/share/big-screen-monitor-display/config_gui.py:708
 #: usr/share/big-screen-monitor-display/displays_page.py:473
@@ -1978,61 +1978,61 @@ msgstr ""
 msgid "Automatic"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:556
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:560
 #: usr/share/big-screen-monitor-display/screentray/app.py:212
 #, python-brace-format
 msgid "Brightness {value}%"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:569
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:573
 msgid "Closing…"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:575
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:898
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:579
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:902
 msgid "Tap again to exit"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:763
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:887
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:767
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:891
 #: usr/share/big-screen-monitor-display/gui/theme_gallery.py:72
 msgid "Themes"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:890
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:894
 msgid "Choose a story"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:893
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:897
 #: usr/share/big-screen-monitor-display/displays_page.py:672
 msgid "Touch test"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:893
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:897
 msgid "Draw with your finger"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:895
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:899
 msgid "Calibrate"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:895
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:899
 msgid "Device calibration"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:898
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:902
 msgid "Exit to the device menu"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:899
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:903
 msgid "Back to the GPS main menu"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:967
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:971
 msgid "This theme has no options here."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/touch.py:1052
+#: usr/share/big-screen-monitor-display/bsmd/touch.py:1056
 msgid "Touch test - hold to leave"
 msgstr ""
 
@@ -2056,7 +2056,7 @@ msgstr ""
 #: usr/share/big-screen-monitor-display/config_gui.py:55
 #: usr/share/big-screen-monitor-display/config_gui.py:56
 #: usr/share/big-screen-monitor-display/config_gui.py:57
-#: usr/share/big-screen-monitor-display/config_gui.py:1065
+#: usr/share/big-screen-monitor-display/config_gui.py:1080
 #: usr/share/big-screen-monitor-display/media_player_page.py:162
 msgid "Customise"
 msgstr ""
@@ -2154,17 +2154,11 @@ msgid "Fluid"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:254
-#: usr/share/big-screen-monitor-display/config_gui.py:1395
-#: usr/share/big-screen-monitor-display/config_gui.py:1443
+#: usr/share/big-screen-monitor-display/config_gui.py:1410
+#: usr/share/big-screen-monitor-display/config_gui.py:1458
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:64
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:113
 msgid "Big Screen Monitor Display"
-msgstr ""
-
-#: usr/share/big-screen-monitor-display/config_gui.py:260
-msgid ""
-"The settings file is damaged and could not be read, so the options show the "
-"default values. The damaged file is kept."
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:281
@@ -2887,7 +2881,7 @@ msgid "Service restarted."
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:878
-#: usr/share/big-screen-monitor-display/config_gui.py:1339
+#: usr/share/big-screen-monitor-display/config_gui.py:1354
 msgid "Export diagnostics"
 msgstr ""
 
@@ -2914,7 +2908,7 @@ msgid "Recent events"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:897
-#: usr/share/big-screen-monitor-display/config_gui.py:1230
+#: usr/share/big-screen-monitor-display/config_gui.py:1245
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:117
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:231
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:245
@@ -2928,39 +2922,51 @@ msgstr ""
 msgid "Check service, permissions, displays and settings"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:955
+#: usr/share/big-screen-monitor-display/config_gui.py:957
 #, python-brace-format
 msgid "Unsaved changes ({count})"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:956
+#: usr/share/big-screen-monitor-display/config_gui.py:958
 msgid "Applying…"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:977
+#: usr/share/big-screen-monitor-display/config_gui.py:985
+#, python-brace-format
+msgid ""
+"The settings file could not be read, so changes cannot be saved: {error}"
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/config_gui.py:989
+msgid ""
+"The settings file is damaged and could not be read, so the options show the "
+"default values. The damaged file is kept."
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/config_gui.py:991
 msgid "Restore the Last Good Copy"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:978
+#: usr/share/big-screen-monitor-display/config_gui.py:992
 msgid "Use the Default Values"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1020
+#: usr/share/big-screen-monitor-display/config_gui.py:1034
 msgid "Changes discarded."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1023
+#: usr/share/big-screen-monitor-display/config_gui.py:1037
 msgid "Restore defaults?"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1024
+#: usr/share/big-screen-monitor-display/config_gui.py:1038
 msgid ""
 "Every theme, display and performance option goes back to its original value, "
 "including the names and themes of each display and the Kojiro layout. "
 "Nothing changes on the displays until you press Apply."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1027
+#: usr/share/big-screen-monitor-display/config_gui.py:1041
 #: usr/share/big-screen-monitor-display/displays_page.py:650
 #: usr/share/big-screen-monitor-display/gui/android_page.py:255
 #: usr/share/big-screen-monitor-display/kojiro_page.py:435
@@ -2968,60 +2974,61 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1028
+#: usr/share/big-screen-monitor-display/config_gui.py:1042
 msgid "Restore"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1038
+#: usr/share/big-screen-monitor-display/config_gui.py:1052
 msgid "Defaults loaded. Press Apply to use them."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1062
+#: usr/share/big-screen-monitor-display/config_gui.py:1056
+#: usr/share/big-screen-monitor-display/config_gui.py:1090
+msgid "Could not apply the settings"
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/config_gui.py:1077
 msgid "Settings applied. The display updates in a moment."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1069
+#: usr/share/big-screen-monitor-display/config_gui.py:1084
 #, python-brace-format
 msgid "Some values were corrected: {details}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1075
-msgid "Could not apply the settings"
-msgstr ""
-
-#: usr/share/big-screen-monitor-display/config_gui.py:1087
+#: usr/share/big-screen-monitor-display/config_gui.py:1102
 #, python-brace-format
 msgid "Could not configure the sound agent: {error}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1099
+#: usr/share/big-screen-monitor-display/config_gui.py:1114
 #: usr/share/big-screen-monitor-display/media_player_page.py:641
 #, python-brace-format
 msgid "Could not start the media agent: {error}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1104
+#: usr/share/big-screen-monitor-display/config_gui.py:1119
 msgid "Operation failed"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1125
+#: usr/share/big-screen-monitor-display/config_gui.py:1140
 msgid "The service will start with the computer."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1126
+#: usr/share/big-screen-monitor-display/config_gui.py:1141
 msgid "The service will no longer start with the computer."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1131
+#: usr/share/big-screen-monitor-display/config_gui.py:1146
 msgid "Could not change the startup setting"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1140
+#: usr/share/big-screen-monitor-display/config_gui.py:1155
 #: usr/share/big-screen-monitor-display/traykit/launch.py:28
 msgid "Close"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1177
+#: usr/share/big-screen-monitor-display/config_gui.py:1192
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:380
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:204
 #: usr/share/big-screen-monitor-display/screentray/app.py:566
@@ -3030,45 +3037,45 @@ msgstr ""
 msgid "Service stopped"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1179
+#: usr/share/big-screen-monitor-display/config_gui.py:1194
 msgid "Waiting for a display"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1181
+#: usr/share/big-screen-monitor-display/config_gui.py:1196
 #, python-brace-format
 msgid "Running · {count} display"
 msgid_plural "Running · {count} displays"
 msgstr[0] ""
 msgstr[1] ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1198
+#: usr/share/big-screen-monitor-display/config_gui.py:1213
 #: usr/share/big-screen-monitor-display/displays_page.py:62
 #: usr/share/big-screen-monitor-display/gui/android_page.py:188
 msgid "The service is not running."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1203
+#: usr/share/big-screen-monitor-display/config_gui.py:1218
 #, python-brace-format
 msgid "{fps:.1f} (target {target:g})"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1207
+#: usr/share/big-screen-monitor-display/config_gui.py:1222
 #, python-brace-format
 msgid "{frames} frame"
 msgid_plural "{frames} frames"
 msgstr[0] ""
 msgstr[1] ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1214
+#: usr/share/big-screen-monitor-display/config_gui.py:1229
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:226
 msgid "The monitor service is not running"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1215
+#: usr/share/big-screen-monitor-display/config_gui.py:1230
 msgid "Run the diagnosis to find out why, or start the service."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1216
+#: usr/share/big-screen-monitor-display/config_gui.py:1231
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:561
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:629
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:229
@@ -3077,113 +3084,113 @@ msgstr ""
 msgid "Start Service"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1217
+#: usr/share/big-screen-monitor-display/config_gui.py:1232
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:230
 msgid "Service started."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1227
+#: usr/share/big-screen-monitor-display/config_gui.py:1242
 msgid "Everything is working"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1229
+#: usr/share/big-screen-monitor-display/config_gui.py:1244
 msgid "Attention needed"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1233
+#: usr/share/big-screen-monitor-display/config_gui.py:1248
 #, python-brace-format
 msgid "Running for {time}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1238
+#: usr/share/big-screen-monitor-display/config_gui.py:1253
 #: usr/share/big-screen-monitor-display/gui/deepcool_page.py:421
 #, python-brace-format
 msgid "{seconds:.0f} s ago"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1239
+#: usr/share/big-screen-monitor-display/config_gui.py:1254
 msgid "Nothing sent yet"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1241
+#: usr/share/big-screen-monitor-display/config_gui.py:1256
 msgid "A thread stopped making progress."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1242
+#: usr/share/big-screen-monitor-display/config_gui.py:1257
 msgid "Telemetry, rendering and transfer are progressing."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1265
+#: usr/share/big-screen-monitor-display/config_gui.py:1280
 msgid "No events recorded."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1279
+#: usr/share/big-screen-monitor-display/config_gui.py:1294
 msgid "The diagnosis failed"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1291
+#: usr/share/big-screen-monitor-display/config_gui.py:1306
 msgid "OK"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1291
+#: usr/share/big-screen-monitor-display/config_gui.py:1306
 msgid "Problem"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1295
+#: usr/share/big-screen-monitor-display/config_gui.py:1310
 msgid "Restart service"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1295
+#: usr/share/big-screen-monitor-display/config_gui.py:1310
 msgid "Recover"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1295
+#: usr/share/big-screen-monitor-display/config_gui.py:1310
 msgid "Enable"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1296
+#: usr/share/big-screen-monitor-display/config_gui.py:1311
 msgid "Import"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1300
+#: usr/share/big-screen-monitor-display/config_gui.py:1315
 msgid "Done."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1306
+#: usr/share/big-screen-monitor-display/config_gui.py:1321
 msgid "No problems found."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1307
+#: usr/share/big-screen-monitor-display/config_gui.py:1322
 #, python-brace-format
 msgid "{count} item needs attention."
 msgid_plural "{count} items need attention."
 msgstr[0] ""
 msgstr[1] ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1320
+#: usr/share/big-screen-monitor-display/config_gui.py:1335
 msgid "(journal not readable by this user)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1334
+#: usr/share/big-screen-monitor-display/config_gui.py:1349
 msgid "Report copied. Paste it into the form."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1355
+#: usr/share/big-screen-monitor-display/config_gui.py:1370
 #, python-brace-format
 msgid "Report saved to {path}"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1357
+#: usr/share/big-screen-monitor-display/config_gui.py:1372
 msgid "Could not save the report"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1447
+#: usr/share/big-screen-monitor-display/config_gui.py:1462
 msgid ""
 "Free hardware monitor for small USB displays, with themes, the Brother Away "
 "island, the Kojiro studio and the Big Media Player."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1449
+#: usr/share/big-screen-monitor-display/config_gui.py:1464
 msgid "Testing"
 msgstr ""
 

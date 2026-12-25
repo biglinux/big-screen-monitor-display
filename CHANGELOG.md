@@ -11,7 +11,11 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   desfaz mais o que a outra salvou no meio-tempo, nem em cada display.
 - **Arquivo de configurações danificado:** a janela avisa e oferece a última
   cópia boa ou os valores padrão; o arquivo com defeito fica guardado como
-  `settings.json.damaged`.
+  `settings.json.damaged`. Um arquivo que não pode ser aberto não é tratado como
+  danificado: a janela diz o motivo e nada é gravado por cima dele.
+- **Configurações da série 3.x:** a importação na instalação só lê o arquivo de
+  quem a iniciou, do root ou de um administrador (grupos `wheel` e `sudo`), e só se
+  for um arquivo comum daquela conta.
 - **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
   não tinham efeito. Arquivos antigos continuam abrindo.
 - **Mais leve:** sem display conectado o serviço para de medir o sistema (de

@@ -66,6 +66,9 @@ def test_save_changes_sends_them_with_a_whole_copy(tmp_path, monkeypatch):
     assert payload.pop("changes") == {"displays": {"usb-1": {"theme": "kojiro"}}}
     assert (payload["theme"], payload["brightness"]) == ("planet", 25)
     assert payload["displays"] == {"usb-1": {"theme": "kojiro"}}
+    shown = dict(before, brightness=33)
+    assert control.save_changes(before, shown, over_damage=True)[0]
+    assert sent[1][1] == dict(shown, changes={"brightness": 33}, over_damage=True)
 
 
 def test_runtime_files_never_use_a_shared_directory(tmp_path, monkeypatch):

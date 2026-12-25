@@ -162,18 +162,30 @@ def test_service_stopped_states(tmp_path):
 def test_window_and_trays_share_the_settings_file(tmp_path):
     checks = drive(tmp_path, "shared_file", [simulated("simulated", (480, 320))])
     for name in ("follows_the_file", "controls_follow", "pending_kept", "nothing_pending",
-                 "restore_replaces_everything"):
+                 "undone_by_hand", "restore_replaces_everything"):
         assert checks[name] is True, name
+    assert checks["undone_restore_replaces_nothing"] == [45, "dracula"]
     assert checks["both_saved"] == [30, "nord", {"simulated": {"name": "Desk", "theme": "planet"}}]
 
 
 @needs_gui
 def test_damaged_settings_offer_the_good_copy(tmp_path):
     checks = drive(tmp_path, "damaged", [simulated("simulated", (480, 320))])
-    for name in ("banner_hidden", "banner_shown", "damaged_kept", "banner_gone"):
+    for name in ("banner_hidden", "banner_shown", "damaged_kept", "banner_gone", "banner_back"):
         assert checks[name] is True, name
+    assert checks["repaired_file_is_kept"] == ["planet", 44, False]
     assert checks["banner_button"] == "Restore the Last Good Copy"
     assert checks["good_copy_and_edit_saved"] == ["planet", "nord"]
+
+
+@needs_gui
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens any file")
+def test_unreadable_settings_are_not_replaced(tmp_path):
+    checks = drive(tmp_path, "unreadable", [simulated("simulated", (480, 320))])
+    for name in ("banner_shown", "apply_closed", "file_untouched", "banner_gone", "apply_open"):
+        assert checks[name] is True, name
+    assert "Permission denied" in checks["banner_title"] and checks["banner_button"] == ""
+    assert checks["values_kept"] == ["planet", "nord"]
 
 
 @needs_gui

@@ -86,6 +86,55 @@ def test_apply_settings_merges_only_the_changes(helper):
     assert written["displays"] == {"usb-1-2": {"name": "Desk"}}
 
 
+def test_apply_settings_replaces_only_a_damaged_file(helper):
+    settings.save({"theme": "planet", "brightness": 25}, str(helper.target))
+    payload = json.dumps(dict(settings.defaults(), std_scheme="nord", changes={"std_scheme": "nord"},
+                              over_damage=True)).encode()
+    assert helper(["apply-settings"], payload)[0] == 0
+    written = settings.read_file(str(helper.target))[0]
+    assert (written["theme"], written["brightness"], written["std_scheme"]) == ("planet", 25, "nord")
+    helper.target.write_text("{damaged")
+    assert helper(["apply-settings"], payload)[0] == 0
+    assert settings.read_file(str(helper.target))[0] == dict(settings.defaults(), std_scheme="nord")
+
+
+@pytest.mark.parametrize("extra", ['"x": ' + "[" * 1000 + "]" * 1000, '"x": "\\ud800"',
+                                   '"overlay_opacity": 1' + "0" * 400])
+def test_apply_settings_survives_odd_files_and_payloads(helper, extra):
+    helper.target.parent.mkdir()
+    text = '{"theme": "planet", ' + extra + "}"
+    helper.target.write_text(text)
+    assert helper(["apply-settings"], b'{"changes": {"brightness": 20}}')[0] == 0
+    assert settings.read_file(str(helper.target))[0]["theme"] == "planet"
+    assert (helper.target.parent / "settings.json.bak").read_text() == text
+    assert helper(["apply-settings"], text.encode())[0] == 0
+
+
+def test_migrate_opens_the_directories_of_an_earlier_version(helper, monkeypatch):
+    monkeypatch.setattr(settings, "migrate_legacy", lambda target: None)
+    assert helper(["migrate"])[0] == 0 and not helper.target.parent.exists()
+    wallpapers = helper.target.parent / "wallpapers"
+    wallpapers.mkdir(parents=True, mode=0o700)
+    helper.target.parent.chmod(0o700)
+    assert helper(["migrate"])[0] == 0
+    assert [path.stat().st_mode & 0o777 for path in (helper.target.parent, wallpapers)] == [0o755, 0o755]
+
+
+@pytest.mark.parametrize("step", ["fdopen", "rename"])
+def test_failed_command_leaves_no_file(helper, tmp_path, monkeypatch, step):
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    monkeypatch.setattr(helper.module, "SPOOL_DIR", str(spool))
+
+    def full(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(helper.module.os, step, full)
+    code, reply = helper(["display-command"], b'{"action": "reconnect"}')
+    monkeypatch.undo()
+    assert code == 2 and "space" in reply["error"] and not list(spool.iterdir())
+
+
 def test_a_private_umask_leaves_everything_readable(helper, tmp_path, monkeypatch):
     spool = tmp_path / "commands"
     spool.mkdir()

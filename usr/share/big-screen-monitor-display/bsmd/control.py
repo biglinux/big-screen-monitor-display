@@ -59,26 +59,30 @@ def run_helper(args, payload=None, timeout=120, helper=None):
 def save_settings(values, helper=None):
     """Replace every setting: directly when the directory is writable (development,
     ``BSM_CONFIG``), else through the helper. Returns ``(ok, message)``."""
-    return _write(settings.save, values, values, helper)
+    return _write(lambda path: settings.save(values, path), values, helper)
 
 
-def save_changes(before, after, helper=None):
+def save_changes(before, after, helper=None, over_damage=False):
     """Write only what ``after`` changes in ``before`` (the copy the program read),
-    so what another program saved meanwhile stays. Returns ``(ok, message)``."""
+    so what another program saved meanwhile stays. With ``over_damage``, a file still
+    damaged at that moment becomes ``after`` whole. Returns ``(ok, message)``."""
     changed = settings.changes(before, after)
+    if over_damage:
+        payload = dict(after, changes=changed, over_damage=True)
+        return _write(lambda path: settings.update(changed, path, over_damage=after), payload, helper)
     if not changed:
         return True, ""
     # A helper older than this program ignores "changes" and writes the rest whole.
     payload = dict(settings.patched(settings.load(), changed), changes=changed)
-    return _write(settings.update, changed, payload, helper)
+    return _write(lambda path: settings.update(changed, path), payload, helper)
 
 
-def _write(writer, values, payload, helper):
+def _write(writer, payload, helper):
     path = settings.config_path()
     directory = os.path.dirname(path)
     if os.environ.get("BSM_CONFIG") or (os.path.isdir(directory) and os.access(directory, os.W_OK)):
         try:
-            _clean, problems = writer(values, path)
+            _clean, problems = writer(path)
             return True, "; ".join(problems)
         except OSError as error:
             return False, str(error)

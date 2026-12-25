@@ -4,7 +4,8 @@ Source of truth
 ---------------
 ``/etc/big-screen-monitor-display/settings.json`` (world readable, written
 only by root through ``bsm-helper``). The system service never reads files in
-``/home``; legacy per-user files are migrated once by the helper.
+``/home``; the helper imports a 3.x per-user file once, only from an account that
+may administer the machine.
 
 ``BSM_CONFIG`` overrides the path (development, tests and manual runs).
 
@@ -17,12 +18,14 @@ import base64
 import contextlib
 import copy
 import fcntl
-import glob
+import grp
 import json
 import math
 import os
+import pwd
 import re
 import reprlib
+import stat
 import tempfile
 import threading
 
@@ -30,6 +33,7 @@ from .i18n import LANGUAGES
 
 SYSTEM_CONFIG = "/etc/big-screen-monitor-display/settings.json"
 LEGACY_RELATIVE = os.path.join(".config", "big-screen-monitor", "settings.json")
+ADMINISTRATOR_GROUPS = ("wheel", "sudo")      # Arch and Fedora, Debian and Ubuntu
 # Larger than anything validate() can produce (16 displays, each with its own full
 # Kojiro layouts): what the helper accepts, the service must be able to read back.
 MAX_FILE_SIZE = 8 * 1024 * 1024
@@ -380,8 +384,13 @@ def _valid_secret(secret):
     return True
 
 
+def _is_number(value):
+    """A finite number. An integer of any size is one: it may be past what a float holds."""
+    return isinstance(value, int) and not isinstance(value, bool) or isinstance(value, float) and math.isfinite(value)
+
+
 def _seconds(value, low, high, default):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if not _is_number(value):
         return default
     return max(low, min(high, int(value)))
 
@@ -440,7 +449,7 @@ def _coerce_spec(key, value, spec):
             return value, True
         return default, False
     if kind == "int":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if not _is_number(value):
             return default, False
         low, high = constraint
         number = int(value)
@@ -507,29 +516,34 @@ def _validate_displays(value, problems):
 
 def read_file(path):
     """Read and validate a settings file. Missing file -> defaults."""
-    settings, problems, _readable = read_file_checked(path)
+    settings, problems, _error = read_file_checked(path)
     return settings, problems
 
 
 def read_file_checked(path):
-    """(settings, problems, readable). ``readable`` is False when the file exists
-    but could not be parsed at all (truncated, not JSON, too large)."""
+    """(settings, problems, error). ``error`` is None, a ValueError when the file is
+    damaged (truncated, not JSON, too large) or an OSError when it could not be read,
+    which says nothing about what it holds."""
     try:
-        data = _read_json(path)
+        data = _parse(_read(path))
     except FileNotFoundError:
-        return defaults(), [], True
+        return defaults(), [], None
     except (OSError, ValueError) as error:
-        return defaults(), [f"{path}: {error}"], False
+        return defaults(), [f"{path}: {error}"], error
     settings, problems = validate(data)
-    return settings, problems, True
+    return settings, problems, None
 
 
-def _read_json(path):
-    """The JSON object in the file, not validated. Raises OSError or ValueError."""
-    if os.path.getsize(path) > MAX_FILE_SIZE:
+def _read(path):
+    with open(path, "rb") as handle:
+        return handle.read(MAX_FILE_SIZE + 1)
+
+
+def _parse(raw):
+    """The JSON object in ``raw``, not validated. Raises ValueError."""
+    if len(raw) > MAX_FILE_SIZE:
         raise ValueError("file too large")
-    with open(path, "r", encoding="utf-8") as handle:
-        data = parse_json(handle.read())
+    data = parse_json(raw.decode("utf-8"))
     if not isinstance(data, dict):
         raise ValueError("not a JSON object")
     return data
@@ -554,13 +568,17 @@ def load():
 def atomic_write_json(path, data, mode=0o644, durable=False):
     """Write JSON atomically (temp file + rename). ``durable`` waits for the disk:
     only for the settings, never for state written while frames are drawn."""
+    text = json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    _atomic_write(path, text.encode("utf-8"), mode, durable)
+
+
+def _atomic_write(path, content, mode=0o644, durable=False):
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=directory)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, ensure_ascii=False, sort_keys=True)
-            handle.write("\n")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
             if durable:
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -589,19 +607,25 @@ def _write_lock(path):
 
 def save(settings, path=None):
     """Validate and replace the whole file; the previous one is kept as ``.bak``, or
-    as ``.damaged`` when it could not be read."""
+    as ``.damaged`` when it is damaged. Raises OSError, with nothing replaced, when the
+    previous one cannot be read."""
     path = path or config_path()
     with _write_lock(path):
         return _write(settings, path)
 
 
-def update(changed, path=None):
-    """Merge ``changes()`` into the file as it is now. A file that cannot be read is
-    replaced by the last good copy (else the defaults) with the change applied."""
+def update(changed, path=None, over_damage=None):
+    """Merge ``changes()`` into the file as it is now. A damaged file is replaced by
+    ``over_damage`` as it is, else by the last good copy (else the defaults) with the
+    change applied. Raises OSError, with nothing replaced, when it cannot be read."""
     path = path or config_path()
     with _write_lock(path):
-        current, _problems, readable = read_file_checked(path)
-        if not readable:
+        current, _problems, error = read_file_checked(path)
+        if isinstance(error, OSError):
+            raise error
+        if error and over_damage is not None:
+            return _write(over_damage, path)
+        if error:
             current = read_backup(path) or current
         return _write(patched(current, changed), path)
 
@@ -609,25 +633,26 @@ def update(changed, path=None):
 def _write(settings, path):
     clean, problems = validate(settings)
     try:
-        previous = _read_json(path)
+        previous = _read(path)
+        _parse(previous)
     except FileNotFoundError:
         pass
-    except (OSError, ValueError):
+    except ValueError:
         kept = damaged_path(path)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(kept)
         os.link(path, kept)       # a link: the file under its own name is never missing
-        problems.append(f"the unreadable settings file was kept as {kept}")
+        problems.append(f"the damaged settings file was kept as {kept}")
     else:
         with contextlib.suppress(OSError):
-            atomic_write_json(backup_path(path), previous)
+            _atomic_write(backup_path(path), previous)
     atomic_write_json(path, clean, durable=True)
     return clean, problems
 
 
 def changes(before, after):
     """What ``after`` changes in ``before``: ``{key: value}``, with ``displays`` as
-    ``{id: {key: value}}`` where None removes a key (or the whole display)."""
+    ``{id: {key: value}}`` where None removes a key."""
     result = {key: value for key, value in after.items()
               if key != "displays" and (key not in before or before[key] != value)}
     old, new = before.get("displays") or {}, after.get("displays") or {}
@@ -637,22 +662,20 @@ def changes(before, after):
         entry = {key: value for key, value in wanted.items() if key not in own or own[key] != value}
         entry.update({key: None for key in own if key not in wanted})
         if entry:
-            displays[display_id] = entry if wanted else None
+            displays[display_id] = entry
     if displays:
         result["displays"] = displays
     return result
 
 
 def patched(settings, changed):
-    """A copy of ``settings`` with ``changes()`` applied."""
+    """A copy of ``settings`` with ``changes()`` applied. A display left with no key
+    of its own is removed."""
     result = copy.deepcopy(settings)
     result.update(copy.deepcopy({key: value for key, value in changed.items() if key != "displays"}))
     displays = result.setdefault("displays", {})
     patches = changed.get("displays")
     for display_id, patch in (patches.items() if isinstance(patches, dict) else ()):
-        if patch is None:
-            displays.pop(display_id, None)
-            continue
         if not isinstance(patch, dict):
             continue
         entry = displays.setdefault(display_id, {})
@@ -673,43 +696,68 @@ def damaged_path(path):
 def read_backup(path=None):
     """The last good settings, or None when there is no readable copy."""
     path = backup_path(path or config_path())
-    settings, _problems, readable = read_file_checked(path)
-    return settings if readable and os.path.exists(path) else None
+    settings, _problems, error = read_file_checked(path)
+    return settings if error is None and os.path.exists(path) else None
 
 
-def find_legacy_files(home_glob="/home/*", root_home="/root"):
-    """Legacy per-user files, most recently modified first."""
-    candidates = [os.path.join(root_home, LEGACY_RELATIVE)]
-    candidates += [os.path.join(home, LEGACY_RELATIVE) for home in glob.glob(home_glob)]
-    found = []
-    for path in candidates:
+def legacy_path(home):
+    """Where 3.x kept the settings of one account."""
+    return os.path.join(home, LEGACY_RELATIVE)
+
+
+def _import_accounts():
+    """Accounts whose 3.x settings may become the system's, in order of preference:
+    who started the import, root, then the administrators, newest file first. Any
+    other account would be choosing what polkit asks a password for."""
+    accounts = []
+    for uid in (os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID"), 0):
+        with contextlib.suppress(KeyError, OverflowError, TypeError, ValueError):
+            accounts.append(pwd.getpwuid(int(uid)))
+    administrators = []
+    for name in ADMINISTRATOR_GROUPS:
+        with contextlib.suppress(KeyError):
+            group = grp.getgrnam(name)
+            administrators += [account for account in pwd.getpwall()
+                               if account.pw_name in group.gr_mem or account.pw_gid == group.gr_gid]
+
+    def modified(account):
         try:
-            found.append((os.path.getmtime(path), path))
+            return os.lstat(legacy_path(account.pw_dir)).st_mtime
         except OSError:
-            continue
-    return [path for _mtime, path in sorted(found, reverse=True)]
+            return 0.0
+
+    return accounts + sorted(administrators, key=modified, reverse=True)
 
 
-def migrate_legacy(target=None, home_glob="/home/*", root_home="/root"):
-    """Create the system file from the newest legacy file, once.
+def _read_legacy(account):
+    """The 3.x settings of an account. Root reads a path the account controls: only a
+    regular file of its own, never a link, a pipe or a device."""
+    fd = os.open(legacy_path(account.pw_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != account.pw_uid:
+            raise ValueError("not a regular file of this account")
+        return _parse(handle.read(MAX_FILE_SIZE + 1))
+
+
+def migrate_legacy(target=None):
+    """Create the system file from a 3.x per-user file, once.
 
     Returns the source path used, or None when nothing was migrated.
-    The newest file wins (instead of the first directory in /home) because it
-    reflects the last choice made in the old configuration window.
     """
     target = target or config_path()
     if os.path.exists(target):
         return None
-    for source in find_legacy_files(home_glob, root_home):
+    for account in _import_accounts():
         try:
-            data = _read_json(source)
+            data = _read_legacy(account)
         except (OSError, ValueError):
-            continue                      # damaged: an older home may hold a good one
+            continue                      # none, damaged or refused: the next account may hold a good one
         brightness = data.get("brightness")
         if type(brightness) is int and 1 <= brightness <= 7:
             data["brightness"] = int(10 + (brightness - 1) * 90 / 6)      # 3.x scale of the AX206 -> percent
         save(data, target)
-        return source
+        return legacy_path(account.pw_dir)
     return None
 
 
@@ -727,7 +775,7 @@ class SettingsStore:
     def _stat_signature(self):
         try:
             info = os.stat(self.path)
-            return (info.st_mtime_ns, info.st_size, info.st_ino)
+            return (info.st_ctime_ns, info.st_size, info.st_ino)      # ctime: a new mode counts too
         except OSError:
             return None
 
@@ -736,9 +784,9 @@ class SettingsStore:
         signature = self._stat_signature()
         if not force and signature == self._signature:
             return set()
-        settings, problems, readable = read_file_checked(self.path)
-        if not readable and self._signature is not None:
-            # A damaged file (half-written by hand, disk full...) must not wipe
+        settings, problems, error = read_file_checked(self.path)
+        if error is not None and self._signature is not None:
+            # A damaged or unreadable file (edited by hand, disk full...) must not wipe
             # the running configuration: keep the last valid settings.
             with self._lock:
                 self._signature = signature

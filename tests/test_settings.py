@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -44,9 +45,14 @@ def test_removed_keys_load_without_a_problem():
 
 
 @pytest.mark.parametrize("text", ['{"brightness": 1e999}', '{"brightness": NaN}',
+                                  '{"overlay_opacity": 1' + "0" * 400 + "}",
+                                  '{"displays": {"usb-1": {"brightness": -1' + "0" * 4000 + "}}}",
+                                  '{"kojiro": {"glow": 1' + "0" * 400 + "}, \"brightness\": []}",
                                   '{"brightness": ' + "[" * 500 + "]" * 500 + "}",
                                   '{"kojiro": {"theme": {"speed": ' + "[" * 500 + "]" * 500 + "}}}",
                                   '{"kojiro": {"layouts": {"landscape": [{"type": []}, {"type": {}}, 7]}}}',
+                                  '{"kojiro": {"layouts": {"landscape": [{"type": "cpu", "id": "a", "style": {}, "w": 1'
+                                  + "0" * 400 + ', "color": []}]}}}',
                                   "[" * 200_000, "[]", "null", b"\xff\xfe{}"])
 def test_hostile_file_never_raises(tmp_path, text):
     path = tmp_path / "s.json"
@@ -62,10 +68,12 @@ def test_identifiers_refuse_a_trailing_newline():
     assert settings.validate_command({"action": "reconnect", "display": "usb-1\n"}) is None
 
 
-@pytest.mark.parametrize("seconds", [float("inf"), float("nan"), "9", None, True])
-def test_command_time_that_is_no_number_uses_the_default(seconds):
+@pytest.mark.parametrize(("seconds", "used"), [(float("inf"), 10), (float("nan"), 10), ("9", 10), (None, 10),
+                                               (True, 10), (10**400, 60), (-10**400, 2)],
+                         ids=["infinite", "nan", "text", "none", "bool", "huge", "minus_huge"])
+def test_command_time_is_limited(seconds, used):
     command = settings.validate_command({"action": "pattern", "pattern": "bars", "seconds": seconds})
-    assert command["seconds"] == 10
+    assert command["seconds"] == used
 
 
 def test_pairing_secret_must_decode():
@@ -86,8 +94,8 @@ def test_largest_settings_fit_in_the_size_limit(tmp_path):
     path = str(tmp_path / "s.json")
     displays = {f"usb-1-{port}": dict(settings.defaults(), kojiro=kojiro) for port in range(settings.MAX_DISPLAYS)}
     clean, _problems = settings.save({"kojiro": kojiro, "displays": displays}, path)
-    values, _problems, readable = settings.read_file_checked(path)
-    assert readable and values == clean
+    values, _problems, error = settings.read_file_checked(path)
+    assert error is None and values == clean
     assert len(values["displays"]) == settings.MAX_DISPLAYS
 
 
@@ -118,6 +126,15 @@ def test_changes_and_patched_are_inverse(after):
     assert settings.changes(before, before) == {}
 
 
+def test_emptied_display_keeps_what_another_program_added(tmp_path):
+    path = str(tmp_path / "s.json")
+    settings.save({"displays": {"usb-1": {"name": "Desk"}}}, path)
+    window = settings.read_file(path)[0]
+    settings.update({"displays": {"usb-1": {"theme": "planet"}}}, path)
+    settings.update(settings.changes(window, dict(window, displays={})), path)
+    assert settings.read_file(path)[0]["displays"] == {"usb-1": {"theme": "planet"}}
+
+
 def test_concurrent_changes_all_arrive(tmp_path):
     path = str(tmp_path / "s.json")
     settings.save({}, path)
@@ -145,6 +162,69 @@ def test_unreadable_file_is_kept_and_the_good_copy_returns(tmp_path):
     settings.save({"theme": "gkrellm"}, str(path))         # a full replace keeps it too
     assert (tmp_path / "s.json.damaged").read_text() == "{again"
     assert settings.read_file(str(path))[0]["theme"] == "gkrellm"
+
+
+def test_damaged_file_is_replaced_by_what_the_window_shows(tmp_path):
+    path = tmp_path / "s.json"
+    settings.save({"theme": "planet"}, str(path))
+    settings.save({"theme": "planet", "brightness": 30}, str(path))
+    shown = dict(settings.defaults(), std_scheme="nord")
+    repaired = settings.update({"std_scheme": "nord"}, str(path), over_damage=shown)[0]
+    assert (repaired["theme"], repaired["brightness"], repaired["std_scheme"]) == ("planet", 30, "nord")
+    path.write_text("{again")
+    assert settings.update({"std_scheme": "nord"}, str(path), over_damage=shown)[0] == shown
+
+
+@pytest.mark.parametrize("extra", ['"x": ' + "[" * 1000 + "]" * 1000, '"x": "\\ud800"', '"x": 1e999'])
+def test_previous_file_is_kept_byte_by_byte(tmp_path, extra):
+    """What this version does not know must not stop a save, nor change in the copy."""
+    path = tmp_path / "s.json"
+    text = '{"theme": "planet",\n  ' + extra + "}"
+    path.write_text(text)
+    assert settings.update({"brightness": 20}, str(path))[0]["theme"] == "planet"
+    assert (tmp_path / "s.json.bak").read_text() == text
+    path.write_text(text)
+    settings.save({"theme": "gkrellm"}, str(path))
+    assert (tmp_path / "s.json.bak").read_text() == text
+
+
+def test_file_that_cannot_be_opened_is_not_replaced(tmp_path, monkeypatch):
+    path = tmp_path / "s.json"
+    settings.save({"theme": "planet"}, str(path))
+    settings.save({"theme": "planet", "brightness": 30}, str(path))
+    store = settings.SettingsStore(str(path))
+    good = path.read_text()
+    real_open = open
+
+    def failing_open(file, *args, **kwargs):
+        if file == str(path):
+            raise OSError(5, "Input/output error", file)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(settings, "open", failing_open, raising=False)
+    os.utime(path, (1, 1))
+    assert isinstance(settings.read_file_checked(str(path))[2], OSError)
+    assert store.refresh() == set() and store.get()["brightness"] == 30
+    for write in (lambda: settings.update({"brightness": 5}, str(path)),
+                  lambda: settings.update({"brightness": 5}, str(path), over_damage=settings.defaults()),
+                  lambda: settings.save({}, str(path))):
+        with pytest.raises(OSError, match="Input/output"):
+            write()
+    monkeypatch.undo()
+    assert path.read_text() == good and not (tmp_path / "s.json.damaged").exists()
+
+
+def test_store_reads_again_after_a_permission_change(tmp_path):
+    path = tmp_path / "s.json"
+    settings.save({"brightness": 30}, str(path))
+    store = settings.SettingsStore(str(path))
+    os.chmod(path, 0)
+    if os.access(path, os.R_OK):
+        pytest.skip("this account reads any file")
+    store.refresh()
+    assert any("Permission" in problem for problem in store.problems)
+    os.chmod(path, 0o644)
+    assert store.refresh() == set() and not store.problems
 
 
 def test_only_the_settings_wait_for_the_disk(tmp_path, monkeypatch):
@@ -179,41 +259,100 @@ def test_atomic_save_roundtrip(tmp_path):
     assert not [p for p in os.listdir(os.path.dirname(path)) if p.startswith(".tmp-")]
 
 
-def test_migrate_picks_newest_legacy_file(tmp_path):
-    homes = tmp_path / "home"
-    for index, (user, theme) in enumerate((("ana", "neon"), ("bia", "planet"))):
-        cfg = homes / user / ".config" / "big-screen-monitor"
-        cfg.mkdir(parents=True)
-        (cfg / "settings.json").write_text(json.dumps({"theme": theme}))
-        os.utime(cfg / "settings.json", (1000 + index * 100, 1000 + index * 100))
+@pytest.fixture
+def old_home(tmp_path, monkeypatch):
+    """Substitute accounts: ``old_home(name, text, group=..., stamp=...)`` writes a 3.x file and returns its
+    path. Every home belongs to the account running the tests unless ``uid`` says otherwise."""
+    accounts, groups = [], {}
+
+    def account(name, text=None, group="", uid=None, gid=100, stamp=1000):
+        home = tmp_path / "home" / name
+        file = home / ".config" / "big-screen-monitor" / "settings.json"
+        file.parent.mkdir(parents=True)
+        if text is not None:
+            file.write_text(text)
+            os.utime(file, (stamp, stamp))
+        accounts.append(types.SimpleNamespace(pw_name=name, pw_uid=os.getuid() if uid is None else uid,
+                                              pw_gid=gid, pw_dir=str(home)))
+        if group:
+            groups.setdefault(group, []).append(name)
+        return file
+
+    def find(wanted):
+        for entry in accounts:
+            if wanted(entry):
+                return entry
+        raise KeyError
+
+    def getgrnam(name):
+        if name not in groups and name != "wheel":
+            raise KeyError(name)
+        return types.SimpleNamespace(gr_gid=998 if name == "wheel" else 27, gr_mem=groups.get(name, []))
+
+    monkeypatch.setattr(settings, "pwd", types.SimpleNamespace(
+        getpwall=lambda: accounts, getpwnam=lambda name: find(lambda entry: entry.pw_name == name),
+        getpwuid=lambda uid: find(lambda entry: entry.pw_name == {0: "root", 4242: "me"}.get(uid))))
+    monkeypatch.setattr(settings, "grp", types.SimpleNamespace(getgrnam=getgrnam))
+    monkeypatch.delenv("PKEXEC_UID", raising=False)
+    monkeypatch.delenv("SUDO_UID", raising=False)
+    return account
+
+
+def test_migrate_prefers_who_asked_then_root_then_administrators(old_home, tmp_path, monkeypatch):
     target = str(tmp_path / "etc" / "settings.json")
-    source = settings.migrate_legacy(target, home_glob=str(homes / "*"), root_home=str(tmp_path / "root"))
-    assert source.endswith("bia/.config/big-screen-monitor/settings.json")
+    administrators = [old_home("ana", '{"theme": "neon"}', group="wheel"),
+                      old_home("bia", '{"theme": "planet"}', group="sudo", stamp=2000),
+                      old_home("carla", '{"theme": "gkrellm"}', gid=998, stamp=1500)]
+    old_home("visitor", '{"theme": "brother_away"}', stamp=9000)
+    root = old_home("root", '{"brightness": 40}')
+    mine = old_home("me", '{"brightness": 50}')
+    monkeypatch.setenv("SUDO_UID", "4242")
+    for expected in (mine, root, administrators[1], administrators[2], administrators[0], None):
+        assert settings.migrate_legacy(target) == (str(expected) if expected else None)
+        if expected:
+            os.unlink(target)
+            os.unlink(expected)
+    assert not os.path.exists(target)
+
+
+def test_migrate_never_overwrites(old_home, tmp_path):
+    target = str(tmp_path / "etc" / "settings.json")
+    settings.save({"theme": "planet"}, target)
+    old_home("root", '{"theme": "neon"}')
+    assert settings.migrate_legacy(target) is None and settings.read_file(target)[0]["theme"] == "planet"
+
+
+@pytest.mark.parametrize(("old", "percent"), [(1, 10), (7, 100), (40, 40)])
+def test_migrate_converts_the_old_brightness_scale(old_home, tmp_path, old, percent):
+    old_home("root", json.dumps({"brightness": old}))
+    target = str(tmp_path / "etc" / "settings.json")
+    settings.migrate_legacy(target)
+    assert settings.read_file(target)[0]["brightness"] == percent
+
+
+@pytest.mark.parametrize("trap", ["pipe", "link", "zero", "oversized", "damaged", "foreign", "linked_folder"])
+def test_migrate_skips_what_is_no_plain_file_of_that_home(old_home, tmp_path, trap):
+    """Guards: security refusal: a home chooses the file root opens."""
+    file = old_home("ana", group="wheel", stamp=2000, uid=os.getuid() + 1 if trap == "foreign" else None,
+                    text='{"theme": "nov' if trap == "damaged" else '{"theme": "neon"}')
+    good = old_home("bia", '{"theme": "planet"}', group="wheel")
+    if trap in ("pipe", "link", "zero"):
+        file.unlink()
+    if trap == "pipe":
+        os.mkfifo(file)
+    elif trap == "link":
+        file.symlink_to(old_home("visitor", '{"theme": "neon"}'))
+    elif trap == "zero":
+        file.symlink_to("/dev/zero")
+    elif trap == "oversized":
+        file.write_text('{"theme": "neon"}' + " " * settings.MAX_FILE_SIZE)
+    elif trap == "linked_folder":
+        file.unlink()
+        file.parent.rmdir()
+        file.parent.symlink_to("/dev")
+    target = str(tmp_path / "etc" / "settings.json")
+    assert settings.migrate_legacy(target) == str(good)
     assert settings.read_file(target)[0]["theme"] == "planet"
-    # Never overwrites an existing system file.
-    assert settings.migrate_legacy(target, home_glob=str(homes / "*")) is None
-
-
-def test_migrate_converts_the_old_brightness_scale(tmp_path):
-    for old, percent in ((1, 10), (7, 100), (40, 40)):
-        home = tmp_path / f"home{old}"
-        cfg = home / "ana" / ".config" / "big-screen-monitor"
-        cfg.mkdir(parents=True)
-        (cfg / "settings.json").write_text(json.dumps({"brightness": old}))
-        target = str(tmp_path / f"etc{old}" / "settings.json")
-        settings.migrate_legacy(target, home_glob=str(home / "*"), root_home=str(tmp_path / "root"))
-        assert settings.read_file(target)[0]["brightness"] == percent
-
-
-def test_migrate_skips_a_damaged_file(tmp_path):
-    for user, text, stamp in (("ana", '{"theme": "planet"}', 1000), ("bia", '{"theme": "nov', 2000)):
-        cfg = tmp_path / user / ".config" / "big-screen-monitor"
-        cfg.mkdir(parents=True)
-        (cfg / "settings.json").write_text(text)
-        os.utime(cfg / "settings.json", (stamp, stamp))
-    target = str(tmp_path / "etc" / "settings.json")
-    source = settings.migrate_legacy(target, home_glob=str(tmp_path / "*"), root_home=str(tmp_path / "root"))
-    assert "/ana/" in source and settings.read_file(target)[0]["theme"] == "planet"
 
 
 def test_store_detects_changes(tmp_path):
