@@ -216,10 +216,12 @@ class MediaPlayerPage:
         page.add(self._modern_group())
 
         meta = w._group(_("Metadata"), _("Only what the player reports is shown; nothing is invented."))
-        for key, title in (("bmp_show_title", _("Title")), ("bmp_show_artist", _("Artist")),
-                           ("bmp_show_album", _("Album")), ("bmp_show_description", _("Description")),
-                           ("bmp_show_source", _("Source application"))):
-            meta.add(w._switch(key, title))
+        without_artist = _("Most modern skins show it only when the track has no artist.")
+        for key, title, subtitle in (
+                ("bmp_show_title", _("Title"), None), ("bmp_show_artist", _("Artist"), None),
+                ("bmp_show_album", _("Album"), None), ("bmp_show_description", _("Description"), without_artist),
+                ("bmp_show_source", _("Source application"), without_artist)):
+            meta.add(w._switch(key, title, subtitle))
         meta.add(w._switch("bmp_marquee", _("Scroll long titles")))
         meta.add(w._combo("bmp_marquee_speed", _("Scrolling speed"), [("slow", _("Slow")), ("normal", _("Normal")),
                                                                     ("fast", _("Fast"))]))
@@ -256,7 +258,8 @@ class MediaPlayerPage:
         vol.add(w._combo("bmp_volume_source", _("Volume shown"), [
             ("system", _("System output (recommended)")), ("player", _("Player's own volume, when available"))]))
         vol.add(w._switch("bmp_volume_percent", _("Show percentage")))
-        vol.add(w._switch("bmp_show_output", _("Show output device name")))
+        vol.add(w._switch("bmp_show_output", _("Show output device name"),
+                          _("Big Vinyl, Big Pure, Big Ember, Big Groove and Big Wave have no room for it.")))
         vol.add(w._scale("bmp_volume_step", _("Step of the volume keys"), 1, 20, 1))
         vol.add(w._scale("bmp_volume_max", _("Safe maximum"), 100, 150, 5,
                          _("Above 100 % the audio is amplified and may distort.")))

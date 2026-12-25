@@ -10,7 +10,7 @@ from conftest import pixels
 from PIL import Image
 
 from bsmd import runtime, settings, telemetry, themes
-from bsmd.bigmedia import BigMediaPlayerTheme, layout, logo_candidates, skins
+from bsmd.bigmedia import BigMediaPlayerTheme, layout, logo_candidates, paint, skins
 from bsmd.media import hub, model
 
 SIZES = [(480, 320), (320, 480), (320, 240), (800, 480), (160, 80), (80, 160), (1920, 480), (480, 480),
@@ -437,3 +437,74 @@ def test_telemetry_after_a_while_waits_on_the_first_track_too():
     theme._mark_track(player, 1000.0)
     assert theme._tele_visible("idle", options, player, False, 1030.0, 0) == "media"
     assert theme._tele_visible("idle", options, player, False, 1061.0, 0) == "tele"
+
+
+@pytest.fixture
+def written(monkeypatch):
+    """The ink box of every text drawn, and the progress bar's box."""
+    boxes = []
+    put_text = paint.put_text
+    layouts = []
+
+    def spy(img, xy, text, size, color, bold=False, mono=False, anchor="lm", pixel=False):
+        width = put_text(img, xy, text, size, color, bold, mono, anchor, pixel)
+        if text:
+            mask = paint.text_mask(text, size, bold, mono, pixel)
+            left, top, right, bottom = mask.getbbox() or (0, 0, 0, 0)
+            x = xy[0] - {"l": 0, "m": mask.width / 2, "r": mask.width}[anchor[0]]
+            y = xy[1] - {"t": 0, "m": mask.height / 2, "b": mask.height}[anchor[1]]
+            boxes.append((text, (x + left, y + top, x + right, y + bottom)))
+        return width
+
+    def keep(compute):
+        def kept(*args):
+            layouts.append(compute(*args))
+            return layouts[-1]
+        return kept
+    monkeypatch.setattr(paint, "put_text", spy)
+    monkeypatch.setattr(layout, "compute", keep(layout.compute))
+    modern = type(skins.get("big_vinyl")).__mro__[1]
+    monkeypatch.setattr(modern, "compute_layout", keep(modern.compute_layout))
+    return SimpleNamespace(boxes=boxes, layouts=layouts)
+
+
+def overlap(a, b):
+    return min(a[2], b[2]) - max(a[0], b[0]) > 1 and min(a[3], b[3]) - max(a[1], b[1]) > 1
+
+
+@pytest.mark.parametrize("skin", skins.SKIN_IDS)
+@pytest.mark.parametrize("size", [(480, 320), (320, 480), (320, 240), (480, 480), (160, 80), (80, 160), (1920, 480)])
+def test_long_times_stay_off_the_bar_and_the_volume(written, skin, size):
+    hour = 3600_000_000
+    view = make_view([wire(length=12 * hour, position=int(10.35 * hour))],
+                     volume={"available": True, "percent": 100, "muted": False, "output": "", "backend": "pulse"})
+    render(view, size, bmp_skin=skin, bmp_tele_mode="hidden")
+    bar = written.layouts[-1].progress
+    texts = written.boxes
+    assert not [text for text, box in texts if ":" in text and overlap(box, bar)]
+    assert not [(a, b) for i, (a, box) in enumerate(texts) for b, other in texts[i + 1:]
+                if a != b and overlap(box, other)]
+
+
+@pytest.mark.parametrize("skin", ["bigamp", "bigative", "bigx"])
+def test_lcd_time_keeps_its_seconds_past_one_hour(monkeypatch, skin):
+    shown = []
+    seven_seg = paint.seven_seg
+    monkeypatch.setattr(paint, "seven_seg", lambda img, xy, text, size, *args, **kwargs: (
+        shown.append((text, paint.seven_seg_width(text, size))), seven_seg(img, xy, text, size, *args, **kwargs))[1])
+    render(make_view([wire(status="Paused", length=9000_000_000, position=3723_000_000)]), bmp_skin=skin)
+    (text, width), = shown
+    assert text == "1:02:03"
+    assert width < 0.42 * 480
+
+
+def test_idle_bar_belongs_to_the_card_written_beside_it(monkeypatch):
+    def bars(**second):
+        gpus = [{"path": "/a", "usage_known": True, "percent": 100.0},
+                {"path": "/b", "usage_known": True, "percent": 0.0, **second}]
+        monkeypatch.setattr(telemetry, "snapshot", lambda: {"valid": True, "gpus": gpus, "active_gpu_idx": 1})
+        image, _theme = render(make_view([]), bmp_idle_mode="telemetry", bmp_tele_clock=False)
+        return pixels(image).count(skins.get("bigamp").pal["lcd_fg"])
+    empty = bars()
+    assert bars(percent=100.0) > empty + 1000
+    assert bars(usage_known=False) < empty + 100            # the dash, and no bar

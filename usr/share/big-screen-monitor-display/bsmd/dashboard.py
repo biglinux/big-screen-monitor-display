@@ -210,6 +210,10 @@ class Painter:
 
 # ---------------------------------------------------------------- data
 
+def short_date(day):
+    return f"{_(WEEKDAYS[day.weekday()])}, {day.day} {_(MONTHS[day.month - 1])}"
+
+
 def shown_gpu(stats):
     """The card on display now (the sampler rotates it), or None without a real one."""
     gpus = stats.get("gpus") or []
@@ -331,7 +335,7 @@ def draw_header(p, lay, box, s, stats):
     show_date = s.get("std_date", True)
     clock_font = lay.font(height * (0.46 if show_date else 0.6), bold=True)
     small_font = lay.font(height * 0.22)
-    date_text = f"{_(WEEKDAYS[now.weekday()])}, {now.day} {_(MONTHS[now.month - 1])}"
+    date_text = short_date(now)
     clock_w = clock_font.getlength(clock)
     date_w = small_font.getlength(date_text) if show_date else 0
     right_w = max(clock_w, date_w)

@@ -114,7 +114,7 @@ class BigVinyl(B.ModernSkin):
         x0, y0, x1, y1 = box
         cy = (y0 + y1) / 2
         total = f" / {d.total_text}"
-        size = P.fit_size(d.elapsed_text + total, min(P.height(box) * 0.62, d.base * 0.92), x1 - x0, False, d.face,
+        size = P.fit_size(d.elapsed_text + total, B.inline_time_size(P.height(box), d.base), x1 - x0, True, d.face,
                           minimum=8)
         w = self.text(img, (x1, cy), total, size, d.pal["text3"], d, anchor="rm")
         self.text(img, (x1 - w, cy), d.elapsed_text, size, d.pal["text"], d, bold=True, anchor="rm")

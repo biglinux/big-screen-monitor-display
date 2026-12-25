@@ -84,6 +84,19 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Mais leve:** Padrão, Planet, Old Computer e GKrellM são desenhados uma vez por
   segundo, logo depois de cada medição, e não duas; o globo do Planet só é refeito
   quando o minuto muda.
+- **Big Media Player, músicas e vídeos longos:** acima de uma hora o tempo aparece
+  inteiro (o mostrador digital não corta mais os segundos), sem a barra nem o
+  volume por cima, em todas as skins e tamanhos.
+- **Big Media Player, opções que não faziam nada:** o layout Cinema, *Mostrar as
+  teclas* e *Mostrar volume* no Big Ember e no Big Groove, o tempo restante no Big
+  Lounge e no Big Stage (que agora mostram a duração total, como as outras skins,
+  até você escolher o restante) e a porcentagem no Bigamp, no Bigative e no BigX. A
+  janela diz quais skins não têm lugar para a descrição, a origem e a saída de áudio.
+- **Big Media Player, textos:** a data do relógio de espera sai no idioma escolhido;
+  o título do Bigamp fica legível em qualquer alfabeto; "sem som" não passa mais por
+  cima do volume; o Big Stage diz quando a música está pausada; as barras da tela de
+  espera seguem a placa de vídeo mostrada; e os painéis minúsculos mostram a
+  temperatura.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

@@ -14,11 +14,13 @@ players it shows clearly labelled demonstration data.
 import collections
 import datetime
 import math
+import re
 import time
 
 from PIL import Image, ImageDraw, ImageFilter
 
 from .. import telemetry, themes
+from ..dashboard import short_date, shown_gpu
 from ..i18n import _
 from ..media import model, selection
 from . import layout as layout_mod, paint as P, skins
@@ -70,6 +72,8 @@ class Frame:
         self.fraction = None
         self.elapsed_text = self.total_text = "--:--"
         self.readout_text = "--:--"
+        self.percent_text = ""
+        self.widest_times = ("", "")
         self.caps = {key: False for key in model.CAPS}
         self.shuffle = None
         self.loop = None
@@ -88,7 +92,6 @@ class Frame:
         self.base = 14.0
         self.app = ""
         self.output = ""
-        self.remaining_text = ""
         self.art_image = None
         self.art_key = None
         self.play_t = 1.0
@@ -303,7 +306,7 @@ class BigMediaPlayerTheme:
     # ------------------------------------------------------------ the player
     def _variant(self, settings, width, height):
         value = settings.get("bmp_layout", "auto")
-        if value in ("full", "compact", "party", "info"):
+        if value in ("full", "compact", "party", "info", "cinema"):
             return value
         if value == "low_power":
             return "full"
@@ -333,11 +336,12 @@ class BigMediaPlayerTheme:
         self._fill_logo(d, settings)
         if modern:
             from .modern import base as modern_base
-            text_scale = layout_mod.TEXT_SCALE.get(settings.get("bmp_text_size"), 1.0)
-            opts["badge_w"] = modern_base.badge_width(d.logo_style, d.distro, 13 * text_scale * min(width, height)
-                                                      / 300, width) if d.logo is not None else 0
-        L = skin.compute_layout(width, height, opts) if modern else layout_mod.compute(width, height, skin, opts)
+            face = settings.get("bmp_modern_font", "skin")
+            d.face = opts["face"] = skin.faces[0] if face == "skin" else modern_base.FACES.get(face, False)
+            opts["badge"] = (d.logo_style if d.logo is not None else "none", d.distro)
         self._fill_media(d, settings, state, snapshot, player, demo, now, idle)
+        opts["times"] = d.widest_times
+        L = skin.compute_layout(width, height, opts) if modern else layout_mod.compute(width, height, skin, opts)
         art_image, art_key = self._art_source(state, player, demo, skin, idle)
         if modern:
             self._prepare_modern(d, skin, settings, L, art_image, art_key, player, now)
@@ -416,8 +420,6 @@ class BigMediaPlayerTheme:
         d.texture = settings.get("bmp_modern_texture", 50) / 100
         d.glow = bool(settings.get("bmp_glow", True))
         d.style_key = (d.radius_scale, d.shadow, d.texture, d.glow)
-        face = settings.get("bmp_modern_font", "skin")
-        d.face = skin.faces[0] if face == "skin" else modern_base.FACES.get(face, False)
         d.base = L.font
         d.art_image, d.art_key = art_image, art_key
         d.ambient = bool(art_image is not None and not pal.get("contrast")
@@ -492,11 +494,18 @@ class BigMediaPlayerTheme:
         if page_tele:
             items = self._tele_items(settings, telemetry.snapshot(), wall)
             y = y0
-            for _icon, label, value, alert in items[:max(1, int((L.H - y0) // (size * 1.25)))]:
+            line_h = size * 1.25
+            for _icon, label, value, alert in items:
                 text = f"{label} {value}" if label else value
-                P.put_text(img, (x0, y + size * 0.6), P.ellipsize(text, size, x1 - x0, mono=True), size,
-                           (240, 90, 70) if alert else pal["lcd_fg"], mono=True)
-                y += size * 1.25
+                lines = [text]
+                if " " in value and P.text_width(text, size, mono=True) > x1 - x0:
+                    lines = text.rsplit(" ", 1)
+                if y + line_h * len(lines) > L.H:
+                    break
+                for line, x, anchor in zip(lines, (x0, x1), ("lm", "rm"), strict=False):
+                    P.put_text(img, (x, y + size * 0.6), line, size, (240, 90, 70) if alert else pal["lcd_fg"],
+                               mono=True, anchor=anchor)
+                    y += line_h
             self.animating = False
             return img
         if idle:
@@ -521,19 +530,21 @@ class BigMediaPlayerTheme:
                        pal["lcd_fg"])
         if L.progress:
             px0, py0, px1, py1 = L.progress
-            draw.rectangle(L.progress, fill=P.shade(pal["lcd_fg"], 0.25))
+            draw.rectangle(L.progress, fill=P.mix(pal["lcd_bg"], pal["lcd_fg"], 0.25))
             if d.fraction is not None:
                 draw.rectangle((px0, py0, px0 + (px1 - px0) * d.fraction, py1), fill=d.accent or pal["fill"])
         if L.times:
             tx0, ty0, tx1, ty1 = L.times
-            ts = max(7, (ty1 - ty0) * 0.8)
+            elapsed_x = tx0 + (ty1 - ty0) * 0.8
+            ts = P.fit_size(d.elapsed_text, max(7, (ty1 - ty0) * 0.8), tx1 - elapsed_x - 2, mono=True)
             P.glyph(draw, {"Playing": "play", "Paused": "pause"}.get(d.status, "stop"),
                     (tx0, ty0 + (ty1 - ty0) * 0.2, tx0 + (ty1 - ty0) * 0.6, ty1 - (ty1 - ty0) * 0.2),
                     pal["lcd_fg"])
-            P.put_text(img, (tx0 + (ty1 - ty0) * 0.8, (ty0 + ty1) / 2), d.elapsed_text, ts, pal["lcd_fg"],
-                       mono=True)
+            elapsed_end = elapsed_x + P.put_text(img, (elapsed_x, (ty0 + ty1) / 2), d.elapsed_text, ts,
+                                                 pal["lcd_fg"], mono=True)
             vol = ("M" if d.vol_muted else d.vol_text) if d.vol_percent is not None else ""
-            P.put_text(img, (tx1, (ty0 + ty1) / 2), vol, ts, pal["lcd_dim2"], mono=True, anchor="rm")
+            if elapsed_end + P.text_width(f" {vol}", ts, mono=True) <= tx1:
+                P.put_text(img, (tx1, (ty0 + ty1) / 2), vol, ts, pal["lcd_dim2"], mono=True, anchor="rm")
         return img
 
     # ------------------------------------------------------------ data -> frame
@@ -579,16 +590,18 @@ class BigMediaPlayerTheme:
             d.total_text = "-" + model.fmt_time(length - position, hours)
         else:
             d.total_text = model.fmt_time(length, hours)
-        if length is not None and position is not None:
-            d.remaining_text = "-" + model.fmt_time(max(0, length - position), hours)
         if settings.get("bmp_show_percent") and d.fraction is not None:
-            d.total_text = f"{d.total_text} {int(d.fraction * 100)}%"
+            d.percent_text = f"{int(d.fraction * 100)}%"
+            d.total_text += f" {d.percent_text}"
         if settings.get("bmp_time_mode") == "remaining" and length and position is not None:
             d.readout_text = "-" + model.fmt_time(length - position)
         else:
             d.readout_text = model.fmt_time(position) if position is not None else "--:--"
-        if d.readout_text.count(":") > 1:       # h:mm:ss does not fit the 5-digit readout
-            d.readout_text = d.readout_text.rsplit(":", 1)[0]
+        # Room for every digit of the track's length: the bar keeps its place while the time runs.
+        widest = re.sub(r"\d", "0", d.elapsed_text if length is None else model.fmt_time(length, hours))
+        d.widest_times = (widest, d.total_text if length is None else
+                          ("-" if d.total_text.startswith("-") else "") + widest +
+                          (" 100%" if d.percent_text else ""))
 
     def _fill_logo(self, d, settings):
         mode = settings.get("bmp_logo", "auto")
@@ -898,9 +911,8 @@ class BigMediaPlayerTheme:
                 value += f" {temp:.0f}°C"
             items.append((icon("cpu"), "CPU", value, cpu >= settings.get("bmp_tele_alert_cpu", 90)
                           or (temp is not None and temp >= limit_t)))
-        gpus = [g for g in stats.get("gpus") or [] if g.get("path")]
-        if settings.get("bmp_tele_gpu", True) and gpus:
-            gpu = gpus[stats.get("active_gpu_idx", 0) % len(gpus)]
+        gpu = shown_gpu(stats)
+        if settings.get("bmp_tele_gpu", True) and gpu:
             value = telemetry.gpu_percent_text(gpu)
             temp = gpu.get("temp_value")
             if settings.get("bmp_tele_gpu_temp", True) and temp is not None:
@@ -1008,9 +1020,9 @@ class BigMediaPlayerTheme:
             size = min((y1 - y0) * 0.5, (x1 - x0) / 3.6)
             P.seven_seg(img, ((x0 + x1) / 2, (y0 + y1) / 2 - size * 0.15), text, size, skin.pal["lcd_hi"],
                         anchor="mm", bg=skin.pal["lcd_bg"])
-            date = time.strftime("%A, %d %B %Y", time.localtime(wall))
-            P.put_text(img, ((x0 + x1) / 2, y1 - size * 0.32), date, max(9, size * 0.16), skin.pal["lcd_dim2"],
-                       anchor="mm", mono=skin.mono)
+            day = datetime.datetime.fromtimestamp(wall)
+            P.put_text(img, ((x0 + x1) / 2, y1 - size * 0.32), f"{short_date(day)} {day.year}", max(9, size * 0.16),
+                       skin.pal["lcd_dim2"], anchor="mm", mono=skin.mono)
             return img
         # Expanded telemetry: one row per metric with a bar.
         stats = telemetry.snapshot()
@@ -1021,9 +1033,9 @@ class BigMediaPlayerTheme:
         y = y0 + pad / 2
         values = {"CPU": stats.get("cpu_percent"), "RAM": stats.get("ram_percent"), "SWAP": stats.get("swap_percent"),
                   "DISK": stats.get("disk_percent")}
-        gpus = [g for g in stats.get("gpus") or [] if g.get("path")]
-        if gpus:
-            values["GPU"] = gpus[0].get("percent")
+        gpu = shown_gpu(stats)
+        if gpu and gpu.get("usage_known"):
+            values["GPU"] = gpu["percent"]
         draw = ImageDraw.Draw(img)
         for _unused, label, value, alert in items:
             color = (240, 90, 70) if alert else skin.pal["lcd_fg"]
@@ -1035,7 +1047,7 @@ class BigMediaPlayerTheme:
                 bx0, bx1 = x0 + pad + size * 3.6, x1 - pad - size * 6.2
                 if bx1 > bx0 + 10:
                     draw.rectangle((bx0, y + row_h * 0.35, bx1, y + row_h * 0.65),
-                                   fill=P.shade(skin.pal["lcd_fg"], 0.2))
+                                   fill=P.mix(skin.pal["lcd_bg"], skin.pal["lcd_fg"], 0.2))
                     draw.rectangle((bx0, y + row_h * 0.35, bx0 + (bx1 - bx0) * min(1, fraction / 100),
                                     y + row_h * 0.65), fill=color)
             y += row_h

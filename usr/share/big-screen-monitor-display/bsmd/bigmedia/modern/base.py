@@ -33,15 +33,13 @@ FACES = {"system": "sans-serif", "dejavu": False}
 
 
 def cached(key, make):
-    """Small shared LRU for supersampled masks, tiles and gradients."""
-    hit = _CACHE.get(key)
+    """Small LRU for supersampled masks, tiles and gradients, shared by every display's thread."""
+    hit = _CACHE.pop(key, None)
     if hit is None:
         hit = make()
-        _CACHE[key] = hit
-        while len(_CACHE) > CACHE_SIZE:
-            _CACHE.popitem(last=False)
-    else:
-        _CACHE.move_to_end(key)
+    _CACHE[key] = hit
+    while len(_CACHE) > CACHE_SIZE:
+        _CACHE.popitem(last=False)
     return hit
 
 
@@ -378,7 +376,6 @@ class ModernSkin(Skin):
     tele_radius = 0.5
     buttons_style = "icons"
     badge = "logo"                # logo | output | none
-    remaining = False             # right time shows the remaining time by default
 
     # ------------------------------------------------------------ palette
     def palette(self, mode="skin", custom=None, cover=None, tone=None):
@@ -494,7 +491,7 @@ class ModernSkin(Skin):
             fh = sum(r.h for r in footer) * base + gap * (len(footer) - 1)
             fbox = (x0, y1 - fh, x1, y1)
             placed, _s = stack(fbox, footer, base, gap)
-            self._assign(L, placed, base)
+            self._assign(L, placed, base, opts)
             y1 -= fh + gap
 
         caption_h = 0
@@ -524,7 +521,7 @@ class ModernSkin(Skin):
                     L.extras["caption"] = _r((x0 - gap, ay + side + gap, right + gap, y1))
                 col = (right + gap * 2.2, y0, x1, y1)
             placed, scale = stack(col, rows, base, gap, valign=0.5)
-            self._assign(L, placed, base * scale)
+            self._assign(L, placed, base * scale, opts)
         elif mode == "portrait":
             if bleed:
                 ah = (cy1 - cy0) * min(0.5, self.portrait_art * art_scale)
@@ -535,7 +532,7 @@ class ModernSkin(Skin):
                     L.tele_overlay = True                # floats over the picture
                     y0 -= tele_h + gap
             else:
-                bw = opts.get("badge_w", 0)
+                bw = self._badge_width(L, opts)
                 if bw and self.badge != "none":
                     strip = base * 1.3
                     L.extras["badge"] = _r((x1 - min(bw, (x1 - x0) * 0.5), y0, x1, y0 + strip))
@@ -552,7 +549,7 @@ class ModernSkin(Skin):
                     L.extras["caption"] = None
             prow = self._rows(opts, mode, variant, portrait=True)
             placed, scale = stack((x0, top, x1, y1), prow, base, gap, valign=0.0)
-            self._assign(L, placed, base * scale)
+            self._assign(L, placed, base * scale, opts)
         else:  # ultrawide
             if bleed:
                 aw = (cy1 - cy0) * 1.35
@@ -573,9 +570,9 @@ class ModernSkin(Skin):
                 r for r in self.footer if self._row_enabled(r, opts, variant)]
             split = left + (x1 - left) * 0.48
             placed, scale = stack((left, y0, split - gap * 2, y1), mid, base, gap)
-            self._assign(L, placed, base * scale)
+            self._assign(L, placed, base * scale, opts)
             placed, scale2 = stack((split, y0, x1, y1), rest, base, gap)
-            self._assign(L, placed, base * scale2)
+            self._assign(L, placed, base * scale2, opts)
             if L.tele:
                 L.tele = _r((left, L.tele[1], x1, L.tele[3]))
 
@@ -593,9 +590,17 @@ class ModernSkin(Skin):
         L.lines = max(1, len(self.meta))
         return L
 
+    def _badge_width(self, L, opts):
+        """Room the distribution mark takes: logo, and its name on wide panels."""
+        style, distro = opts.get("badge", ("none", ""))
+        size = badge_size(L)
+        name = badge_name(style, distro, L.W)
+        width = size * 1.3 if style in ("logo", "logo_name") else 0
+        return width + (P.text_width(name, badge_text_size(size), False, opts.get("face", False)) if name else 0)
+
     def _reserve_badge(self, L, opts, base):
         """Room for the distribution logo/name at the top right of the text column."""
-        width = opts.get("badge_w", 0)
+        width = self._badge_width(L, opts)
         if self.badge == "none" or not width or L.extras.get("badge"):
             return
         names = ("header", "eyebrow", "meta") if not self.caption else ("header", "eyebrow", "vis")
@@ -606,7 +611,7 @@ class ModernSkin(Skin):
             return
         name, box = min(boxes, key=lambda item: item[1][1])
         x0, y0, x1, y1 = box
-        w = min(width, (x1 - x0) * 0.42)
+        w = min(width, (x1 - x0) * 0.52)
         h = min(base * 1.4, y1 - y0)
         L.extras["badge"] = _r((x1 - w, y0, x1, y0 + h))
         if name == "meta":
@@ -648,7 +653,7 @@ class ModernSkin(Skin):
             rows.append(row)
         return rows
 
-    def _assign(self, L, placed, base):
+    def _assign(self, L, placed, base, opts):
         for name, box in placed.items():
             box = _r(box)
             x0, y0, x1, y1 = box
@@ -667,16 +672,26 @@ class ModernSkin(Skin):
                 L.times = _r((x0, y0 + h * 0.5, x1, y1))
                 L.extras["times_below"] = True
             elif name == "progress_inline":
-                tw = base * 7.0
+                face = opts.get("face", False)
+                elapsed, total = opts.get("times", ("", ""))
+                size = inline_time_size(y1 - y0, base)
+                tw = max(base * 7.0, base * 0.7 + P.text_width(elapsed, size, True, face)
+                         + P.text_width(f" / {total}", size, False, face))
+                tw = min(tw, (x1 - x0) * 0.66)
                 L.progress = _r((x0, y0, x1 - tw, y1))
                 L.times = _r((x1 - tw + base * 0.6, y0, x1, y1))
                 L.extras["times_inline"] = True
             elif name == "controls":
                 L.buttons = box
             elif name == "controls_volume":
-                split = x0 + (x1 - x0) * 0.6
-                L.buttons = _r((x0, y0, split - base * 0.4, y1))
-                L.volume = _r((split + base * 0.4, y0, x1, y1))
+                if not opts.get("volume", True):
+                    L.buttons = box
+                elif not opts.get("controls", True):
+                    L.volume = box
+                else:
+                    split = x0 + (x1 - x0) * 0.6
+                    L.buttons = _r((x0, y0, split - base * 0.4, y1))
+                    L.volume = _r((split + base * 0.4, y0, x1, y1))
             elif name == "volume":
                 L.volume = box
             else:
@@ -787,30 +802,26 @@ class ModernSkin(Skin):
 
     def meta_text(self, role, d):
         show = d.show
-        artist = d.artist if show["artist"] else ""
+        artist = (d.artist if show["artist"] else "") or (d.description if show["description"] else "")
         album = d.album if show["album"] else ""
+        app = d.app if show["source"] else ""
         if role == "title":
             return (d.title or _("Unknown title")) if show["title"] else ""
         if role == "artist":
-            return artist or (d.description if show["description"] else "") or (d.app if show["source"] else "")
+            return artist or app
         if role == "album":
             return album
         if role == "artist_album":
-            parts = [p for p in (artist, album) if p]
-            return " — ".join(parts) or (d.app if show["source"] else "")
+            return " — ".join(filter(None, (artist, album))) or app
         if role == "artist_dot_album":
-            parts = [p for p in (artist, album) if p]
-            return " • ".join(parts) or (d.app if show["source"] else "")
+            return " • ".join(filter(None, (artist, album))) or app
         if role == "album_dot_artist_caps":
-            parts = [p for p in (album, artist) if p]
-            return (" • ".join(parts) or (d.app if show["source"] else "")).upper()
-        if role == "source":
-            return d.app if show["source"] else ""
+            return (" • ".join(filter(None, (album, artist))) or app).upper()
         return ""
 
     def role_color(self, role, d):
         pal = d.pal
-        return {"title": pal["text"], "source": pal["text3"]}.get(role, pal["text2"])
+        return pal["text"] if role == "title" else pal["text2"]
 
     def info(self, img, L, d):
         box = L.extras.get("text") or L.info
@@ -858,10 +869,9 @@ class ModernSkin(Skin):
         x0, y0, x1, y1 = box
         size = max(8, min((y1 - y0) * 0.78, d.base * 0.9))
         cy = (y0 + y1) / 2
-        right = d.remaining_text if (self.remaining and d.remaining_text) else d.total_text
         color = d.pal["text3"]
         self.text(img, (x0, cy), d.elapsed_text, size, color, d)
-        self.text(img, (x1, cy), right, size, color, d, anchor="rm")
+        self.text(img, (x1, cy), d.total_text, size, color, d, anchor="rm")
 
     # ------------------------------------------------------------ progress
     def progress(self, img, box, d):
@@ -1012,9 +1022,9 @@ class ModernSkin(Skin):
         show_pct = d.show_vol_percent if percent is None else percent
         if show_pct:
             ps = max(8, d.base * 0.8)
-            label = _("muted") if muted else d.vol_text
+            label = P.ellipsize(_("muted") if muted else d.vol_text, ps, x1 - x, False, d.face)
             self.text(img, (x1, cy), label, ps, pal["mute"] if muted else pal["text3"], d, anchor="rm")
-            end -= P.text_width("100%", ps, False, d.face) + d.base * 0.5
+            end -= max(P.text_width(text, ps, False, d.face) for text in ("100%", label)) + d.base * 0.5
         if right and not show_pct:
             icon(img, right, x1 - isz / 2, cy, isz, icolor)
             end -= isz + d.base * 0.5
@@ -1131,7 +1141,7 @@ class ModernSkin(Skin):
         """Output device (when known and enabled) or the source application, as a pill."""
         x0, y0, x1, y1 = box
         h = min(y1 - y0, d.base * 2.0)
-        label, kind = (d.output, "output") if d.output else (d.app, "app")
+        label, kind = (d.output, "output") if d.output else (d.app if d.show["source"] else "", "app")
         if not label:
             return
         size = max(8, h * 0.42)
@@ -1152,7 +1162,7 @@ class ModernSkin(Skin):
         if self.badge == "none" or d.logo_style == "none" or d.logo is None:
             return
         card = L.extras.get("card") or (0, 0, L.W, L.H)
-        size = int(max(10, min(L.font * 1.15, min(L.W, L.H) * 0.07)))
+        size = badge_size(L)
         pad = max(4, round(min(L.W, L.H) * self.pad_frac * 0.6))
         box = L.extras.get("badge")
         if box:
@@ -1165,10 +1175,13 @@ class ModernSkin(Skin):
 
     def draw_badge(self, img, x1, cy, size, d, L):
         x = x1
-        if d.distro and d.logo_style in ("name", "logo_name") and badge_width(d.logo_style, d.distro, L.font, L.W) > \
-                L.font * 1.6:
-            ts = max(8, size * 0.62)
-            x -= self.text(img, (x, cy), d.distro, ts, d.pal["text3"], d, anchor="rm") + size * 0.3
+        name = badge_name(d.logo_style, d.distro, L.W)
+        if name:
+            ts = badge_text_size(size)
+            box = L.extras.get("badge")
+            if box:
+                name = P.ellipsize(name, ts, P.width(box) - size * 1.3, False, d.face)
+            x -= self.text(img, (x, cy), name, ts, d.pal["text3"], d, anchor="rm") + size * 0.3
         if d.logo_style in ("logo", "logo_name"):
             logo = d.logo_at(size)
             if logo is not None:
@@ -1215,14 +1228,23 @@ class ModernSkin(Skin):
         self.text(img, (cx, cy), text, size, (255, 255, 255), d, bold=True, anchor="mm")
 
 
-def badge_width(logo_style, distro, base, W):
-    """Room reserved for the distribution mark (logo, and its name on wide panels)."""
-    if logo_style == "none":
-        return 0
-    width = base * 1.5 if logo_style in ("logo", "logo_name") else 0
-    if distro and logo_style in ("name", "logo_name") and W >= 420:
-        width += P.text_width(distro, max(8, base * 0.72)) + base * 0.4
-    return width
+def badge_size(L):
+    """Side of the distribution logo."""
+    return int(max(10, min(L.font * 1.15, min(L.W, L.H) * 0.07)))
+
+
+def badge_text_size(size):
+    return max(8, size * 0.62)
+
+
+def badge_name(logo_style, distro, W):
+    """The distribution's name where the style and the panel's width allow it."""
+    return distro if logo_style in ("name", "logo_name") and W >= 420 else ""
+
+
+def inline_time_size(h, base):
+    """Type size of the times written beside the bar."""
+    return min(h * 0.62, base * 0.92)
 
 
 def ambient_tile(image, art_key, w, h, pal):
