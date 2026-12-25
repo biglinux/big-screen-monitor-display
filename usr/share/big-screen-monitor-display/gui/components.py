@@ -66,7 +66,7 @@ def caption(text, wrap=True, dim=True, xalign=0.0):
 
 
 def pill(text, kind=None):
-    label = Gtk.Label(label=text, valign=Gtk.Align.CENTER)
+    label = Gtk.Label(label=text, tooltip_text=text, valign=Gtk.Align.CENTER, ellipsize=Pango.EllipsizeMode.END)
     label.add_css_class("status-pill")
     if kind:
         label.add_css_class(kind)
@@ -79,6 +79,7 @@ def set_pill(label, text, kind=None):
     if kind:
         label.add_css_class(kind)
     label.set_label(text)
+    label.set_tooltip_text(text)
 
 
 def info_row(title, subtitle="—", lines=0):
