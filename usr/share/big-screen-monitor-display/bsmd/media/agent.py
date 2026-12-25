@@ -11,9 +11,9 @@ Runs as the logged-in user (XDG autostart), never as root:
                   (single instance, commands from the window, keyboard
                   shortcuts through ``main.py --media ACTION``).
 
-The agent goes dormant when no display uses the Big Media Player theme (no
-MPRIS, no socket, no D-Bus name; only a settings check every few seconds) and
-wakes up by itself when the theme is applied again; it exits when the session
+The agent goes dormant when no display shows the media (Big Media Player, or
+GKrellM with its Media module): no MPRIS, no socket, no D-Bus name, only a
+settings check every few seconds. It wakes up by itself when such a theme is applied; it exits when the session
 bus goes away (logout).
 """
 
@@ -71,7 +71,6 @@ INTROSPECTION = f"""
   </interface>
 </node>
 """
-THEME_ID = "big_media_player"
 HEARTBEAT = 5
 PUBLISH_DEBOUNCE_MS = 80
 SETTINGS_EVERY = 3
@@ -81,10 +80,10 @@ ACTIONS = ("play_pause", "play", "pause", "next", "previous", "stop", "seek_to",
 
 
 def theme_in_use(values):
-    if values.get("theme") == THEME_ID:
-        return True
-    return any(isinstance(entry, dict) and entry.get("theme") == THEME_ID and entry.get("enabled", True)
-               for entry in (values.get("displays") or {}).values())
+    """A theme that shows the media is chosen for every display or for one of them."""
+    return settings_mod.shows_media(values) or any(
+        isinstance(entry, dict) and entry.get("enabled", True) and settings_mod.shows_media({**values, **entry})
+        for entry in (values.get("displays") or {}).values())
 
 
 def wants_spectrum(values):
@@ -368,7 +367,7 @@ class MediaCore:
 # ---------------------------------------------------------------- agent process
 
 class Agent:
-    """One per session. *Active* while a display uses the theme: owns the D-Bus
+    """One per session. *Active* while a display shows the media: owns the D-Bus
     name, watches MPRIS and feeds the service. *Dormant* otherwise: no D-Bus
     name, no MPRIS, no socket, only a cheap settings check every few seconds,
     so the display gets the music again as soon as the theme is applied, from
@@ -404,7 +403,7 @@ class Agent:
                 log.info("media agent already running")
                 return 0
         else:
-            log.info("media agent %s dormant: Big Media Player is not in use", __version__)
+            log.info("media agent %s dormant: no theme shows the media", __version__)
         self.conn.connect("closed", lambda *_: self.loop.quit())
         GLib.timeout_add_seconds(SETTINGS_EVERY, self._check_settings)
         for signum in (2, 15):
@@ -493,7 +492,7 @@ class Agent:
         now = time.monotonic()
         self.unused_since = self.unused_since or now
         if now - self.unused_since > IDLE_EXIT_AFTER:
-            log.info("Big Media Player no longer in use; media agent dormant")
+            log.info("no theme shows the media any more; media agent dormant")
             self._deactivate()
             self.unused_since = None
         return True

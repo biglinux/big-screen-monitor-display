@@ -21,6 +21,7 @@ from . import palette as P
 
 LAYER_W, LAYER_H = 60, 66
 ANCHOR_X, ANCHOR_Y = 30, 62        # feet centre inside the layer
+LYING_HEAD = 33                    # from the feet to the centre of the head when he lies down
 
 DEFAULT_POSE = {
     "bob": 0.0, "squash": 1.0, "lean": 0.0, "head_tilt": 0.0, "head_dx": 0.0, "head_dy": 0.0,
@@ -155,7 +156,7 @@ class Puppet:
         self.world = (world_x, world_y)
         hx, hy = self.head_world_offset(pose)
         if pose.get("lying"):
-            hx, hy = -14 * facing, -4
+            hx, hy = -LYING_HEAD * facing, -4
         self.dreads.step((world_x + hx, world_y + hy), facing, min(dt, 0.1), wind, pose["fright"])
 
     # ----------------------------------------------------------- drawing

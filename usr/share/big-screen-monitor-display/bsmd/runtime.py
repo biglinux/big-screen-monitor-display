@@ -599,6 +599,7 @@ class DisplaySession:
                 self.stop_event.wait(1.0)
                 continue
             beat.end(True)
+            self._theme_failures = 0
             if self.touch is not None:
                 image = self.touch.decorate(image, settings)
             self.mailbox.put(image)
@@ -1287,10 +1288,9 @@ class Runtime:
         sessions = [s for s in list(self.sessions.values()) if s.theme is not None]
         ids = {s.theme.info.id for s in sessions}
         # Telemetry devices (SmartMonitor) showing the player need the media socket too.
-        media_wanted = "big_media_player" in ids or any(
-            getattr(s, "_is_telemetry", lambda: False)() and s.settings().get("theme") == "big_media_player"
-            for s in list(self.sessions.values()))
-        if media_wanted and self.media_hub is None:
+        if self.media_hub is None and any(
+                (s.theme is not None or getattr(s, "_is_telemetry", lambda: False)())
+                and settings_mod.shows_media(s.settings()) for s in list(self.sessions.values())):
             self._start_media_hub()
         needs = [s.theme.needs for s in sessions if isinstance(getattr(s.theme, "needs", None), dict)]
         # Telemetry devices (SmartMonitor) have no theme object: the theme is drawn by the

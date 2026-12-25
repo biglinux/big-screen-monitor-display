@@ -93,6 +93,52 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   computador falso no cabo não consegue mais repassar a resposta de um celular com
   o app novo; certificado ou lista de celulares danificados não impedem mais o
   serviço de aceitar conexões, e uma cópia deles é guardada.
+- **Big Media Player:** a transição e o fundo usam a capa certa ao trocar de música,
+  e as cores da capa não se perdem depois de muitas músicas.
+- **GKrellM:** os gráficos dos núcleos aparecem inteiros em processadores com muitas
+  threads.
+- **Tema padrão de volta:** só falhas seguidas do tema escolhido fazem o painel
+  voltar ao Padrão; falhas isoladas ao longo de dias, não.
+- **Brother Away:** as falas cabem sempre no painel, também no WeAct de 0,96"; ele
+  dorme com a cabeça à sombra da palmeira e dentro da tela; os números continuam
+  legíveis sobre nuvens e areia; sol, lua e estrelas somem com a chuva e a neblina; e
+  caranguejos e cocos não se acumulam mais com os dias.
+- **Tema Padrão:** sem placa de vídeo ou sem swap, o texto da rede não sai mais do
+  painel nem cobre o ícone; com duas placas, o gráfico é o da placa cujo número
+  aparece; e antes da primeira medição aparece um traço no lugar de zero.
+- **Planet:** nada mais se sobrepõe em 480x320, 320x240 e painéis redondos, e em
+  240x320 a última linha não fica mais fora da tela; os cartões mostram a potência
+  medida no lugar de `V --  P --`.
+- **Old Computer:** o modelo da peça não é mais cortado pelo gráfico, e o relógio não
+  fica por cima do texto; sem medição aparece um traço, não 0 %.
+- **Mais leve:** Padrão, Planet, Old Computer e GKrellM são desenhados uma vez por
+  segundo, logo depois de cada medição, e não duas; o globo do Planet só é refeito
+  quando o minuto muda.
+- **Big Media Player, músicas e vídeos longos:** acima de uma hora o tempo aparece
+  inteiro (o mostrador digital não corta mais os segundos), sem a barra nem o
+  volume por cima, em todas as skins e tamanhos.
+- **Big Media Player, opções que não faziam nada:** o layout Cinema, *Mostrar as
+  teclas* e *Mostrar volume* no Big Ember e no Big Groove, o tempo restante no Big
+  Lounge e no Big Stage (que agora mostram a duração total, como as outras skins,
+  até você escolher o restante) e a porcentagem no Bigamp, no Bigative e no BigX. A
+  janela diz quais skins não têm lugar para a descrição, a origem e a saída de áudio.
+- **Big Media Player, textos:** a data do relógio de espera sai no idioma escolhido;
+  o título do Bigamp fica legível em qualquer alfabeto; "sem som" não passa mais por
+  cima do volume; o Big Stage diz quando a música está pausada; as barras da tela de
+  espera seguem a placa de vídeo mostrada; e os painéis minúsculos mostram a
+  temperatura.
+- **GKrellM:** o módulo *Reprodutor de mídia* mostra a música que está tocando (antes
+  dizia sempre "nenhum reprodutor"): o agente de mídia da sua sessão passa a servir
+  também este tema. O módulo do Docker saiu, porque o serviço não tem, de propósito,
+  acesso ao Docker e ele nunca mostrava nada. As letras ficam maiores nas telas em que
+  a última coluna sobrava vazia, e o que ainda não foi medido aparece como traço.
+- **Telas minúsculas (160×80 e 80×160):** o tema Padrão respeita a unidade de
+  temperatura, o relógio de 12 h e as métricas desligadas; textos e barras não se
+  encostam mais, a placa de vídeo é a mesma das telas maiores e o que ainda não foi
+  medido aparece como traço.
+- **`--benchmark`:** compara desenhos feitos com um segundo de telemetria entre
+  eles, estima o Turing rev. A pela vazão medida, e tamanho, contagem ou tema
+  inválido na linha de comando é recusado com o motivo.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

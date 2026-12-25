@@ -17,10 +17,13 @@ priority order instead (visualizer, readout, album line, buttons...).
 
 from dataclasses import dataclass, field
 
+from . import paint
+
 MICRO_SIDE = 128
 MICRO_AREA = 36000
 ULTRAWIDE = 2.6
 TEXT_SCALE = {"small": 0.86, "normal": 1.0, "large": 1.18}
+TIME_SIZE = 0.72                 # of the progress row
 ART_SCALE = {"small": 0.8, "normal": 1.0, "large": 1.2}
 
 
@@ -61,7 +64,8 @@ def _r(box):
 
 def compute(width, height, skin, opts):
     """``opts``: title_bar, tele ('top'|'bottom'|'overlay'|None), vis, controls,
-    volume, variant ('full'|'compact'|'party'|'info'), text_size, art_size."""
+    volume, variant ('full'|'compact'|'party'|'info'), text_size, art_size,
+    times (the widest elapsed and total time the media can show)."""
     W, H = width, height
     unit = min(W, H) / 320
     text_scale = TEXT_SCALE.get(opts.get("text_size"), 1.0)
@@ -112,7 +116,7 @@ def compute(width, height, skin, opts):
             L.art = _r((x0, y0 + (top_h - side) / 2, x0 + side, y0 + (top_h - side) / 2 + side))
         L.info = _r(info)
         y = y0 + top_h + gutter
-        L.times, L.progress = _progress_row(x0, y, x1, prog_h, base, skin)
+        L.times, L.progress = _progress_row(x0, y, x1, prog_h, base, skin, opts)
         y += prog_h + gutter
         _controls_row(L, x0, y, x1, row, controls, volume, base)
     elif mode == "portrait":
@@ -124,7 +128,7 @@ def compute(width, height, skin, opts):
         y = y0 + side + gutter
         L.info = _r((x0, y, x1, y1 - rows))
         y = y1 - rows + gutter * 0
-        L.times, L.progress = _progress_row(x0, y, x1, prog_h, base, skin)
+        L.times, L.progress = _progress_row(x0, y, x1, prog_h, base, skin, opts)
         y += prog_h + gutter
         if controls:
             L.buttons = _r((x0, y, x1, y + row))
@@ -137,7 +141,7 @@ def compute(width, height, skin, opts):
         right_w = max(160, (x1 - x0) * 0.30)
         L.info = _r((x0 + side + gutter, y0, x1 - right_w - gutter, y1))
         rx0 = x1 - right_w
-        L.times, L.progress = _progress_row(rx0, y0, x1, prog_h, base, skin)
+        L.times, L.progress = _progress_row(rx0, y0, x1, prog_h, base, skin, opts)
         y = y0 + prog_h + gutter
         row = max(row, min(base * 3.2, (y1 - y) / 2.3))
         _controls_row(L, rx0, y, x1, min(row, (y1 - y) - 2), controls, volume, base, stacked=(y1 - y) > row * 2.1)
@@ -146,9 +150,9 @@ def compute(width, height, skin, opts):
     if not skin.time_inline and L.readout is None and L.progress and not L.times:
         # No room for the big LCD time: fall back to times beside the bar.
         x0_, y0_, x1_, y1_ = L.progress
-        tw = base * 3.3
+        left, right = _time_columns(base, y1_ - y0_, opts)
         L.times = L.progress
-        L.progress = _r((x0_ + tw, y0_, x1_ - tw, y1_))
+        L.progress = _r((x0_ + left, y0_, x1_ - right, y1_))
     if tele == "overlay" and L.art:
         ax0, ay0, ax1, ay1 = L.art
         L.tele = _r((ax0, ay1 - tele_h, ax1, ay1))
@@ -156,11 +160,18 @@ def compute(width, height, skin, opts):
     return L
 
 
-def _progress_row(x0, y, x1, h, base, skin):
-    time_w = base * (3.3 if skin.time_inline else 0)
-    if skin.time_inline:
-        return _r((x0, y, x1, y + h)), _r((x0 + time_w, y, x1 - time_w, y + h))
-    return None, _r((x0, y, x1, y + h))
+def _time_columns(base, h, opts):
+    """Width beside the bar for the elapsed and for the total time."""
+    return [max(base * 3.3, paint.text_width(text, h * TIME_SIZE, mono=True) + base * 0.5)
+            for text in opts.get("times", ("", ""))]
+
+
+def _progress_row(x0, y, x1, h, base, skin, opts):
+    row = _r((x0, y, x1, y + h))
+    if not skin.time_inline:
+        return None, row
+    left, right = _time_columns(base, h, opts)
+    return row, _r((x0 + left, y, x1 - right, y + h))
 
 
 def _controls_row(L, x0, y, x1, row, controls, volume, base, stacked=False):

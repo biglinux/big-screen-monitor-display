@@ -713,8 +713,7 @@ class ConfigWindow(Adw.ApplicationWindow):
                 ("gk_show_inet", _("Other network interfaces")), ("gk_show_mem", _("Memory")),
                 ("gk_show_swap", _("Swap")), ("gk_show_disk", _("Partitions")), ("gk_show_gpu", _("GPU")),
                 ("gk_show_battery", _("Battery")), ("gk_show_sys", _("Fans and power")),
-                ("gk_show_docker", _("Docker containers")), ("gk_show_devices", _("Removable media")),
-                ("gk_show_media", _("Media player"))):
+                ("gk_show_devices", _("Removable media")), ("gk_show_media", _("Media player"))):
             modules.add(self._switch(key, title))
         page.add(modules)
         return page

@@ -24,7 +24,6 @@ log = logging.getLogger("bsmd.brother_away")
 
 IDLE, PREPARATION, EVENT, REACTION, RESOLUTION, COOLDOWN = (
     "idle", "preparation", "event", "reaction", "resolution", "cooldown")
-STORY_STATES = (PREPARATION, EVENT, REACTION, RESOLUTION)
 STATE_VERSION = 1
 
 
