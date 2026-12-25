@@ -12,6 +12,7 @@ import errno
 import gc
 import json
 import os
+import subprocess
 import sys
 import time
 import traceback
@@ -516,6 +517,23 @@ def run_home(window):
         time.sleep(0.003)
     check("stale", (*shown(), window.status_label.get_label()))
     window.close()
+
+
+def run_second_start(window):
+    """Options given while the window is open act on it; a wrong one is told to whoever typed it."""
+    def start(*options):
+        process = subprocess.Popen([sys.executable, os.path.join(APP, "config_gui.py"), *options],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        pump_until(lambda: process.poll() is not None, 30)
+        pump(0.5)
+        return process.returncode, process.stdout.read()
+    pump(1.0)
+    check("page", (start("--page", "diagnostics")[0], window.current_section))
+    code = start("--add-android")[0]
+    check("add_android", (code, window.current_section, window.displays_page.android.dialog is not None))
+    check("unknown_page", start("--page", "no-such-page"))
+    check("no_value", start("--page"))
+    check("help", start("--help"))
 
 
 def run_pairing(window):

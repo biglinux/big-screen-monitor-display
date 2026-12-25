@@ -1473,23 +1473,49 @@ LEGACY_PAGES = {"display": "displays", "theme_kojiro": "kojiro", "theme_big_medi
 
 
 class ConfigApp(Adw.Application):
-    def __init__(self, screenshot=None, page=None, add_android=False):
-        super().__init__(application_id=APPLICATION_ID,
-                         flags=Gio.ApplicationFlags.NON_UNIQUE if screenshot else Gio.ApplicationFlags.DEFAULT_FLAGS)
+    def __init__(self):
+        super().__init__(application_id=APPLICATION_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         # Window identity (docs/windowmaker/icon-windowmaker.md): Wayland app_id = APPLICATION_ID
         # = name of the .desktop file; X11 WM_CLASS = prgname = StartupWMClass; and the icon by
         # name for every window (GTK publishes it as _NET_WM_ICON on X11, which Window Maker uses).
         GLib.set_prgname(APP_ID)
         GLib.set_application_name(_("Big Screen Monitor Display"))
         Gtk.Window.set_default_icon_name(APP_ID)
-        self.screenshot = screenshot
-        self.page = page
-        self.add_android = add_android
+        for name, kind, text, value in (
+                ("page", GLib.OptionArg.STRING, _("Open this section: {sections}").format(
+                    sections=", ".join(SECTION_TITLES)), _("SECTION")),
+                ("add-android", GLib.OptionArg.NONE, _("Show the code that adds a phone or tablet"), None),
+                ("screenshot", GLib.OptionArg.STRING, _("Save a picture of the window and quit"), _("FILE.png"))):
+            self.add_main_option(name, 0, GLib.OptionFlags.NONE, kind, text, value)
+
+    def do_handle_local_options(self, options):
+        """Runs in the process that was started, also when the window is already open in another."""
+        page = options.lookup_value("page", GLib.VariantType("s"))
+        if page is not None and LEGACY_PAGES.get(page.get_string(), page.get_string()) not in SECTION_TITLES:
+            print(_("There is no section \"{name}\". Sections: {sections}").format(
+                name=page.get_string(), sections=", ".join(SECTION_TITLES)), file=sys.stderr)
+            return 1
+        if options.contains("screenshot"):
+            self.set_flags(self.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
+        return -1
+
+    def do_command_line(self, command_line):
+        options = command_line.get_options_dict().end().unpack()
+        self.activate()
+        window = self.window
+        if "page" in options:
+            window.show_section(LEGACY_PAGES.get(options["page"], options["page"]))
+        if "add-android" in options:
+            window.show_section("displays")
+            window.displays_page.android.open_pairing()
+        if "screenshot" in options:
+            GLib.timeout_add(2500, self._save_screenshot, window, options["screenshot"])
+        return 0
 
     def do_activate(self):
         window = self.props.active_window
         if not window:
-            window = ConfigWindow(application=self)
+            self.window = window = ConfigWindow(application=self)
             for name, callback in (("about", self._about), ("quit", lambda *_: window.close())):
                 action = Gio.SimpleAction.new(name, None)
                 action.connect("activate", callback)
@@ -1500,20 +1526,11 @@ class ConfigApp(Adw.Application):
             self.set_accels_for_action("win.back", ["<Alt>Left"])
             for index, (key, *_rest) in enumerate(SECTIONS, start=1):
                 self.set_accels_for_action(f"win.section::{key}", [f"<Control>{index}"])
-            if self.page:
-                window.show_section(LEGACY_PAGES.get(self.page, self.page))
         window.present()
-        if self.add_android:
-            # --add-android: opens on My Displays with the pairing QR code shown.
-            self.add_android = False
-            window.show_section("displays")
-            GLib.idle_add(lambda: window.displays_page.android.open_pairing() and False)
         # Tray apps switched on in Preferences run whenever the window opens (and are offered once).
         GLib.timeout_add(1500, tray_settings.ensure_running, window, load_gui_settings, save_gui_settings)
-        if self.screenshot:
-            GLib.timeout_add(2500, self._save_screenshot, window)
 
-    def _save_screenshot(self, window):
+    def _save_screenshot(self, window, path):
         """Development helper (--screenshot): render the window to a PNG."""
         paintable = Gtk.WidgetPaintable.new(window)
         width, height = window.get_width(), window.get_height()
@@ -1522,7 +1539,7 @@ class ConfigApp(Adw.Application):
         node = snapshot.to_node()
         if node is not None:
             texture = window.get_native().get_renderer().render_texture(node, None)
-            texture.save_to_png(self.screenshot)
+            texture.save_to_png(path)
         self.quit()
         return False
 
@@ -1542,20 +1559,7 @@ class ConfigApp(Adw.Application):
 
 
 def main(argv):
-    screenshot = page = None
-    args = list(argv[1:])
-    if "--screenshot" in args:
-        index = args.index("--screenshot")
-        screenshot = args[index + 1]
-        del args[index:index + 2]
-    if "--page" in args:
-        index = args.index("--page")
-        page = args[index + 1]
-        del args[index:index + 2]
-    add_android = "--add-android" in args
-    if add_android:
-        args.remove("--add-android")
-    return ConfigApp(screenshot, page, add_android).run([argv[0], *args])
+    return ConfigApp().run(argv)
 
 
 if __name__ == "__main__":

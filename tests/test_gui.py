@@ -341,23 +341,6 @@ def test_pairing_code_carries_the_vpn_address(config_gui):
     assert len(query["a"][0].split(",")) == 5
 
 
-def test_add_android_option_opens_the_pairing_code(config_gui, monkeypatch):
-    seen = {}
-
-    class App:                       # the real one sets the GLib application name once per process
-        def __init__(self, screenshot=None, page=None, add_android=False):
-            seen.update(add=add_android, page=page)
-
-        def run(self, argv):
-            seen["argv"] = argv
-            return 0
-    monkeypatch.setattr(config_gui, "ConfigApp", App)
-    assert config_gui.main(["prog", "--add-android"]) == 0
-    assert seen == {"add": True, "page": None, "argv": ["prog"]}
-    assert config_gui.main(["prog", "--page", "displays"]) == 0
-    assert seen == {"add": False, "page": "displays", "argv": ["prog"]}
-
-
 @pytest.mark.parametrize("libadwaita", ["1.6", "1.7+"])
 def test_kojiro_inspector_builds_on_every_supported_libadwaita(config_gui, monkeypatch, libadwaita):
     """Adw.InlineViewSwitcher only exists from libadwaita 1.7; the package asks for 1.6."""
@@ -441,6 +424,17 @@ def test_android_in_my_displays(tmp_path):
     assert checks["android_pair_closed"] is True
     assert "releases/latest/download/big-screen-monitor-display.apk" in checks["android_steps"]
     assert 0 < checks["android_steps_width"] <= 560 - 48
+
+
+@needs_gui
+def test_options_reach_the_open_window(tmp_path):
+    checks = drive(tmp_path, "second_start", [simulated("simulated", (480, 320))], ANDROID_STATUS)
+    assert checks["page"] == [0, "diagnostics"]
+    assert checks["add_android"] == [0, "displays", True]
+    assert checks["unknown_page"][0] == 1 and "no-such-page" in checks["unknown_page"][1]
+    assert checks["no_value"][0] == 1 and "--page" in checks["no_value"][1]
+    assert "Traceback" not in checks["unknown_page"][1] + checks["no_value"][1]
+    assert "--add-android" in checks["help"][1] and "--page" in checks["help"][1]
 
 
 @needs_gui
