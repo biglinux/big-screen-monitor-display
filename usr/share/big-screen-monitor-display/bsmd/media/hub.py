@@ -25,13 +25,14 @@ ART_CACHE = 16
 
 class MediaState:
     def __init__(self, snapshot=None, arts=None, spectrum=None, connected=False, stale=False, uid=None,
-                 demo=False):
+                 demo=False, owner=None):
         self.snapshot = snapshot
         self._arts = arts or {}
         self.spectrum = spectrum
         self.connected = connected          # an agent has sent fresh data
         self.stale = stale                  # it stopped talking (logout, crash)
-        self.uid = uid
+        self.uid = uid                      # whose snapshot this is
+        self.owner = owner                  # whose music may be shown, with or without an agent; None: unknown
         self.demo = demo
 
     @property
@@ -146,32 +147,31 @@ class MediaHub:
             return False
         self._cmd_window = (window[0], window[1] + 1)
         with self.lock:
-            uid = self._pick_uid()
-        if uid is None:
-            return False
+            uid = self._owner()
+            if uid not in self.states:
+                return False
         return self.server.send(uid, {"type": "command", "v": 1, "action": action})
 
     # ------------------------------------------------------------ output
-    def _pick_uid(self):
-        """The user to show: whoever is in front of the computer, and nobody else.
-        The in-process hub holds only its own user, and without logind the seat is
-        unknown: there the newest state is used."""
+    def _owner(self):
+        """The user to show: whoever is in front of the computer (or ipc.NOBODY), and
+        nobody else. The in-process hub holds only its own user, and without logind the
+        seat is unknown: there the newest state is used."""
         active = ipc.active_seat_uid()       # a small file on tmpfs, read at every view
-        if active in self.states:
+        if active in self.states or (active is not None and self.socket_path):
             return active
-        if active is not None and self.socket_path:
-            return None
         return max(self.states, key=lambda uid: self.states[uid]["received"], default=None)
 
     def view(self):
         with self.lock:
-            uid = self._pick_uid()
-            if uid is None:
-                return MediaState()
-            state = self.states[uid]
+            uid = self._owner()
+            state = self.states.get(uid)
+            if state is None:
+                return MediaState(owner=uid)
             stale = self.clock() - state["received"] > STALE_AFTER
             arts = {art_id: image for (owner, art_id), image in self.arts.items() if owner == uid}
-            return MediaState(state["snapshot"], arts, state["spectrum"], connected=not stale, stale=stale, uid=uid)
+            return MediaState(state["snapshot"], arts, state["spectrum"], connected=not stale, stale=stale,
+                              uid=uid, owner=uid)
 
     def status(self):
         view = self.view()
