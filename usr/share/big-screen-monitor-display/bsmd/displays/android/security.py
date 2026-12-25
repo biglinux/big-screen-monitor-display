@@ -35,6 +35,7 @@ MAX_PAIRED = 32
 MAX_PENDING = 4
 PENDING_SECONDS = 120.0
 CODES_PER_MINUTE = 10              # from all addresses together: each one is a guess at six digits
+USB_CABLE = "usb-accessory"
 
 
 class IdentityError(Exception):
@@ -209,13 +210,14 @@ class DeviceStore:
         return bsdp.b64d(entry["token"], 64) if entry else None
 
     def add(self, hello):
-        """Pair ``hello``'s device; returns its new token."""
+        """Pair ``hello``'s device; returns its new token and what undoes this pairing."""
         token = secrets.token_bytes(32)
         now = self.clock()
         with self.lock:
+            replaced = hello.device_id
             if hello.device_id not in self.devices and len(self.devices) >= MAX_PAIRED:
-                oldest = min(self.devices, key=lambda key: self.devices[key].get("last_seen", 0))
-                del self.devices[oldest]
+                replaced = min(self.devices, key=lambda key: self.devices[key].get("last_seen", 0))
+            before = self.devices.pop(replaced, None)
             self.devices[hello.device_id] = {
                 "display_id": bsdp.display_id(hello.device_id), "token": bsdp.b64e(token),
                 "name": hello.name, "model": hello.model, "manufacturer": hello.manufacturer,
@@ -223,7 +225,18 @@ class DeviceStore:
                 # The commitment and the proof of the channel came in the same version of the app.
                 "channel_proof": bool(hello.commit)}
             self._save()
-        return token
+
+        def undo():
+            with self.lock:
+                entry = self.devices.get(hello.device_id)
+                if entry is None or entry["token"] != bsdp.b64e(token):
+                    return                    # removed or paired again meanwhile
+                del self.devices[hello.device_id]
+                if before is not None:
+                    self.devices[replaced] = before
+                self._save()
+            log.info("android: %s cancelled the pairing on the phone", hello.name)
+        return token, undo
 
     def seen(self, dev_id, transport, name=None, usb=None, channel_proof=False):
         """``channel_proof``: the app sent one, so from now on it always must."""
@@ -276,7 +289,9 @@ class PairingWindow:
         self.lock = threading.Lock()
         self.tickets = {}             # ticket id -> (secret, expires)
         self.pending = {}             # request id -> PendingRequest
-        self.codes = collections.deque(maxlen=CODES_PER_MINUTE)    # when the last codes were shown
+        # When the last codes were shown, for the USB cable (True) apart: nobody on the network
+        # keeps the phone that is plugged into this computer from pairing.
+        self.codes = {cable: collections.deque(maxlen=CODES_PER_MINUTE) for cable in (False, True)}
 
     # tickets ---------------------------------------------------------------
     def open(self, ticket, secret, seconds):
@@ -317,12 +332,14 @@ class PairingWindow:
             again = [req for req in self.pending.values()
                      if (req.device_id, req.address) == (hello.device_id, address)]
             others = [req for req in self.pending.values() if req not in again]
-            if len(others) >= MAX_PENDING or \
+            cable = transport == USB_CABLE
+            if sum((req.transport == USB_CABLE) == cable for req in others) >= MAX_PENDING or \
                     any(req.address == address or req.device_id == hello.device_id for req in others):
                 raise PairingRefused(bsdp.R_BUSY, "another pairing request is waiting")
-            if len(self.codes) == CODES_PER_MINUTE and now - self.codes[0] < 60:
+            codes = self.codes[cable]
+            if len(codes) == CODES_PER_MINUTE and now - codes[0] < 60:
                 raise PairingRefused(bsdp.R_RATE, "too many pairing requests")
-            self.codes.append(now)
+            codes.append(now)
             for req in again:
                 req.decide(False)
             req = PendingRequest(secrets.token_hex(8), hello, code, address, transport, now + PENDING_SECONDS)

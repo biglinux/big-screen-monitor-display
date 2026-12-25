@@ -27,9 +27,9 @@ from bsmd.displays.android.link import Link
 class Client:
     def __init__(self, port=None, host="127.0.0.1", device_id=None, name="Pixel Test", transport="wifi",
                  view=(1280, 720), token=None, pinned=None, sock=None, formats=("fill", "rgb-zlib", "jpeg"),
-                 legacy=False):
+                 legacy=False, source=None):
         """``legacy``: an app of version 5.6.1 or older, without the commitment to its code nonce
-        and without the proof of the channel."""
+        and without the proof of the channel. ``source``: the address it connects from."""
         self.host, self.port = host, port
         self.device_id = device_id or str(uuid.uuid4())
         self.name = name
@@ -58,6 +58,7 @@ class Client:
         self.reader = None
         self.running = False
         self.nonce = bsdp.b64e(bytes(range(24)) if device_id == "fixed" else uuid.uuid4().bytes + b"nonce123")
+        self.source = source
         self.legacy = legacy
         self.code_nonce = b"" if legacy else secrets.token_bytes(32)
         self.hold_presented = False       # simulate a phone that stopped drawing
@@ -66,7 +67,8 @@ class Client:
     # ------------------------------------------------------------ connection
     def connect(self, timeout=5.0):
         if self.sock is None:
-            raw = socket.create_connection((self.host, self.port), timeout=timeout)
+            raw = socket.create_connection((self.host, self.port), timeout=timeout,
+                                           source_address=(self.source, 0) if self.source else None)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.check_hostname = False
             context.verify_mode = ssl.CERT_NONE        # the app pins the certificate instead

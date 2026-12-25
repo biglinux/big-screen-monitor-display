@@ -18,7 +18,7 @@ import ssl
 import threading
 import time
 
-from ..base import DISCONNECTED, TIMEOUT, DisplayError
+from ..base import DISCONNECTED, IO, PROTOCOL, TIMEOUT, DisplayError
 from . import protocol as bsdp
 
 log = logging.getLogger("bsmd")
@@ -28,22 +28,26 @@ BACKLOG = 64                          # messages kept until a handler is set
 
 
 class Link:
-    """``sock`` is connected (TLS already negotiated when ``tls`` is True)."""
+    """``sock`` is connected (TLS already negotiated when ``tls`` is True). ``expects_hello``:
+    the peer must open with HELLO. Behind a cable it may not know that its last session is
+    over; the BYE it gets for anything else makes it connect again."""
 
     def __init__(self, sock, transport="wifi", address="", tls=False, clock=time.monotonic,
-                 limit=bsdp.MAX_CLIENT_PAYLOAD, kinds=bsdp.CLIENT_KINDS, parser=None):
+                 limit=bsdp.MAX_CLIENT_PAYLOAD, kinds=bsdp.CLIENT_KINDS, parser=None, expects_hello=False):
         self.sock = sock
         self.transport = transport
         self.address = address
         self.tls = tls
         self.clock = clock
         self.parser = parser or bsdp.Parser(limit=limit, kinds=kinds)
+        self.expects_hello = expects_hello
         self.bye_reason = None
         self.cond = threading.Condition()
         self.outbox = bytearray()
         self.backlog = []
         self.handler = None
         self.on_end = None                # called once in the I/O thread when the link ends
+        self.on_cancelled = None          # called in the I/O thread if the next message is that BYE
         self.error = None
         self.closed = False
         self.hello = None                 # bsdp.Hello once known
@@ -178,17 +182,18 @@ class Link:
             self._fail(error)
         except bsdp.ProtocolError as error:
             log.info("android %s: protocol error: %s", self.address, error)
-            self._fail(DisplayError("protocol", f"protocol error from {self.address}: {error}"))
+            self._fail(DisplayError(PROTOCOL, f"protocol error from {self.address}: {error}"))
         except Exception as error:  # noqa: BLE001 - the link ends, the service goes on
             log.exception("android %s: link failed", self.address)
-            self._fail(DisplayError("protocol", "link failed", error))
+            self._fail(DisplayError(IO, "link failed", error))
         finally:
             with self.cond:
                 self.closed = True
                 self.cond.notify_all()
             self._release()
-            if self.on_end is not None:
-                self.on_end()
+            on_end = self.on_end              # the hub clears it meanwhile
+            if on_end is not None:
+                on_end()
 
     def _write(self):
         with self.cond:
@@ -218,7 +223,19 @@ class Link:
         for msg in self.parser.feed(data):
             self._deliver(msg)
 
+    def _goodbye(self, reason):
+        with self.cond:
+            self.outbox += bsdp.json_message(bsdp.BYE, {"reason": reason})
+        self._write()
+
     def _deliver(self, msg):
+        if self.expects_hello and msg.kind != bsdp.BYE:
+            if msg.kind != bsdp.HELLO:
+                self._goodbye("closed")
+                raise DisplayError(DISCONNECTED, f"{self.address} was still in an earlier session")
+            self.expects_hello = False
+        if msg.kind != bsdp.BYE:
+            self.on_cancelled = None
         if msg.kind == bsdp.PING:
             token = bsdp.parse_token(msg.payload)
             with self.cond:
@@ -232,12 +249,13 @@ class Link:
             except bsdp.ProtocolError:
                 reason = "bye"
             self.bye_reason = reason
+            on_cancelled = self.on_cancelled      # after the reason is set: the hub sets this, then reads that
+            if reason == bsdp.CANCELLED and on_cancelled is not None:
+                on_cancelled()
             if self.transport == "usb-accessory":
                 # The phone's read ends only when data arrives, even after the app closed the
                 # accessory, and Android does not open it again before that.
-                with self.cond:
-                    self.outbox += bsdp.json_message(bsdp.BYE, {"reason": reason})
-                self._write()
+                self._goodbye(reason)
             raise DisplayError(DISCONNECTED, f"the peer closed the connection ({reason})")
         with self.cond:
             handler = self.handler

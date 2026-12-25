@@ -71,6 +71,7 @@ R_VERSION, R_UNKNOWN, R_AUTH, R_DENIED, R_EXPIRED, R_BUSY, R_RATE, R_REVOKED, R_
 
 AUTH_LABEL = b"bsmd-auth-v1"
 CHANNEL_LABEL = b"bsmd-channel-v1"
+CANCELLED = "cancelled"               # BYE reason: the person did not confirm the code on the phone
 PAIR_LABEL = b"bsmd-pair-v1"
 COMMIT_LABEL = b"bsmd-commit-v1"
 SAS_LABEL = b"bsmd-sas-v2"

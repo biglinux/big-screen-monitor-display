@@ -318,7 +318,8 @@ class AccessoryWatcher:
                 log.warning("android: %s", message)
             return
         self.error = None
-        link = Link(sock, transport="usb-accessory", address=f"usb:{info.path}", tls=False, clock=self.clock)
+        link = Link(sock, transport="usb-accessory", address=f"usb:{info.path}", clock=self.clock,
+                    expects_hello=True)
         link.usb_hash = serial_hash(info.serial)
         self.bridges[info.path] = (bridge, link)
         link.start()

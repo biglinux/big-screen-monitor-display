@@ -19,6 +19,7 @@ touches of an earlier connection can never reach the new one, and the device
 keeps one display (its id comes from the device, not the transport).
 """
 
+import collections
 import contextlib
 import hmac
 import ipaddress
@@ -32,7 +33,7 @@ import ssl
 import threading
 import time
 
-from ..base import DISCONNECTED, TIMEOUT, DisplayError
+from ..base import DISCONNECTED, PROTOCOL, TIMEOUT, DisplayError
 from . import protocol as bsdp
 from .link import Link
 from .security import DeviceStore, PairingRefused, PairingWindow, ServerIdentity
@@ -103,6 +104,10 @@ def order_addresses(entries, default_ifaces=()):
         ranked.append((rank, index, {"iface": iface, "address": text, "kind": "vpn" if vpn else "lan"}))
     ranked.sort(key=lambda item: item[:2])
     return [entry for _rank, _index, entry in ranked][:MAX_ADDRESSES]
+
+
+class Guess(Exception):
+    """The peer had a proof wrong, or showed a code that nobody approved."""
 
 
 class Slot:
@@ -341,18 +346,21 @@ class AndroidHub:
                                  name=f"android-hs:{address}", daemon=True).start()
 
     def _take_slot(self, address, sock):
-        """A handshake slot for ``address``, or None. One address never holds all of them, and
-        when all are taken the oldest connection that did not even say HELLO gives way."""
+        """A handshake slot for ``address``, or None. When all are taken, the address that holds
+        the most gives one up, as long as it still holds no fewer than ``address`` then does: the
+        only connection of an address never makes room for another one."""
         with self.lock:
-            if self._banned(address) or \
-                    sum(slot.address == address for slot in self.slots) >= MAX_HANDSHAKES_PER_ADDRESS:
+            held = collections.Counter(slot.address for slot in self.slots)
+            if self._banned(address) or held[address] >= MAX_HANDSHAKES_PER_ADDRESS:
                 return None
             if len(self.slots) >= MAX_HANDSHAKES:
-                oldest = next((slot for slot in self.slots if slot.silent), None)
-                if oldest is None:
+                fullest = max(held, key=held.get)
+                if held[fullest] - 1 < held[address] + 1:
                     return None
-                self.slots.remove(oldest)
-                oldest.evict()
+                own = [slot for slot in self.slots if slot.address == fullest]
+                gone = next((slot for slot in own if slot.silent), own[0])
+                self.slots.remove(gone)
+                gone.evict()
             slot = Slot(address, sock)
             self.slots.append(slot)
             return slot
@@ -408,6 +416,10 @@ class AndroidHub:
 
     def _serve_tcp(self, slot, stop):
         sock, address = slot.sock, slot.address
+        # Every phone over adb, and every program of this computer, comes from there: a ban
+        # would hit the wrong one.
+        loopback = ipaddress.ip_address(address).is_loopback
+        failed = False
         try:
             sock.settimeout(HANDSHAKE_TIMEOUT)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -423,13 +435,17 @@ class AndroidHub:
                 sock.close()
                 if not slot.evicted:
                     self.counters["tls_failed"] += 1
-                    self._failed(address)
                     log.info("android %s: TLS handshake failed: %s", address, error)
+                # Garbage or silence, not a connection that broke.
+                failed = isinstance(error, (ssl.SSLError, TimeoutError)) and not isinstance(
+                    error, (ssl.SSLEOFError, ssl.SSLZeroReturnError))
                 return
-            transport = "usb-adb" if ipaddress.ip_address(address).is_loopback else "network"
-            slot.link = Link(sock, transport=transport, address=address, tls=True, clock=self.clock).start()
-            self.handshake(slot.link, self.identity.fingerprint, stop)
+            slot.link = Link(sock, transport="usb-adb" if loopback else "network", address=address, tls=True,
+                             clock=self.clock, expects_hello=True).start()
+            failed = self.handshake(slot.link, self.identity.fingerprint, stop)
         finally:
+            if failed and not (loopback or slot.evicted or stop.is_set()):
+                self._failed(address)
             self._free_slot(slot)
 
     # ------------------------------------------------------------ handshake
@@ -445,9 +461,10 @@ class AndroidHub:
         """Run the handshake and offer the link to the sessions. ``stop`` is set when the
         listener the link came through closes: nothing more is accepted through it.
 
-        A peer that said HELLO and got no further failed once, whoever closed the link: the
-        slots and the codes on the screen are limited by that count. A fault of this computer
-        and the end of its listener are not its failure."""
+        True when the peer failed, which gets its address banned: it guessed (:class:`Guess`),
+        sent something malformed or let the time run out. A refusal that a phone meets by
+        itself (busy, not paired, another version), a link that broke and a fault of this
+        computer are no failure."""
         inbox = queue.Queue(maxsize=16)
 
         def collect(_link, msg):
@@ -461,23 +478,20 @@ class AndroidHub:
                 inbox.put_nowait(None)
         link.on_end = ended
         link.set_handler(collect)
-        ok = blame = False
+        ok = failed = False
         try:
             ok = self._handshake(link, cert_fp, inbox, stop)
-            blame = not ok
-        except bsdp.ProtocolError as error:
+        except (bsdp.ProtocolError, Guess) as error:
             log.info("android %s: handshake refused: %s", link.address, error)
-            blame = True
+            failed = True
         except DisplayError as error:
             log.info("android %s: handshake ended: %s", link.address, error)
-            blame = error.kind == TIMEOUT or link.hello is not None
+            failed = error.kind in (TIMEOUT, PROTOCOL)
         except Exception:  # noqa: BLE001 - a fault of this computer: the link must still be closed
             log.exception("android %s: handshake failed", link.address)
         if not ok:
-            if blame and not (stop is not None and stop.is_set()):
-                self._failed(link.address)
             link.close("handshake failed")
-            return
+            return failed
         link.on_end = None
         link.set_handler(None)            # messages wait in the backlog for the session
         dev_id = link.device_id
@@ -493,7 +507,7 @@ class AndroidHub:
                     victim = self.links.pop(oldest)
         if stopped:
             link.close("network connections switched off")
-            return
+            return False
         for stale in (old, victim):
             if stale is not None and stale is not link:
                 stale.close("replaced by a newer connection", bye=bsdp.R_REPLACED)
@@ -503,6 +517,7 @@ class AndroidHub:
         log.info("android %s: %s ready (%s)", link.address, link.hello.name, link.transport)
         if self.on_link is not None:
             self.on_link(dev_id)
+        return False
 
     def _next(self, link, inbox, timeout, kinds):
         """The next message of ``kinds``; ``timeout`` None waits as long as the link lives."""
@@ -570,17 +585,20 @@ class AndroidHub:
                 ok = False                # its app always sends one: somebody took it out
             if not ok:
                 self.counters["auth_failed"] += 1
-                return self._reject(link, bsdp.R_AUTH)
+                self._reject(link, bsdp.R_AUTH)
+                raise Guess("wrong proof of the token")
         elif body.get("method") == "ticket":
             ticket = body.get("ticket")
             secret = self.pairing.peek(ticket)
             if secret is None:
                 return self._reject(link, bsdp.R_EXPIRED, "the pairing code expired: show a new one")
             expected = bsdp.pair_proof(secret, server_nonce, hello.nonce, hello.device_id)
-            if not hmac.compare_digest(expected, bsdp.b64d(body.get("proof"), 64)) or \
-                    self.pairing.take(ticket) is None:
-                return self._reject(link, bsdp.R_AUTH)
-            token = self.store.add(hello)
+            if not hmac.compare_digest(expected, bsdp.b64d(body.get("proof"), 64)):
+                self._reject(link, bsdp.R_AUTH)
+                raise Guess("wrong proof of the pairing ticket")
+            if self.pairing.take(ticket) is None:      # another phone was faster
+                return self._reject(link, bsdp.R_EXPIRED, "the pairing code expired: show a new one")
+            token, _undo = self.store.add(hello)
         elif body.get("method") == "confirm":
             if not hello.commit:
                 return self._reject(link, bsdp.R_VERSION, "update the app to pair with a code, or use the QR code")
@@ -597,22 +615,26 @@ class AndroidHub:
                                                          "timeout": int(request.expires - self.clock())}))
             log.info("android %s: %s asks to pair (code %s)", link.address, hello.name, code)
             try:
-                while True:
-                    decision = request.wait(0.5)
-                    if decision is not None:
-                        break
+                while (decision := request.wait(0.5)) is None:
                     if stop is not None and stop.is_set():
                         return False
                     if self.clock() >= request.expires:
-                        return self._reject(link, bsdp.R_EXPIRED, "nobody answered on the computer")
+                        self._reject(link, bsdp.R_EXPIRED, "nobody answered on the computer")
+                        break
                     if not link.alive:
-                        return False
+                        break
                     self._drain(inbox)
             finally:
                 self.pairing.forget(request)
+            if decision is False:
+                self._reject(link, bsdp.R_DENIED)
             if not decision:
-                return self._reject(link, bsdp.R_DENIED)
-            token = self.store.add(hello)
+                raise Guess("the code was not approved")
+            token, undo = self.store.add(hello)
+            link.on_cancelled = undo
+            if link.bye_reason == bsdp.CANCELLED:  # said while this computer was storing it
+                undo()
+                raise DisplayError(DISCONNECTED, "cancelled on the phone")
         else:
             raise bsdp.ProtocolError("unknown pairing method")
         if token is not None:
