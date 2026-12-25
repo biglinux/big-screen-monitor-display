@@ -65,6 +65,7 @@
     <string name="reason_certificate">The computer\'s identity changed. For your safety the app does not connect. If the computer was reinstalled, forget it and add it again.</string>
     <string name="reason_mitm">The codes did not match: something is between this phone and the computer. Nothing was paired.</string>
     <string name="reason_other_computer">A different computer answered at this address.</string>
+    <string name="reason_link">The link led to a different computer, which was refused.</string>
     <string name="reason_protocol">The computer sent something this app does not understand. Update the app or the computer.</string>
     <string name="reason_busy">The computer is busy with other requests. Try again in a moment.</string>
     <string name="reason_rate_limited">Too many attempts. Wait a minute.</string>

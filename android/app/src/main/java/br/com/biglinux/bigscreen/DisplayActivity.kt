@@ -56,6 +56,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     private var target: Target? = null
     private var pairing: Pairing = Pairing.Token
     private var fromOutside = false              // see Route
+    private var linkRefused = false              // it led elsewhere: back to the stored addresses
     private var question: Route? = null          // waits for the person's answer
     private var questionDialog: AlertDialog? = null
 
@@ -274,6 +275,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         serverId = route.serverId
         reached = null
         fromOutside = route.fromOutside
+        linkRefused = false
         computerName = route.name
         target = route.target
         pairing = route.pairing
@@ -508,6 +510,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         if (from !== session) return@runOnUiThread
         attempts = 0
         cableSilent = false
+        linkRefused = false
         serverId = computer.serverId
         reached = computer.serverId
         computerName = computer.name
@@ -566,7 +569,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         canvas.clear()                     // never keep showing an old frame as if it were current
         display.invalidate()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val text = reasonText(from, reason)
+        val text = (if (linkRefused) getString(R.string.reason_link) + "\n" else "") + reasonText(from, reason)
         lastProblem = "$text ($reason $message".trimEnd() + ")"
         if (!started) return@runOnUiThread
         val id = from.serverId ?: serverId
@@ -587,6 +590,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
             if (known != null && known.addresses.isNotEmpty()) {
                 // Whatever the link led to is not that computer, which stays where it was found before.
                 fromOutside = false
+                linkRefused = true
                 serverId = known.serverId
                 computerName = known.name
                 target = networkTarget(known)
@@ -605,7 +609,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
                 pairing = Pairing.Confirm
                 retry()
             })
-        } else if (reason == "certificate" && !fromOutside && id != null && store.computer(id) != null) {
+        } else if (reason == "certificate" && !fromOutside && !linkRefused && id != null && store.computer(id) != null) {
             buttons.add(getString(R.string.forget_this) to { forget(id) })
         }
         if ((retry || cableIsNext) && store.bool(MainActivity.PREF_AUTO, true)) {

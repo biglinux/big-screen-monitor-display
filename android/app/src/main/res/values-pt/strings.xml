@@ -64,6 +64,7 @@
     <string name="reason_certificate">A identidade do computador mudou. Por segurança, o aplicativo não conecta. Se o computador foi reinstalado, esqueça-o e adicione de novo.</string>
     <string name="reason_mitm">Os códigos não conferem: há algo entre este celular e o computador. Nada foi pareado.</string>
     <string name="reason_other_computer">Outro computador respondeu neste endereço.</string>
+    <string name="reason_link">O link levou a outro computador, que foi recusado.</string>
     <string name="reason_protocol">O computador enviou algo que este aplicativo não entende. Atualize o aplicativo ou o computador.</string>
     <string name="reason_busy">O computador está ocupado com outros pedidos. Tente daqui a pouco.</string>
     <string name="reason_rate_limited">Tentativas demais. Aguarde um minuto.</string>
