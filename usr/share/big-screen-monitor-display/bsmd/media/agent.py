@@ -20,6 +20,7 @@ bus goes away (logout).
 import collections
 import json
 import logging
+import math
 import os
 import time
 
@@ -105,7 +106,7 @@ class MediaCore:
         self.manual = None            # player chosen at runtime from the window ("follow this one")
         self.art = {}                 # bus -> (url, id, state)
         self.images = {}              # art id -> PIL image (latest per player)
-        self.sent_art = set()
+        self.sent_art = set()         # ids in ``images`` the service has: it drops the older ones itself
         self._publish_source = None
         self._takeover_source = None
         self.dbus_state = "connected"
@@ -168,38 +169,37 @@ class MediaCore:
             if self.manual == bus:
                 self.manual = None
         elif player is not None:
-            self._update_art(bus, player)
+            self._update_art(bus, player, "track" in areas)
         self._update_spectrum()
         self.schedule_publish()
 
     def _on_volume(self):
         self.schedule_publish()
 
-    def _update_art(self, bus, player):
+    def _update_art(self, bus, player, new_track=False):
         url = player.meta["art_url"]
-        old = self.art.get(bus)
-        if old and old[0] == url:
+        old_url, _old_id, state = self.art.get(bus, (None, None, "none"))
+        if url == old_url:
+            # The same address may hold another picture by the next track, or answer by then.
+            if url and new_track and (artwork.is_local(url) or state == "error"):
+                self.loader.request(url)
             return
-        if not url:
-            self.art[bus] = ("", None, "none")
-            return
-        identifier = artwork.art_id(url)
-        state = "ok" if identifier in self.images else "loading"
-        self.art[bus] = (url, identifier, state)
-        if state == "loading":
+        self.art[bus] = (url, None, "loading" if url else "none")
+        if url:
             self.loader.request(url)
 
-    def _on_art(self, identifier, image, error):
-        for bus, (url, art_id, _state) in list(self.art.items()):
-            if art_id == identifier:
-                self.art[bus] = (url, art_id, "ok" if image is not None else "error")
-        if image is not None:
+    def _on_art(self, url, identifier, image, error):
+        for bus, (art_url, _id, _state) in list(self.art.items()):
+            if art_url == url:
+                self.art[bus] = (url, identifier, "ok" if image is not None else "error")
+        used = {art_id for _url, art_id, _state in self.art.values()}
+        if image is not None and identifier in used:
             self.images[identifier] = image
-            used = {art_id for _url, art_id, _s in self.art.values()}
-            for stale in [key for key in self.images if key not in used]:
-                del self.images[stale]
-            self._send_art(identifier)
-        elif error:
+        for stale in self.images.keys() - used:
+            del self.images[stale]
+        self.sent_art &= self.images.keys()
+        self._send_art(identifier)
+        if error:
             self._error(f"album art: {error}")
         self.schedule_publish()
 
@@ -229,8 +229,7 @@ class MediaCore:
         if self.spectrum is None:
             return
         if need and not self.spectrum.running:
-            if self.spectrum.state != "unavailable":
-                self.spectrum.start()
+            self.spectrum.start()
         elif not need and self.spectrum.running:
             self.spectrum.stop()
 
@@ -300,6 +299,9 @@ class MediaCore:
         reply = reply or (lambda ok, message: None)
         if action not in ACTIONS:
             reply(False, f"unknown action {action}")
+            return
+        if not math.isfinite(value):
+            reply(False, "not a number")
             return
         if action in ("volume_set", "volume_up", "volume_down", "mute"):
             step = int(self.values.get("bmp_volume_step", 5))
@@ -458,8 +460,8 @@ class Agent:
                 pass
 
     def _remote_command(self, action):
-        """A Big Media Player control touched on a display (checked again here)."""
-        if self.core is not None and action in ipc.REMOTE_ACTIONS:
+        """A Big Media Player control touched on a display; ``Publisher`` lets only those pass."""
+        if self.core is not None:
             log.info("media agent: %s from a touch display", action)
             self.core.command(action)
         return False
