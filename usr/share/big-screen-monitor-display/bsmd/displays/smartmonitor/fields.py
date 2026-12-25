@@ -14,10 +14,10 @@ import datetime
 import time
 
 # The clock is frozen at T0 for every capture render and moved to T1 to find
-# what depends on it. No two components share a value (14, 29, 35, 8, 11, 2026,
+# what depends on it. No two components share a value (22, 29, 36, 8, 11, 2026,
 # Sunday), so a number found on screen tells which component it is.
-T0 = datetime.datetime(2026, 11, 8, 14, 29, 35)
-T1 = datetime.datetime(2027, 3, 17, 9, 47, 57)     # odd seconds like T0: a blinking colon stays the same
+T0 = datetime.datetime(2026, 11, 8, 22, 29, 36)
+T1 = datetime.datetime(2027, 3, 17, 9, 47, 58)     # even seconds like T0: a blinking colon stays on
 BOOT0 = 999 * 86400 + 23 * 3600 + 59 * 60.0      # uptime at T0: "999d 23:59"
 BOOT1 = 86400 + 13 * 3600 + 42 * 60.0            # "1d 13:42": the days stay on screen, "0d" on the first one
 
@@ -152,6 +152,7 @@ CANDIDATES = {
     "year2": lambda s, t, d: d.year % 100,
     "weekday": lambda s, t, d: d.weekday(),          # word atlases: Monday = 0
     "month0": lambda s, t, d: d.month - 1,           # word atlases: January = 0
+    "ampm": lambda s, t, d: d.hour // 12,            # word atlases: AM = 0
 }
 
 

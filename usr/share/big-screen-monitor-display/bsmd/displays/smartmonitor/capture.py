@@ -54,8 +54,8 @@ THEME_OPTIONS = {
     # Side panel: graphs (their numbers live, their lines left out); the process list
     # cannot be live: left out, or (sm_std_processes) a snapshot renewed every N minutes.
     "standard": {"settings": {}, "adjust": "_standard_settings"},
-    # What plays is text: it cannot be live.
-    "gkrellm": {"settings": {"gk_show_media": False}},
+    # What plays is text: it cannot be live. A download and an upload share a line.
+    "gkrellm": {"settings": {"gk_show_media": False}, "rate_top": 999.9},
     # Every rate in "K": the fastest one that takes four digits.
     "planet": {"settings": {}, "rate_top": 79.9},
     "old_computer": {"settings": {}},
@@ -78,6 +78,7 @@ THEME_OPTIONS = {
 
 
 FRAC_PARTS = ("frac", "frac_digit")
+SEED = 1234
 
 # Themes whose history graphs are left out of the picture (their values stay live):
 # the panel cannot draw a moving line. Elsewhere the graphs are part of the art
@@ -173,17 +174,25 @@ class SegmentFont:
         return x, y
 
     def atlas(self, size):
+        return self._cells(size, imgdat.GLYPHS,
+                           [max(1, math.ceil(self._advance(glyph, size))) for glyph in imgdat.GLYPHS])
+
+    def word_atlas(self, size, words):
+        width = math.ceil(max(sum(self._advance(ch, size) for ch in word) for word in words))
+        blanks = [""] * (len(imgdat.GLYPHS) - len(words))
+        return self._cells(size, words + blanks, [width] * len(imgdat.GLYPHS))
+
+    def _cells(self, size, glyphs, widths):
         import numpy as np
-        cells, widths = bytearray(), []
-        for glyph in imgdat.GLYPHS:
-            width = max(1, math.ceil(self._advance(glyph, size)))
+        cells = bytearray()
+        for glyph, width in zip(glyphs, widths, strict=True):
             tile = Image.new("RGBA", (width, size + 1), (0, 0, 0, 0))
-            self._draw(tile, (0, 0), glyph, size, (255, 255, 255, 255), "la")
+            if glyph:
+                self._draw(tile, (0, 0), glyph, size, (255, 255, 255, 255), "la")
             rgba = np.asarray(tile, dtype=np.float32)
             # Coverage = alpha x brightness: lit segments 255, unlit "ghost" ones faint.
             coverage = rgba[..., 3] * rgba[..., :3].max(axis=2) / 255
             cells += np.clip(coverage, 0, 255).astype(np.uint8).tobytes()
-            widths.append(width)
         return imgdat.Atlas(tuple(widths), size + 1, bytes(cells))
 
 
@@ -278,12 +287,7 @@ class Recorder:
                 recorder.muted = True
                 try:
                     for piece, x, y in action[1]:
-                        piece_args = list(args)
-                        piece_args[1], piece_args[2], piece_args[4] = (x, y), piece, action[2]
-                        piece_kwargs = dict(kwargs)
-                        if "anchor" in piece_kwargs or len(piece_args) <= 5:
-                            piece_kwargs["anchor"] = "la"
-                        real(*piece_args, **piece_kwargs)
+                        real(layer, (x, y), piece, size, action[2], **dict(kwargs, anchor="la"))
                 finally:
                     recorder.muted = False
             return total
@@ -530,9 +534,11 @@ class Scene:
             elif isinstance(items, dict):
                 self.base[key] = {name: self._flat(item, names) for name, item in items.items()}
         self.telemetry, self.themes, self.runtime = telemetry, themes, runtime
+        if theme_id == "gkrellm":
+            _live_partitions()
         self.clock = _Frozen()
         self.clock.install()
-        self.seed = 1234
+        self.seed = SEED
         self.last_theme = None
         self.art = None               # the current cover (PIL) when the panel follows songs
         self.story = None             # (story id, seconds) of a Brother Away scene
@@ -580,14 +586,12 @@ class Scene:
         ctx.state_dir = self._state_copy()    # the user's saved progress, read only
         ctx.media = lambda stats=stats: _media_state(stats, self.art)
         theme = self.themes.create(self.theme_id, ctx)
-        if hasattr(theme, "rng"):
-            theme.rng.seed(self.seed)         # Brother Away draws its own numbers
-        if self.story is not None and hasattr(theme, "debug_seek"):
+        if self.theme_id == "brother_away":
             # The moment of the story this scene shows, moving on with the frames.
-            story, at = self.story
+            story, at = self.story or (None, 0.0)
             offset = (self.clock.now - fields.T0).total_seconds()
-            # Only the animation frames move the story on (the clock variant is months away).
-            theme.debug_seek(at + (offset if 0 <= offset <= 60 else 0.0), story=story)
+            # Only the animation frames move the story on (the clock variant is hours away).
+            _seek(theme, self.settings, story, at + (offset if 0 <= offset <= 60 and story else 0.0), self.seed)
         try:
             image = self.themes.render_for_panel(theme, SIZE[0], SIZE[1], dict(settings or self.settings), ctx)
         finally:
@@ -606,12 +610,12 @@ class Scene:
         check = THEME_OPTIONS.get(self.theme_id, {}).get("calm")
         if not check or self.story is not None:
             return
-        for seed in range(1234, 1274):
+        for seed in range(SEED, SEED + 40):
             self.seed = seed
             self.render(recorder)
             if globals()[check](self.last_theme):
                 return
-        self.seed = 1234
+        self.seed = SEED
 
 
 def _match(base, other):
@@ -805,9 +809,9 @@ class Capture:
                 plan[index] = "skip"      # shows data no field covers: never frozen, left out
                 continue
             if call.method == "text":
+                if animated and all(call.text in self.texts[name] for name in dynamic):
+                    continue              # only moved by a value beside it: part of the scene
                 action, found = self._text(call, dynamic)
-                if action == "skip" and not found and animated and self.scene.story is not None:
-                    continue              # a story scene: the speech is part of the scene, kept
                 plan[index] = action
                 candidates.extend((*item, index) for item in found)
             elif call.method in RECTS:
@@ -987,23 +991,22 @@ class Capture:
         return self.variants.get(source, (self.scene.base, fields.T0))
 
     def _bind_word(self, word, call_index, position):
-        """A weekday or month name: read the word at the same place for every day of
-        the week / every month (the theme's own spelling, case and language)."""
+        """A weekday, a month name, AM or PM: read the word at the same place for every day of
+        the week / every month / both halves of the day (the theme's own spelling and language)."""
         cache = self.__dict__.setdefault("_word_cache", {})
-        for cand, dates, order in (
-                ("weekday", [fields.T0 + datetime.timedelta(days=d) for d in range(7)], lambda d: d.weekday()),
-                ("month0", [fields.T0.replace(month=m, day=8) for m in range(1, 13)], lambda d: d.month - 1)):
+        for cand, dates in (
+                ("weekday", [fields.T0 + datetime.timedelta(days=d) for d in range(7)]),
+                ("month0", [fields.T0.replace(month=m, day=8) for m in range(1, 13)]),
+                ("ampm", [fields.T0.replace(hour=h) for h in (9, 21)])):
             key = (call_index, position, cand)
             if key not in cache:
                 cache[key] = self._words_at(call_index, position, dates)
-            names = cache[key]
-            if not names or names[0 if cand == "weekday" else fields.T0.month - 1] != word or \
-                    len(set(names)) != len(names):
-                continue
+            order = fields.CANDIDATES[cand]
             words = [None] * len(dates)
-            for when, name in zip(dates, names, strict=False):
-                words[order(when)] = name
-            return {"cand": cand, "scale": 1.0, "part": "word", "words": words}
+            for when, name in zip(dates, cache[key], strict=False):
+                words[order(None, None, when)] = name
+            if words[order(None, None, fields.T0)] == word and len(set(words)) == len(words):
+                return {"cand": cand, "scale": 1.0, "part": "word", "words": words}
         return None
 
     def _words_at(self, call_index, position, dates):
@@ -1385,15 +1388,20 @@ class Capture:
 
     # ------------------------------------------------------------ assembly
     def _select(self, candidates):
-        kept, bindings, dropped = self._select_once(candidates)
-        if dropped and any(getattr(c[1], "compact", False) is not False for c in candidates if c[1] is not None):
-            compact = _compacted(candidates)
-            trial = self._select_once(compact)
-            if trial[2] < dropped:
-                return trial
-        return kept, bindings, dropped
+        """The first choice with the most values in its texts: as the theme draws them, then
+        without the decimals of 10 and more, then with "4:05" for "04:05", then both."""
+        best, most = None, -1
+        for items in (candidates, _compacted(candidates)):
+            for large_from in (100, 10):
+                chosen = self._select_once(items, large_from)
+                live = len({item[2]["cand"] for item in chosen[0] if item[3] >= 0})
+                if live > most:
+                    best, most = chosen, live
+                if not chosen[2]:
+                    return chosen
+        return best
 
-    def _select_once(self, candidates):
+    def _select_once(self, candidates, large_from=100):
         """Widgets that fit the firmware budget, most important first, and their channels.
 
         The values of one text go in together or not at all (a text with a value
@@ -1456,7 +1464,7 @@ class Capture:
 
         def large(item):
             value = magnitude(item)
-            return value is not None and value >= 100
+            return value is not None and value >= large_from
 
         def small(item):
             value = magnitude(item)
@@ -1646,6 +1654,21 @@ def _media_state(stats, art=None):
     return hub.MediaState(snapshot, {art_id: art} if art_id else {}, spectrum, connected=True)
 
 
+def _live_partitions():
+    """GKrellM reads its disks by itself: the panel keeps those the telemetry follows (the
+    mounts on the disk of "/"), with its numbers. Another one would stay as it was today."""
+    from ... import gkrellm, telemetry
+    found = gkrellm.partitions()
+    root = next((sizes for mount, *sizes in found if mount == "/"), None)
+    mounts = [mount for mount, *sizes in found if sizes == root]
+
+    def partitions():
+        stats = telemetry.SYSTEM_STATS
+        sizes = (stats["disk_percent"], stats["disk_used_gb"], stats["disk_total_gb"])
+        return [(mount, *sizes) for mount in mounts] if stats["disk_total_gb"] else []
+    gkrellm.partitions = partitions
+
+
 def _standard_settings(settings):
     """Standard's side panel on the panel: the process list only as a snapshot
     (sm_std_processes); graphs as chosen (numbers live, lines left out); else none."""
@@ -1655,6 +1678,14 @@ def _standard_settings(settings):
     if settings.get("std_side_panel") == "graphs":
         return settings
     return dict(settings, std_side_panel="none")
+
+
+def _seek(theme, settings, story, at, seed):
+    """Brother Away at second ``at`` of ``story``, drawing the same random numbers every
+    time and at the hour of the capture: the clock moves alone, day never turns to night."""
+    theme.rng.seed(seed)
+    theme.debug_seek(at, story=story, hour=fields.T0.hour + fields.T0.minute / 60
+                     if settings.get("ba_day_night", True) else None)
 
 
 def _castaway_home(theme):
@@ -1724,6 +1755,8 @@ def _digit_atlas(path, size):
 
 def _word_atlas(font, size, words, width=None):
     """Cells 0..n-1 hold ``words`` in the theme's font; the rest are blank."""
+    if isinstance(font, SegmentFont):
+        return font.word_atlas(size, words)
     key = ("words", font.path, size, tuple(words), width)
     if key not in _ATLASES:
         font = ImageFont.truetype(font.path, size)
@@ -1744,15 +1777,15 @@ def story_moments(story, settings, parts=3, limit=90.0):
     """Seconds into a Brother Away story where each line of speech starts (the
     scenes' bubbles), spread over ``parts``; plain moments when nobody speaks."""
     from ... import runtime, themes
-    random.seed(1234)
+    settings = dict(settings, theme="brother_away", **THEME_OPTIONS["brother_away"]["settings"])
     ctx = runtime.RenderContext(preview=True)
     ctx.state_dir = None
     theme = themes.create("brother_away", ctx)
-    theme.render(SIZE[0], SIZE[1], dict(settings, theme="brother_away"), ctx)
-    theme.engine.forced = story
+    _seek(theme, settings, story, 0.0, SEED)
+    theme.render(SIZE[0], SIZE[1], settings, ctx)
     moments, last, elapsed, step = [], None, 0.0, 0.1
     while elapsed < limit:
-        theme._advance(step, dict(settings, theme="brother_away"), datetime.datetime.now())
+        theme._advance(step, settings, fields.T0)
         elapsed += step
         speech = theme.hero.speech[0] if theme.hero.speech else None
         if speech and speech != last:

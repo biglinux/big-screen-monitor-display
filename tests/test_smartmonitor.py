@@ -16,6 +16,7 @@ import threading
 import time
 
 import pytest
+import smartmonitor_readouts
 from PIL import ImageChops
 from bsmd import runtime, settings, telemetry
 from bsmd.displays import discovery, registry
@@ -624,6 +625,40 @@ def test_themes_are_captured_into_live_widgets(theme_id, stats, tmp_path, monkey
     assert imgdat.render(picture.data, live).size == (480, 320)
 
 
+@pytest.mark.parametrize("theme_id", ["standard", "kojiro"])
+def test_the_twelve_hour_clock_is_live_on_both_sides_of_noon(theme_id, stats, tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    values = dict(copy.deepcopy(settings.defaults()), theme=theme_id, std_clock_24h=False)
+    for widget in values["kojiro"]["layouts"]["landscape"]:
+        if widget["type"] == "clock":
+            widget["opts"]["h24"] = False
+    picture = layout.compiled(layout.spec(values, stats), values, stats)
+    parts = {b["cand"]: (channel, b) for channel, b in picture.bindings.items()}
+    assert parts["ampm"][1]["words"] == ["AM", "PM"]
+    shown = []
+    for hour in (0, 9, 12, 21):
+        live = layout.values(picture, stats, datetime.datetime(2026, 5, 4, hour, 5).timestamp())
+        shown.append((live[int(parts["hour12"][0])], live[int(parts["ampm"][0])]))
+    assert shown == [(12, 0), (9, 0), (12, 1), (9, 1)]
+
+
+def test_a_scene_of_brother_away_is_drawn_alike_by_every_process(tmp_path):
+    worker = os.path.join(os.path.dirname(layout.__file__), "worker.py")
+    request = {"theme": "brother_away", "settings": dict(settings.defaults(), theme="brother_away"), "rotation": 0,
+               "stats": smartmonitor_readouts.telemetry(0), "date": "2026-05-04", "hour": 23,
+               "scene": {"story": "night_fire", "part": 1}}
+    runs = []
+    for name in ("one", "two"):
+        runs.append(subprocess.Popen([sys.executable, "-I", worker], stdin=subprocess.PIPE, text=True,
+                                     env=dict(os.environ, STATE_DIRECTORY=str(tmp_path))))
+        runs[-1].stdin.write(json.dumps(dict(request, out=str(tmp_path / name))))
+        runs[-1].stdin.close()
+    assert [run.wait(timeout=120) for run in runs] == [0, 0]
+    assert (tmp_path / "one.dat").read_bytes() == (tmp_path / "two.dat").read_bytes()
+    live = {b["cand"] for b in json.loads((tmp_path / "one.json").read_text())["bindings"].values()}
+    assert set(LIVE["brother_away"].split()) <= live                 # no sample stays in the picture
+
+
 def _amounts(text):
     """The readings of a printed number ("1.2M": thousands of 1000 or 1024) as (value, rounding)."""
     number, letter = re.fullmatch(r"([\d.]*)([kKMG]?)", text).groups()
@@ -639,6 +674,24 @@ def _same_number(theme, panel):
                                  zip(_amounts(theme), _amounts(panel), strict=False))
 
 
+# What each theme keeps live with its default settings, one network interface and one card.
+LIVE = {
+    "standard": "hour minute cpu_percent cpu_temp ram_percent ram_used_mb swap_percent swap_used_mb disk_percent "
+                "disk_used_gb gpu_percent gpu_temp gpu_mem_percent gpu_mem_used_mb gpu_enc net_rx_mbps net_tx_mbps",
+    "kojiro": "hour minute cpu_percent ram_percent ram_used_mb swap_percent swap_used_mb disk_percent gpu_percent "
+              "gpu_enc net_rx_mbps net_tx_mbps fan_pct:chip/fan2",
+    "gkrellm": "hour minute second cpu_user cpu_system cpu_temp ram_percent ram_used_mb swap_percent swap_used_mb "
+               "disk_percent disk_used_gb disk_io_kbs gpu_percent gpu_temp gpu_mem_used_mb iface_rx:eth0 iface_tx:eth0",
+    "planet": "hour minute second uptime_days uptime_hours_mod uptime_minutes cpu_percent cpu_temp cpu_mhz cpu_power "
+              "ram_percent ram_used_mb disk_percent gpu_percent gpu_temp gpu_clock gpu_power gpu_mem_used_mb "
+              "net_rx_mbps net_tx_mbps",
+    "old_computer": "hour minute uptime_days uptime_hours_mod uptime_minutes cpu_percent ram_percent gpu_percent "
+                    "gpu_mem_percent procs",
+    "brother_away": "hour minute second cpu_percent cpu_temp ram_used_mb disk_percent gpu_percent gpu_temp",
+    "big_media_player": "hour minute cpu_percent cpu_temp ram_used_mb gpu_percent gpu_temp media_min media_sec "
+                        "media_volume"}
+
+
 @pytest.mark.parametrize(("theme_id", "track"), [
     ("standard", 0), ("kojiro", 0), ("gkrellm", 0), ("planet", 0), ("old_computer", 0), ("brother_away", 0),
     ("big_media_player", 236), ("big_media_player", 3 * 3600 + 754)])
@@ -648,7 +701,10 @@ def test_panel_prints_what_the_theme_prints(theme_id, track, tmp_path):
                           check=False, env=dict(os.environ, TMPDIR=str(tmp_path)))
     assert done.returncode == 0, done.stderr
     assert os.listdir(tmp_path) == []                                # the capture's copies are gone
-    readouts = json.loads(done.stdout)
+    report = json.loads(done.stdout)
+    assert set(LIVE[theme_id].split()) <= set(report["live"])
+    assert "/mnt/data" not in report["texts"]                        # GKrellM: only the disk the telemetry follows
+    readouts = report["numbers"]
     assert [r for r in readouts if not _same_number(r["theme"], r["panel"])] == []
     seen = {(r["cand"], r["theme"]) for r in readouts}
     assert {("gpu_percent", "100"), ("gpu_percent", "0"), ("hour", "09"), ("hour", "23")} <= seen
@@ -1495,6 +1551,27 @@ def test_values_not_on_screen_beat_repeats_and_large_decimals():
     assert ("net_rx_mbps", "frac", 3) in kept_parts                  # 0.3 keeps its decimal
     assert ("gpu_clock", "int", 2) in kept_parts and ("cpu_percent", "whole", 4) in kept_parts
     assert ("gpu_clock", "frac", 2) not in kept_parts and ("hour", "whole", 1) not in kept_parts
+
+
+def test_an_hour_keeps_its_zero_unless_that_brings_another_value():
+    from bsmd.displays.smartmonitor import capture
+
+    def digit(cand, part, compact, text):
+        number = imgdat.Number(0, (0, 0, 10, 9), (255, 255, 255), imgdat.Atlas((1,) * 12, 1, bytes(12)))
+        number.compact = compact
+        return (text, number, {"cand": cand, "part": part}, text)
+    clock = [digit("hour", "tens", (0, 0, 20, 9), 0), digit("hour", "ones", None, 0)]
+    sel = capture.Capture.__new__(capture.Capture)
+    sel.scene = type("S", (), {"base": {}})()
+
+    def parts(room, *others):
+        full = [digit(f"cpu_{k}", "whole", False, k + 1) for k in range(capture.MAX_CHANNELS - room)]
+        kept, _bindings, _dropped = sel._select(clock + full + list(others))
+        return {(item[2]["cand"], item[2]["part"]) for item in kept}
+    footer = [digit("uptime_hours_mod", "tens", (0, 0, 20, 9), 90), digit("uptime_hours_mod", "ones", None, 90),
+              *(digit(f"load{k}", "whole", False, 90) for k in range(3))]
+    assert ("hour", "tens") in parts(3, *footer)                       # no room for the line either way: 04:20
+    assert {("hour", "whole"), ("procs", "whole")} <= parts(2, digit("procs", "whole", False, 90))
 
 
 def test_two_decimals_keep_their_leading_zero():

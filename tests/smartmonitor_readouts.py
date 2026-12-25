@@ -2,12 +2,14 @@
 
 ``python3 smartmonitor_readouts.py THEME [SECONDS]`` captures THEME (with a track of
 SECONDS playing), then draws it for a series of
-samples covering the range of every value. For each number the panel keeps live it writes
-``{"cand", "theme", "panel", "text"}``: the number in the theme's own drawing and the one
-decoded from the compiled ``img.dat``, both with their unit letter. The capture rewrites
+samples covering the range of every value. ``numbers`` has, for each number the panel keeps
+live, ``{"cand", "theme", "panel", "text"}``: the number in the theme's own drawing and the
+one decoded from the compiled ``img.dat``, both with their unit letter; ``live`` names every
+value the picture follows and ``texts`` is what the theme wrote. The capture rewrites
 process-wide state, so :mod:`test_smartmonitor` runs this in a process of its own.
 """
 
+import datetime
 import json
 import os
 import re
@@ -17,6 +19,7 @@ import tempfile
 sys.path.insert(0, os.environ.get("BSMD_APP_DIR") or os.path.join(os.path.dirname(os.path.abspath(
     __file__)), "..", "usr", "share", "big-screen-monitor-display"))
 
+from bsmd import gkrellm
 from bsmd import settings as settings_mod
 from bsmd.displays.smartmonitor import capture, fields, imgdat
 
@@ -114,6 +117,9 @@ def spans(job, call):
 
 
 def readouts(theme_id, track=0):
+    fields.set_date(datetime.date(2026, 5, 4))
+    gkrellm.partitions = lambda: [("/", 14.0, 262.0, 1863.0), ("/home", 14.0, 262.0, 1863.0),
+                                  ("/mnt/data", 50.0, 100.0, 200.0)]
     job = capture.Capture(theme_id, dict(settings_mod.defaults(), theme=theme_id), telemetry(track))
     theme, bindings, *_report = job.run()
     records = [r for r in imgdat.parse(imgdat.compile_theme(theme)) if r["type"] == imgdat.NUMBER]
@@ -168,7 +174,8 @@ def readouts(theme_id, track=0):
                     "theme": token.group().replace(",", ".") + (letter.group(1) if letter else ""),
                     "panel": panel + ("kM"[live[str(unit["channel"])]] if unit else
                                       painted.group(1) if painted else "")})
-    return result
+    return {"numbers": result, "live": sorted({binding["cand"] for binding in bindings.values()}),
+            "texts": [call.text for call in job.base_calls if call.method == "text"]}
 
 
 if __name__ == "__main__":
