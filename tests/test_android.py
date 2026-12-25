@@ -573,6 +573,43 @@ def test_refused_pairing_counts_once(hub):
     client.close()
 
 
+def after_hello(made):
+    client = Client(made.port).connect()
+    client.hello()
+    client.send(b"GET / HTTP/1.1\r\n\r\n")
+    return client
+
+
+def raw(data):
+    def start(made):
+        sock = socket.create_connection(("127.0.0.1", made.port))
+        sock.sendall(data)
+        return sock
+    return start
+
+
+@pytest.mark.parametrize("start", [after_hello, raw(b"GET / HTTP/1.1\r\n\r\n"), raw(b""), raw(b"\x16\x03\x01")],
+                         ids=["garbage after HELLO", "no TLS", "silence", "silence inside TLS"])
+def test_garbage_and_silence_are_failures(hub, monkeypatch, start):
+    monkeypatch.setattr("bsmd.displays.android.hub.HANDSHAKE_TIMEOUT", 0.5)
+    made = hub(lan=True)
+    peer = start(made)
+    try:
+        assert wait_for(lambda: made.failures.get("192.168.0.1", (0,))[0] == 1)
+    finally:
+        peer.close()
+
+
+def test_what_ends_with_the_listener_is_no_failure(hub, monkeypatch):
+    monkeypatch.setattr("bsmd.displays.android.hub.HANDSHAKE_TIMEOUT", 0.5)
+    made = hub(lan=True)
+    silent = raw(b"")(made)
+    assert wait_for(lambda: made.slots)
+    made.stop_listening()
+    assert wait_for(lambda: not handshake_threads()) and made.failures == {}
+    silent.close()
+
+
 def test_refusals_a_phone_meets_by_itself_are_no_failure(hub):
     """An app that tries again after each of them must not ban its address, which may be the
     whole home behind another router."""
@@ -988,6 +1025,42 @@ def test_a_full_list_gets_back_the_phone_a_cancelled_pairing_pushed_out(tmp_path
     undo()
     assert store.token(hellos[0].device_id) == again != token
     assert hellos[-1].device_id not in store.devices
+
+
+def test_only_the_pairing_that_was_cancelled_is_undone(tmp_path):
+    """Its BYE may come after the window removed the phone, or after it paired by other means."""
+    store = DeviceStore(str(tmp_path / "paired.json"))
+    hello = bsdp.Hello.parse(hello_body())
+    store.add(hello)
+    _token, undo = store.add(hello)
+    store.revoke(bsdp.display_id(hello.device_id))
+    undo()
+    assert store.devices == {}
+    _token, undo = store.add(hello)
+    newer, _undo = store.add(hello)
+    undo()
+    assert store.token(hello.device_id) == newer
+
+
+def test_a_cancel_that_arrives_while_the_pairing_is_stored(hub, monkeypatch):
+    made = hub()
+    add = made.store.add
+
+    def slow_disk(hello):
+        link = made.slots[0].link
+        result = add(hello)
+        client.send_json(bsdp.BYE, {"reason": "cancelled"})
+        assert wait_for(lambda: link.bye_reason == "cancelled" and not link.alive)
+        return result
+    monkeypatch.setattr(made.store, "add", slow_disk)
+    client = Client(made.port).connect()
+    client.hello()
+    thread, result = ask_to_pair(made, client)
+    made.decide(made.status()["requests"][0]["request"], True)
+    thread.join(5)
+    assert not result.get("ok") and wait_for(lambda: not handshake_threads())
+    assert stored_devices(made) == {}
+    client.close()
 
 
 def test_switching_the_network_off_ends_a_pairing_in_progress(hub):
