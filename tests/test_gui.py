@@ -339,6 +339,8 @@ def test_android_in_my_displays(tmp_path):
     assert checks["android_card_title"] == "Galaxy S24"
     assert "Kojiro" in checks["android_card_subtitle"]        # the theme the phone really shows
     assert checks["android_request_rows"] == 2              # one request + one paired phone
+    code, advice = checks["android_request_text"].split("\n")
+    assert code.startswith("Code 123 456") and "confirm it there first" in advice
     assert "192.168.1.20" in checks["android_state"]
     assert checks["android_approve_sent"] == ["android_approve"]
     assert checks["android_detail"] is True

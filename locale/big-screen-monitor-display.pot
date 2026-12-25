@@ -4270,6 +4270,12 @@ msgid "Code {code} · {model} · {transport} {address}"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/gui/android_page.py:215
+msgid ""
+"If the phone shows the same code, confirm it there first, then allow it "
+"here."
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/gui/android_page.py:215
 msgid "Refuse"
 msgstr ""
 

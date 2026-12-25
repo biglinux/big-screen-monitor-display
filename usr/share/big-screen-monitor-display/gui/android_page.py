@@ -209,7 +209,10 @@ class AndroidGroup:
                 title=GLib.markup_escape_text(_("{name} wants to connect").format(name=request["name"])),
                 subtitle=GLib.markup_escape_text(_("Code {code} · {model} · {transport} {address}").format(
                     code=f"{request['code'][:3]} {request['code'][3:]}", model=request.get("model") or "",
-                    transport=transport_label(request.get("transport")), address=request.get("address") or "")))
+                    transport=transport_label(request.get("transport")), address=request.get("address") or "")) +
+                "\n" + GLib.markup_escape_text(
+                    # The code leaves this window as soon as it is allowed.
+                    _("If the phone shows the same code, confirm it there first, then allow it here.")))
             row.add_prefix(Gtk.Image.new_from_icon_name("phone-symbolic"))
             row.add_css_class("android-request")
             deny = Gtk.Button(label=_("Refuse"), valign=Gtk.Align.CENTER)
