@@ -74,6 +74,15 @@ def test_apply_settings_rejects_other_shapes(helper, payload):
     assert code == 2 and not reply["ok"] and not helper.target.exists()
 
 
+@pytest.mark.parametrize("changed", ['{"x": %s}', '{"kojiro": %s}', '{"displays": {"usb-1": {"name": %s}}}'])
+def test_deeply_nested_changes_are_rejected(helper, changed):
+    settings.save({"theme": "planet"}, str(helper.target))
+    before = helper.target.read_text()
+    code, reply = helper(["apply-settings"], ('{"changes": %s}' % changed % ("[" * 2000 + "]" * 2000)).encode())
+    assert code == 2 and "invalid JSON" in reply["error"]
+    assert helper.target.read_text() == before
+
+
 def test_apply_settings_merges_only_the_changes(helper):
     """The rest of the payload is for a helper that does not know "changes"."""
     settings.save({"theme": "planet", "brightness": 25, "displays": {"usb-1-2": {"name": "Desk", "theme": "kojiro"}}},
@@ -118,6 +127,22 @@ def test_migrate_opens_the_directories_of_an_earlier_version(helper, monkeypatch
     helper.target.parent.chmod(0o700)
     assert helper(["migrate"])[0] == 0
     assert [path.stat().st_mode & 0o777 for path in (helper.target.parent, wallpapers)] == [0o755, 0o755]
+
+
+def test_migrate_opens_the_settings_file(helper, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "migrate_legacy", lambda target: None)
+    helper.target.parent.mkdir()
+    helper.target.write_text("{}")
+    helper.target.chmod(0o600)
+    assert helper(["migrate"])[0] == 0
+    assert helper.target.stat().st_mode & 0o777 == 0o644
+    private = tmp_path / "private"
+    private.write_text("secret")
+    private.chmod(0o600)
+    helper.target.unlink()
+    helper.target.symlink_to(private)
+    assert helper(["migrate"])[0] == 0
+    assert private.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("step", ["fdopen", "rename"])

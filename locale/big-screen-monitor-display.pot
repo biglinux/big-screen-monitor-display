@@ -85,7 +85,7 @@ msgid "No media playing"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1021
-#: usr/share/big-screen-monitor-display/config_gui.py:718
+#: usr/share/big-screen-monitor-display/config_gui.py:709
 msgid "Time"
 msgstr ""
 
@@ -668,8 +668,8 @@ msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/dashboard.py:251
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:45
-#: usr/share/big-screen-monitor-display/config_gui.py:681
-#: usr/share/big-screen-monitor-display/config_gui.py:805
+#: usr/share/big-screen-monitor-display/config_gui.py:672
+#: usr/share/big-screen-monitor-display/config_gui.py:796
 #: usr/share/big-screen-monitor-display/media_player_page.py:286
 msgid "Disk"
 msgstr ""
@@ -1060,8 +1060,8 @@ msgid "CPU temperature"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/displays/deepcool/models.py:19
-#: usr/share/big-screen-monitor-display/config_gui.py:696
-#: usr/share/big-screen-monitor-display/config_gui.py:719
+#: usr/share/big-screen-monitor-display/config_gui.py:687
+#: usr/share/big-screen-monitor-display/config_gui.py:710
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:168
 msgid "CPU usage"
 msgstr ""
@@ -1075,7 +1075,7 @@ msgid "CPU frequency"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/displays/deepcool/models.py:20
-#: usr/share/big-screen-monitor-display/config_gui.py:696
+#: usr/share/big-screen-monitor-display/config_gui.py:687
 msgid "Memory usage"
 msgstr ""
 
@@ -1352,7 +1352,7 @@ msgid "no sensors"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/gkrellm.py:416
-#: usr/share/big-screen-monitor-display/config_gui.py:721
+#: usr/share/big-screen-monitor-display/config_gui.py:712
 msgid "Disk I/O"
 msgstr ""
 
@@ -1451,7 +1451,7 @@ msgid "CPU"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:35
-#: usr/share/big-screen-monitor-display/config_gui.py:723
+#: usr/share/big-screen-monitor-display/config_gui.py:714
 #: usr/share/big-screen-monitor-display/kojiro_page.py:60
 #: usr/share/big-screen-monitor-display/media_player_page.py:286
 msgid "GPU"
@@ -1488,24 +1488,24 @@ msgid "Upload"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:50
-#: usr/share/big-screen-monitor-display/config_gui.py:804
+#: usr/share/big-screen-monitor-display/config_gui.py:795
 #: usr/share/big-screen-monitor-display/media_player_page.py:284
 msgid "Clock"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:51
-#: usr/share/big-screen-monitor-display/config_gui.py:672
+#: usr/share/big-screen-monitor-display/config_gui.py:663
 #: usr/share/big-screen-monitor-display/media_player_page.py:226
 msgid "Distribution logo"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:52
-#: usr/share/big-screen-monitor-display/config_gui.py:719
+#: usr/share/big-screen-monitor-display/config_gui.py:710
 msgid "CPU cores"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:53
-#: usr/share/big-screen-monitor-display/config_gui.py:719
+#: usr/share/big-screen-monitor-display/config_gui.py:710
 msgid "Uptime"
 msgstr ""
 
@@ -1522,7 +1522,7 @@ msgid "Local IP"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:57
-#: usr/share/big-screen-monitor-display/config_gui.py:724
+#: usr/share/big-screen-monitor-display/config_gui.py:715
 msgid "Battery"
 msgstr ""
 
@@ -1531,7 +1531,7 @@ msgid "Power profile"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/kojiro/model.py:59
-#: usr/share/big-screen-monitor-display/config_gui.py:692
+#: usr/share/big-screen-monitor-display/config_gui.py:683
 msgid "Top processes"
 msgstr ""
 
@@ -1623,7 +1623,7 @@ msgstr ""
 #: usr/share/big-screen-monitor-display/bsmd/patterns.py:20
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:767
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:896
-#: usr/share/big-screen-monitor-display/config_gui.py:587
+#: usr/share/big-screen-monitor-display/config_gui.py:578
 #: usr/share/big-screen-monitor-display/displays_page.py:410
 #: usr/share/big-screen-monitor-display/screentray/app.py:229
 #: usr/share/big-screen-monitor-display/screentray/app.py:604
@@ -1643,7 +1643,7 @@ msgstr ""
 msgid "TOP"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1690
+#: usr/share/big-screen-monitor-display/bsmd/runtime.py:1696
 msgid "Monitoring stopped"
 msgstr ""
 
@@ -1854,30 +1854,30 @@ msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:134
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:144
-#: usr/share/big-screen-monitor-display/config_gui.py:657
-#: usr/share/big-screen-monitor-display/config_gui.py:751
+#: usr/share/big-screen-monitor-display/config_gui.py:648
+#: usr/share/big-screen-monitor-display/config_gui.py:742
 #: usr/share/big-screen-monitor-display/screentray/app.py:295
 msgid "Colour scheme"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:136
-#: usr/share/big-screen-monitor-display/config_gui.py:704
+#: usr/share/big-screen-monitor-display/config_gui.py:695
 msgid "Visual style"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:137
-#: usr/share/big-screen-monitor-display/config_gui.py:705
+#: usr/share/big-screen-monitor-display/config_gui.py:696
 msgid "Classic (green phosphor)"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:140
-#: usr/share/big-screen-monitor-display/config_gui.py:734
+#: usr/share/big-screen-monitor-display/config_gui.py:725
 #: usr/share/big-screen-monitor-display/screentray/app.py:295
 msgid "Accent colour"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:140
-#: usr/share/big-screen-monitor-display/config_gui.py:735
+#: usr/share/big-screen-monitor-display/config_gui.py:726
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:48
 #: usr/share/big-screen-monitor-display/displays_page.py:49
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:66
@@ -1885,7 +1885,7 @@ msgid "Blue"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:140
-#: usr/share/big-screen-monitor-display/config_gui.py:735
+#: usr/share/big-screen-monitor-display/config_gui.py:726
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:47
 #: usr/share/big-screen-monitor-display/displays_page.py:49
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:66
@@ -1894,8 +1894,8 @@ msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:141
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:145
-#: usr/share/big-screen-monitor-display/config_gui.py:735
-#: usr/share/big-screen-monitor-display/config_gui.py:752
+#: usr/share/big-screen-monitor-display/config_gui.py:726
+#: usr/share/big-screen-monitor-display/config_gui.py:743
 #: usr/share/big-screen-monitor-display/kojiro_page.py:53
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:66
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:68
@@ -1903,13 +1903,13 @@ msgid "Amber"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:141
-#: usr/share/big-screen-monitor-display/config_gui.py:735
+#: usr/share/big-screen-monitor-display/config_gui.py:726
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:66
 msgid "Violet"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:142
-#: usr/share/big-screen-monitor-display/config_gui.py:736
+#: usr/share/big-screen-monitor-display/config_gui.py:727
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:47
 #: usr/share/big-screen-monitor-display/displays_page.py:49
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:67
@@ -1917,19 +1917,19 @@ msgid "Red"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:144
-#: usr/share/big-screen-monitor-display/config_gui.py:752
+#: usr/share/big-screen-monitor-display/config_gui.py:743
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:68
 msgid "Classic grey"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:144
-#: usr/share/big-screen-monitor-display/config_gui.py:752
+#: usr/share/big-screen-monitor-display/config_gui.py:743
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:68
 msgid "Slate (dark)"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:145
-#: usr/share/big-screen-monitor-display/config_gui.py:753
+#: usr/share/big-screen-monitor-display/config_gui.py:744
 #: usr/share/big-screen-monitor-display/screentray/catalog.py:69
 msgid "Plum"
 msgstr ""
@@ -1941,10 +1941,10 @@ msgstr ""
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:152
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:769
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:893
-#: usr/share/big-screen-monitor-display/config_gui.py:656
-#: usr/share/big-screen-monitor-display/config_gui.py:703
-#: usr/share/big-screen-monitor-display/config_gui.py:733
-#: usr/share/big-screen-monitor-display/config_gui.py:750
+#: usr/share/big-screen-monitor-display/config_gui.py:647
+#: usr/share/big-screen-monitor-display/config_gui.py:694
+#: usr/share/big-screen-monitor-display/config_gui.py:724
+#: usr/share/big-screen-monitor-display/config_gui.py:741
 #: usr/share/big-screen-monitor-display/displays_page.py:392
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:69
 #: usr/share/big-screen-monitor-display/kojiro_page.py:514
@@ -1967,7 +1967,7 @@ msgstr ""
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:889
 #: usr/share/big-screen-monitor-display/bsmd/touch.py:1007
 #: usr/share/big-screen-monitor-display/config_gui.py:75
-#: usr/share/big-screen-monitor-display/config_gui.py:708
+#: usr/share/big-screen-monitor-display/config_gui.py:699
 #: usr/share/big-screen-monitor-display/displays_page.py:473
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:26
 #: usr/share/big-screen-monitor-display/kojiro_page.py:44
@@ -2042,7 +2042,7 @@ msgid "Overview"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:52
-#: usr/share/big-screen-monitor-display/config_gui.py:295
+#: usr/share/big-screen-monitor-display/config_gui.py:286
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:126
 msgid "Home"
 msgstr ""
@@ -2067,7 +2067,7 @@ msgid "Theme Gallery"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:55
-#: usr/share/big-screen-monitor-display/config_gui.py:439
+#: usr/share/big-screen-monitor-display/config_gui.py:430
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:115
 msgid "Kojiro Design Studio"
 msgstr ""
@@ -2079,8 +2079,8 @@ msgid "System"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:58
-#: usr/share/big-screen-monitor-display/config_gui.py:591
-#: usr/share/big-screen-monitor-display/config_gui.py:857
+#: usr/share/big-screen-monitor-display/config_gui.py:582
+#: usr/share/big-screen-monitor-display/config_gui.py:848
 #: usr/share/big-screen-monitor-display/displays_page.py:424
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:94
 #: usr/share/big-screen-monitor-display/gui/deepcool_page.py:275
@@ -2088,14 +2088,14 @@ msgid "Performance"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:59
-#: usr/share/big-screen-monitor-display/config_gui.py:903
+#: usr/share/big-screen-monitor-display/config_gui.py:894
 #: usr/share/big-screen-monitor-display/gui/deepcool_page.py:307
 #: usr/share/big-screen-monitor-display/media_player_page.py:517
 msgid "Diagnostics"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:60
-#: usr/share/big-screen-monitor-display/config_gui.py:350
+#: usr/share/big-screen-monitor-display/config_gui.py:341
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:122
 msgid "Preferences"
 msgstr ""
@@ -2130,14 +2130,14 @@ msgid ""
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:75
-#: usr/share/big-screen-monitor-display/config_gui.py:592
+#: usr/share/big-screen-monitor-display/config_gui.py:583
 #: usr/share/big-screen-monitor-display/displays_page.py:47
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:26
 msgid "Economy"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:75
-#: usr/share/big-screen-monitor-display/config_gui.py:593
+#: usr/share/big-screen-monitor-display/config_gui.py:584
 #: usr/share/big-screen-monitor-display/displays_page.py:47
 #: usr/share/big-screen-monitor-display/gui/android_page.py:40
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:26
@@ -2146,14 +2146,14 @@ msgid "Balanced"
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:75
-#: usr/share/big-screen-monitor-display/config_gui.py:593
+#: usr/share/big-screen-monitor-display/config_gui.py:584
 #: usr/share/big-screen-monitor-display/displays_page.py:48
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:26
 #: usr/share/big-screen-monitor-display/media_player_page.py:198
 msgid "Fluid"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:254
+#: usr/share/big-screen-monitor-display/config_gui.py:245
 #: usr/share/big-screen-monitor-display/config_gui.py:1410
 #: usr/share/big-screen-monitor-display/config_gui.py:1458
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:64
@@ -2161,27 +2161,27 @@ msgstr ""
 msgid "Big Screen Monitor Display"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:281
+#: usr/share/big-screen-monitor-display/config_gui.py:272
 msgid "Start with the computer"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:282
+#: usr/share/big-screen-monitor-display/config_gui.py:273
 msgid "Runs the monitor service at boot"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:327
+#: usr/share/big-screen-monitor-display/config_gui.py:318
 msgid "Sections"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:349
+#: usr/share/big-screen-monitor-display/config_gui.py:340
 msgid "Restore Defaults…"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:353
+#: usr/share/big-screen-monitor-display/config_gui.py:344
 msgid "About Big Screen Monitor Display"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:354
+#: usr/share/big-screen-monitor-display/config_gui.py:345
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:636
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:90
 #: usr/share/big-screen-monitor-display/main.py:140
@@ -2189,63 +2189,63 @@ msgstr ""
 msgid "Quit"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:357
-#: usr/share/big-screen-monitor-display/config_gui.py:377
+#: usr/share/big-screen-monitor-display/config_gui.py:348
+#: usr/share/big-screen-monitor-display/config_gui.py:368
 #: usr/share/big-screen-monitor-display/screentray/app.py:141
 #: usr/share/big-screen-monitor-display/screentray/app.py:543
 msgid "Big Screen Monitor"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:359
+#: usr/share/big-screen-monitor-display/config_gui.py:350
 msgid "Main Menu"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:369
+#: usr/share/big-screen-monitor-display/config_gui.py:360
 msgid "Open the diagnostics"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:456
+#: usr/share/big-screen-monitor-display/config_gui.py:447
 msgid "This theme is not in use on any display."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:456
+#: usr/share/big-screen-monitor-display/config_gui.py:447
 msgid "Use It"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:458
+#: usr/share/big-screen-monitor-display/config_gui.py:449
 #: usr/share/big-screen-monitor-display/gui/theme_gallery.py:194
 msgid "Theme selected. Press Apply to send it to the display."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:585
+#: usr/share/big-screen-monitor-display/config_gui.py:576
 msgid "Defaults for all displays"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:586
+#: usr/share/big-screen-monitor-display/config_gui.py:577
 msgid "Used by every display that does not set its own value."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:588
+#: usr/share/big-screen-monitor-display/config_gui.py:579
 #: usr/share/big-screen-monitor-display/displays_page.py:44
 msgid "Horizontal (landscape)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:588
+#: usr/share/big-screen-monitor-display/config_gui.py:579
 #: usr/share/big-screen-monitor-display/displays_page.py:44
 msgid "Vertical (portrait)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:589
+#: usr/share/big-screen-monitor-display/config_gui.py:580
 #: usr/share/big-screen-monitor-display/displays_page.py:45
 msgid "Horizontal, upside down"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:589
+#: usr/share/big-screen-monitor-display/config_gui.py:580
 #: usr/share/big-screen-monitor-display/displays_page.py:46
 msgid "Vertical, upside down"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:590
+#: usr/share/big-screen-monitor-display/config_gui.py:581
 #: usr/share/big-screen-monitor-display/displays_page.py:420
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:120
 #: usr/share/big-screen-monitor-display/kojiro_page.py:907
@@ -2255,75 +2255,75 @@ msgstr ""
 msgid "Brightness"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:592
+#: usr/share/big-screen-monitor-display/config_gui.py:583
 #: usr/share/big-screen-monitor-display/displays_page.py:47
 #: usr/share/big-screen-monitor-display/media_player_page.py:239
 msgid "Automatic (recommended)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:594
+#: usr/share/big-screen-monitor-display/config_gui.py:585
 msgid "Automatic detection"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:595
+#: usr/share/big-screen-monitor-display/config_gui.py:586
 msgid "All supported models"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:595
+#: usr/share/big-screen-monitor-display/config_gui.py:586
 msgid "Only AX206 (USB photo frame)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:596
+#: usr/share/big-screen-monitor-display/config_gui.py:587
 msgid "Only Turing Smart Screen 3.5\" (USB serial)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:597
+#: usr/share/big-screen-monitor-display/config_gui.py:588
 msgid "Limits which detected displays start automatically."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:598
+#: usr/share/big-screen-monitor-display/config_gui.py:589
 msgid "Preview size"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:600
+#: usr/share/big-screen-monitor-display/config_gui.py:591
 msgid "Used for the previews while no display is connected."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:611
+#: usr/share/big-screen-monitor-display/config_gui.py:602
 msgid "Discard"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:611
+#: usr/share/big-screen-monitor-display/config_gui.py:602
 msgid "Discard unsaved changes"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:614
+#: usr/share/big-screen-monitor-display/config_gui.py:605
 msgid "Apply"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:614
+#: usr/share/big-screen-monitor-display/config_gui.py:605
 msgid "Save and send to the displays (Ctrl+S)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:659
-#: usr/share/big-screen-monitor-display/config_gui.py:709
+#: usr/share/big-screen-monitor-display/config_gui.py:650
+#: usr/share/big-screen-monitor-display/config_gui.py:700
 #: usr/share/big-screen-monitor-display/media_player_page.py:200
 msgid "Text size"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:660
-#: usr/share/big-screen-monitor-display/config_gui.py:710
-#: usr/share/big-screen-monitor-display/config_gui.py:712
+#: usr/share/big-screen-monitor-display/config_gui.py:651
+#: usr/share/big-screen-monitor-display/config_gui.py:701
+#: usr/share/big-screen-monitor-display/config_gui.py:703
 #: usr/share/big-screen-monitor-display/media_player_page.py:200
 #: usr/share/big-screen-monitor-display/media_player_page.py:202
 msgid "Small"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:660
-#: usr/share/big-screen-monitor-display/config_gui.py:710
-#: usr/share/big-screen-monitor-display/config_gui.py:712
-#: usr/share/big-screen-monitor-display/config_gui.py:770
-#: usr/share/big-screen-monitor-display/config_gui.py:791
+#: usr/share/big-screen-monitor-display/config_gui.py:651
+#: usr/share/big-screen-monitor-display/config_gui.py:701
+#: usr/share/big-screen-monitor-display/config_gui.py:703
+#: usr/share/big-screen-monitor-display/config_gui.py:761
+#: usr/share/big-screen-monitor-display/config_gui.py:782
 #: usr/share/big-screen-monitor-display/gui/deepcool_page.py:34
 #: usr/share/big-screen-monitor-display/kojiro_page.py:48
 #: usr/share/big-screen-monitor-display/media_player_page.py:200
@@ -2332,582 +2332,582 @@ msgstr ""
 msgid "Normal"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:660
-#: usr/share/big-screen-monitor-display/config_gui.py:710
-#: usr/share/big-screen-monitor-display/config_gui.py:712
+#: usr/share/big-screen-monitor-display/config_gui.py:651
+#: usr/share/big-screen-monitor-display/config_gui.py:701
+#: usr/share/big-screen-monitor-display/config_gui.py:703
 #: usr/share/big-screen-monitor-display/media_player_page.py:201
 #: usr/share/big-screen-monitor-display/media_player_page.py:203
 msgid "Large"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:661
+#: usr/share/big-screen-monitor-display/config_gui.py:652
 msgid "Bar style"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:662
+#: usr/share/big-screen-monitor-display/config_gui.py:653
 #: usr/share/big-screen-monitor-display/media_player_page.py:205
 msgid "Rounded"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:662
+#: usr/share/big-screen-monitor-display/config_gui.py:653
 msgid "Flat"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:662
+#: usr/share/big-screen-monitor-display/config_gui.py:653
 msgid "Segmented"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:663
+#: usr/share/big-screen-monitor-display/config_gui.py:654
 msgid "Coloured labels"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:664
+#: usr/share/big-screen-monitor-display/config_gui.py:655
 msgid "Alert colours"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:665
+#: usr/share/big-screen-monitor-display/config_gui.py:656
 msgid "Bars turn orange above 75% and red above 90%."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:666
+#: usr/share/big-screen-monitor-display/config_gui.py:657
 msgid "History in the background"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:667
+#: usr/share/big-screen-monitor-display/config_gui.py:658
 msgid "A faint graph of the last 30 seconds behind each item."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:670
+#: usr/share/big-screen-monitor-display/config_gui.py:661
 msgid "Header"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:671
+#: usr/share/big-screen-monitor-display/config_gui.py:662
 msgid "Show header"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:673
-#: usr/share/big-screen-monitor-display/config_gui.py:718
+#: usr/share/big-screen-monitor-display/config_gui.py:664
+#: usr/share/big-screen-monitor-display/config_gui.py:709
 msgid "Host name and kernel"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:674
-#: usr/share/big-screen-monitor-display/config_gui.py:718
+#: usr/share/big-screen-monitor-display/config_gui.py:665
+#: usr/share/big-screen-monitor-display/config_gui.py:709
 msgid "Date"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:675
+#: usr/share/big-screen-monitor-display/config_gui.py:666
 #: usr/share/big-screen-monitor-display/kojiro_page.py:65
 msgid "24-hour clock"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:676
-#: usr/share/big-screen-monitor-display/config_gui.py:737
-#: usr/share/big-screen-monitor-display/config_gui.py:756
+#: usr/share/big-screen-monitor-display/config_gui.py:667
+#: usr/share/big-screen-monitor-display/config_gui.py:728
+#: usr/share/big-screen-monitor-display/config_gui.py:747
 #: usr/share/big-screen-monitor-display/kojiro_page.py:66
 msgid "Show seconds"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:679
+#: usr/share/big-screen-monitor-display/config_gui.py:670
 msgid "Information"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:680
+#: usr/share/big-screen-monitor-display/config_gui.py:671
 msgid "CPU usage and temperature"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:680
-#: usr/share/big-screen-monitor-display/config_gui.py:722
+#: usr/share/big-screen-monitor-display/config_gui.py:671
+#: usr/share/big-screen-monitor-display/config_gui.py:713
 #: usr/share/big-screen-monitor-display/kojiro_page.py:74
 msgid "Memory"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:681
-#: usr/share/big-screen-monitor-display/config_gui.py:723
+#: usr/share/big-screen-monitor-display/config_gui.py:672
+#: usr/share/big-screen-monitor-display/config_gui.py:714
 #: usr/share/big-screen-monitor-display/media_player_page.py:286
 msgid "Swap"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:682
+#: usr/share/big-screen-monitor-display/config_gui.py:673
 msgid "GPU usage and temperature"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:683
+#: usr/share/big-screen-monitor-display/config_gui.py:674
 msgid "Video memory (VRAM)"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:683
+#: usr/share/big-screen-monitor-display/config_gui.py:674
 msgid "Network traffic"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:685
+#: usr/share/big-screen-monitor-display/config_gui.py:676
 msgid "Show values as"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:686
+#: usr/share/big-screen-monitor-display/config_gui.py:677
 msgid "Used / total"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:686
+#: usr/share/big-screen-monitor-display/config_gui.py:677
 msgid "Percentage"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:687
+#: usr/share/big-screen-monitor-display/config_gui.py:678
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:195
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:594
 #: usr/share/big-screen-monitor-display/gui/deepcool_page.py:244
 msgid "Temperature unit"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:690
+#: usr/share/big-screen-monitor-display/config_gui.py:681
 msgid "Side panel"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:690
+#: usr/share/big-screen-monitor-display/config_gui.py:681
 msgid "Below the information in portrait orientation."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:691
+#: usr/share/big-screen-monitor-display/config_gui.py:682
 msgid "Content"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:692
+#: usr/share/big-screen-monitor-display/config_gui.py:683
 msgid "Graphs"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:692
+#: usr/share/big-screen-monitor-display/config_gui.py:683
 msgid "Nothing"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:693
+#: usr/share/big-screen-monitor-display/config_gui.py:684
 msgid "Processes listed"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:695
+#: usr/share/big-screen-monitor-display/config_gui.py:686
 msgid "Order processes by"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:697
+#: usr/share/big-screen-monitor-display/config_gui.py:688
 msgid "Footer"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:697
+#: usr/share/big-screen-monitor-display/config_gui.py:688
 msgid "Uptime, load, process count and power profile."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:707
+#: usr/share/big-screen-monitor-display/config_gui.py:698
 msgid "Columns"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:711
+#: usr/share/big-screen-monitor-display/config_gui.py:702
 msgid "Chart height"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:713
+#: usr/share/big-screen-monitor-display/config_gui.py:704
 msgid "Partitions listed"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:716
+#: usr/share/big-screen-monitor-display/config_gui.py:707
 msgid "Modules"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:716
+#: usr/share/big-screen-monitor-display/config_gui.py:707
 msgid "Modules that do not fit on the display are skipped."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:720
+#: usr/share/big-screen-monitor-display/config_gui.py:711
 msgid "Processes and load"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:720
+#: usr/share/big-screen-monitor-display/config_gui.py:711
 msgid "Temperatures"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:721
+#: usr/share/big-screen-monitor-display/config_gui.py:712
 msgid "Main network interface"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:722
+#: usr/share/big-screen-monitor-display/config_gui.py:713
 msgid "Other network interfaces"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:723
+#: usr/share/big-screen-monitor-display/config_gui.py:714
 msgid "Partitions"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:724
+#: usr/share/big-screen-monitor-display/config_gui.py:715
 msgid "Fans and power"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:725
+#: usr/share/big-screen-monitor-display/config_gui.py:716
 msgid "Docker containers"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:725
+#: usr/share/big-screen-monitor-display/config_gui.py:716
 msgid "Removable media"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:726
+#: usr/share/big-screen-monitor-display/config_gui.py:717
 msgid "Media player"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:739
+#: usr/share/big-screen-monitor-display/config_gui.py:730
 msgid "Globe"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:740
+#: usr/share/big-screen-monitor-display/config_gui.py:731
 msgid "Night side"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:740
+#: usr/share/big-screen-monitor-display/config_gui.py:731
 msgid "Shade the half of the Earth without sunlight."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:741
+#: usr/share/big-screen-monitor-display/config_gui.py:732
 msgid "City lights"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:742
+#: usr/share/big-screen-monitor-display/config_gui.py:733
 msgid "Sun and Moon tracks"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:743
+#: usr/share/big-screen-monitor-display/config_gui.py:734
 msgid "Where they were and will be over 24 hours."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:744
+#: usr/share/big-screen-monitor-display/config_gui.py:735
 msgid "Moon"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:754
+#: usr/share/big-screen-monitor-display/config_gui.py:745
 msgid "Title bar"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:755
+#: usr/share/big-screen-monitor-display/config_gui.py:746
 msgid "Status bar"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:758
+#: usr/share/big-screen-monitor-display/config_gui.py:749
 msgid "Cards"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:758
+#: usr/share/big-screen-monitor-display/config_gui.py:749
 msgid "CPU and memory are always shown."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:759
+#: usr/share/big-screen-monitor-display/config_gui.py:750
 msgid "GPU and video memory"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:760
+#: usr/share/big-screen-monitor-display/config_gui.py:751
 msgid "Disk and swap"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:766
+#: usr/share/big-screen-monitor-display/config_gui.py:757
 #: usr/share/big-screen-monitor-display/gui/theme_gallery.py:150
 msgid "Animation"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:767
+#: usr/share/big-screen-monitor-display/config_gui.py:758
 msgid "Animate"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:768
+#: usr/share/big-screen-monitor-display/config_gui.py:759
 msgid "When off, a still island is shown and only the data updates."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:769
+#: usr/share/big-screen-monitor-display/config_gui.py:760
 msgid "Events"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:770
-#: usr/share/big-screen-monitor-display/config_gui.py:791
+#: usr/share/big-screen-monitor-display/config_gui.py:761
+#: usr/share/big-screen-monitor-display/config_gui.py:782
 msgid "Rare"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:770
-#: usr/share/big-screen-monitor-display/config_gui.py:791
+#: usr/share/big-screen-monitor-display/config_gui.py:761
+#: usr/share/big-screen-monitor-display/config_gui.py:782
 msgid "Frequent"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:771
+#: usr/share/big-screen-monitor-display/config_gui.py:762
 msgid "Day and night cycle"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:771
+#: usr/share/big-screen-monitor-display/config_gui.py:762
 msgid "Follows the computer clock."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:772
+#: usr/share/big-screen-monitor-display/config_gui.py:763
 msgid "Weather"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:772
+#: usr/share/big-screen-monitor-display/config_gui.py:763
 msgid "Wind, rain, storms, fog and rainbows (simulated)."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:773
+#: usr/share/big-screen-monitor-display/config_gui.py:764
 msgid "Story continuity"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:774
+#: usr/share/big-screen-monitor-display/config_gui.py:765
 msgid "The raft and the souvenirs are kept between sessions."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:775
+#: usr/share/big-screen-monitor-display/config_gui.py:766
 msgid "React to the computer"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:776
+#: usr/share/big-screen-monitor-display/config_gui.py:767
 msgid "Heat, busy memory, full disk and a busy GPU change the island."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:779
+#: usr/share/big-screen-monitor-display/config_gui.py:770
 msgid "Humour and speech"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:780
+#: usr/share/big-screen-monitor-display/config_gui.py:771
 msgid "Humour"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:781
+#: usr/share/big-screen-monitor-display/config_gui.py:772
 msgid "Family"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:781
+#: usr/share/big-screen-monitor-display/config_gui.py:772
 #: usr/share/big-screen-monitor-display/media_player_page.py:47
 #: usr/share/big-screen-monitor-display/media_player_page.py:486
 msgid "Classic"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:781
+#: usr/share/big-screen-monitor-display/config_gui.py:772
 msgid "Sarcastic"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:782
+#: usr/share/big-screen-monitor-display/config_gui.py:773
 msgid "Classic catchphrases"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:783
+#: usr/share/big-screen-monitor-display/config_gui.py:774
 msgid "Tributes such as \"AWAAAAAY!\" and \"morô?\"."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:784
+#: usr/share/big-screen-monitor-display/config_gui.py:775
 msgid "Speech balloons"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:787
+#: usr/share/big-screen-monitor-display/config_gui.py:778
 msgid "Sound"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:787
+#: usr/share/big-screen-monitor-display/config_gui.py:778
 msgid "Played by this computer: the display has no speaker. Off by default."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:788
+#: usr/share/big-screen-monitor-display/config_gui.py:779
 msgid "Retro sound effects"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:789
+#: usr/share/big-screen-monitor-display/config_gui.py:780
 #: usr/share/big-screen-monitor-display/media_player_page.py:254
 msgid "Volume"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:790
+#: usr/share/big-screen-monitor-display/config_gui.py:781
 msgid "Speech sounds"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:794
+#: usr/share/big-screen-monitor-display/config_gui.py:785
 msgid "Telemetry overlay"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:794
+#: usr/share/big-screen-monitor-display/config_gui.py:785
 msgid "Clock, CPU, RAM, disk and GPU over the scene."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:795
+#: usr/share/big-screen-monitor-display/config_gui.py:786
 msgid "Show overlay"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:796
+#: usr/share/big-screen-monitor-display/config_gui.py:787
 msgid "Size"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:796
+#: usr/share/big-screen-monitor-display/config_gui.py:787
 msgid "Expanded"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:796
+#: usr/share/big-screen-monitor-display/config_gui.py:787
 #: usr/share/big-screen-monitor-display/media_player_page.py:192
 msgid "Compact"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:797
+#: usr/share/big-screen-monitor-display/config_gui.py:788
 #: usr/share/big-screen-monitor-display/media_player_page.py:277
 #: usr/share/big-screen-monitor-display/media_player_page.py:374
 msgid "Position"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:798
+#: usr/share/big-screen-monitor-display/config_gui.py:789
 #: usr/share/big-screen-monitor-display/kojiro_page.py:44
 msgid "Top left"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:798
+#: usr/share/big-screen-monitor-display/config_gui.py:789
 #: usr/share/big-screen-monitor-display/kojiro_page.py:45
 msgid "Top right"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:799
+#: usr/share/big-screen-monitor-display/config_gui.py:790
 #: usr/share/big-screen-monitor-display/kojiro_page.py:46
 msgid "Bottom left"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:799
+#: usr/share/big-screen-monitor-display/config_gui.py:790
 #: usr/share/big-screen-monitor-display/kojiro_page.py:47
 msgid "Bottom right"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:800
+#: usr/share/big-screen-monitor-display/config_gui.py:791
 msgid "Background opacity"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:801
+#: usr/share/big-screen-monitor-display/config_gui.py:792
 msgid "Shrink during stories"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:802
+#: usr/share/big-screen-monitor-display/config_gui.py:793
 msgid "The overlay becomes compact while something important happens."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:803
+#: usr/share/big-screen-monitor-display/config_gui.py:794
 msgid "Visible information"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:843
+#: usr/share/big-screen-monitor-display/config_gui.py:834
 msgid "Profile for all displays"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:844
+#: usr/share/big-screen-monitor-display/config_gui.py:835
 msgid ""
 "How often the displays are redrawn and the hardware is read. These are "
 "limits set by the profile, not measurements; what the service measures is "
 "shown below. A display can use its own profile in My Displays."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:847
+#: usr/share/big-screen-monitor-display/config_gui.py:838
 msgid "Measured now"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:847
+#: usr/share/big-screen-monitor-display/config_gui.py:838
 msgid "Reported by the running service."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:849
+#: usr/share/big-screen-monitor-display/config_gui.py:840
 msgid "Service CPU"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:849
+#: usr/share/big-screen-monitor-display/config_gui.py:840
 msgid "Service memory"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:849
+#: usr/share/big-screen-monitor-display/config_gui.py:840
 msgid "Frames per second"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:850
+#: usr/share/big-screen-monitor-display/config_gui.py:841
 msgid "Transfer time"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:850
+#: usr/share/big-screen-monitor-display/config_gui.py:841
 msgid "Data sent"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:850
+#: usr/share/big-screen-monitor-display/config_gui.py:841
 msgid "Frames skipped"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:862
+#: usr/share/big-screen-monitor-display/config_gui.py:853
 msgid "Current state"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:864
+#: usr/share/big-screen-monitor-display/config_gui.py:855
 msgid "Service"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:864
+#: usr/share/big-screen-monitor-display/config_gui.py:855
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:85
 #: usr/share/big-screen-monitor-display/gui/deepcool_page.py:216
 msgid "Display"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:865
+#: usr/share/big-screen-monitor-display/config_gui.py:856
 msgid "Last confirmed transfer"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:865
+#: usr/share/big-screen-monitor-display/config_gui.py:856
 msgid "Automatic recoveries"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:866
+#: usr/share/big-screen-monitor-display/config_gui.py:857
 msgid "Pipeline"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:872
+#: usr/share/big-screen-monitor-display/config_gui.py:863
 msgid "Tools"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:874
+#: usr/share/big-screen-monitor-display/config_gui.py:865
 msgid "Recover the display now"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:874
+#: usr/share/big-screen-monitor-display/config_gui.py:865
 msgid "Reconnects and redraws without restarting the service."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:875
+#: usr/share/big-screen-monitor-display/config_gui.py:866
 msgid "Recovery requested."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:876
+#: usr/share/big-screen-monitor-display/config_gui.py:867
 msgid "Restart the service"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:876
+#: usr/share/big-screen-monitor-display/config_gui.py:867
 msgid "Use if the display stays frozen."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:877
+#: usr/share/big-screen-monitor-display/config_gui.py:868
 msgid "Service restarted."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:878
+#: usr/share/big-screen-monitor-display/config_gui.py:869
 #: usr/share/big-screen-monitor-display/config_gui.py:1354
 msgid "Export diagnostics"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:878
+#: usr/share/big-screen-monitor-display/config_gui.py:869
 msgid "Saves a report to share when asking for help."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:880
+#: usr/share/big-screen-monitor-display/config_gui.py:871
 msgid "Report a problem"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:880
+#: usr/share/big-screen-monitor-display/config_gui.py:871
 msgid ""
 "Copies the diagnostic report and opens the issue form. Review it before "
 "posting."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:889
+#: usr/share/big-screen-monitor-display/config_gui.py:880
 msgid "Diagnosis"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:895
+#: usr/share/big-screen-monitor-display/config_gui.py:886
 msgid "Recent events"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:897
+#: usr/share/big-screen-monitor-display/config_gui.py:888
 #: usr/share/big-screen-monitor-display/config_gui.py:1245
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:117
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:231
@@ -2918,37 +2918,52 @@ msgstr ""
 msgid "Diagnose"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:897
+#: usr/share/big-screen-monitor-display/config_gui.py:888
 msgid "Check service, permissions, displays and settings"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:957
+#: usr/share/big-screen-monitor-display/config_gui.py:948
 #, python-brace-format
 msgid "Unsaved changes ({count})"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:958
+#: usr/share/big-screen-monitor-display/config_gui.py:949
 msgid "Applying…"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:985
-#, python-brace-format
+#: usr/share/big-screen-monitor-display/config_gui.py:976
 msgid ""
-"The settings file could not be read, so changes cannot be saved: {error}"
+"This account may not read the settings file, so changes cannot be saved. "
+"Repair Permissions allows it again."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:989
+#: usr/share/big-screen-monitor-display/config_gui.py:978
+msgid "Repair Permissions"
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/config_gui.py:980
+#, python-brace-format
+msgid ""
+"The settings file could not be read, so changes cannot be saved: {error}. "
+"The window keeps trying. If this message stays, check the disk."
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/config_gui.py:985
 msgid ""
 "The settings file is damaged and could not be read, so the options show the "
 "default values. The damaged file is kept."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:991
+#: usr/share/big-screen-monitor-display/config_gui.py:987
 msgid "Restore the Last Good Copy"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/config_gui.py:992
+#: usr/share/big-screen-monitor-display/config_gui.py:988
 msgid "Use the Default Values"
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/config_gui.py:1008
+msgid "Permissions repaired."
 msgstr ""
 
 #: usr/share/big-screen-monitor-display/config_gui.py:1034
@@ -7864,27 +7879,36 @@ msgstr ""
 msgid "Attention needed on a display"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:202
+#: usr/share/big-screen-monitor-display/traykit/base.py:193
+msgid "The settings file could not be read"
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/traykit/base.py:194
+msgid ""
+"Changes cannot be saved. The configuration window shows how to repair it."
+msgstr ""
+
+#: usr/share/big-screen-monitor-display/traykit/base.py:230
 msgid "Could not save the settings"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:268
+#: usr/share/big-screen-monitor-display/traykit/base.py:296
 msgid "Service restarted"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:268
+#: usr/share/big-screen-monitor-display/traykit/base.py:296
 msgid "The displays reconnect in a few seconds."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:270
+#: usr/share/big-screen-monitor-display/traykit/base.py:298
 msgid "Could not restart the service"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:279
+#: usr/share/big-screen-monitor-display/traykit/base.py:307
 msgid "Could not reconnect"
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:290
+#: usr/share/big-screen-monitor-display/traykit/base.py:318
 msgid "Could not change the session start"
 msgstr ""
 

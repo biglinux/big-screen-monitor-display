@@ -174,6 +174,8 @@ def test_damaged_file_is_replaced_by_what_the_window_shows(tmp_path):
     assert (repaired["theme"], repaired["brightness"], repaired["std_scheme"]) == ("planet", 30, "nord")
     path.write_text("{again")
     assert settings.update({"std_scheme": "nord"}, str(path), over_damage=shown)[0] == shown
+    path.unlink()                                            # deleted while the window showed the damage
+    assert settings.update({}, str(path), over_damage=dict(shown, theme="gkrellm"))[0]["theme"] == "gkrellm"
 
 
 @pytest.mark.parametrize("extra", ['"x": ' + "[" * 1000 + "]" * 1000, '"x": "\\ud800"', '"x": 1e999'])
@@ -239,6 +241,29 @@ def test_store_reads_again_after_a_permission_change(tmp_path, monkeypatch):
     assert store.refresh() == set() and not store.problems
 
 
+def test_store_tries_again_after_a_passing_error(tmp_path, monkeypatch):
+    path = tmp_path / "s.json"
+    settings.save({"brightness": 30}, str(path))
+    failing = True
+    real_open = open
+
+    def failing_open(file, *args, **kwargs):
+        if failing:
+            raise OSError(errno.EIO, "refused", file)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(settings, "open", failing_open, raising=False)
+    store = settings.SettingsStore(str(path))
+    assert store.refresh() == set() and store.problems
+    failing = False                                              # with no change to the file
+    assert store.refresh() == {"brightness"} and store.get()["brightness"] == 30 and not store.problems
+    failing = True
+    settings.atomic_write_json(str(path), {"brightness": 60})
+    assert store.refresh() == set() and store.get()["brightness"] == 30
+    failing = False
+    assert store.refresh() == {"brightness"} and store.get()["brightness"] == 60
+
+
 def test_only_the_settings_wait_for_the_disk(tmp_path, monkeypatch):
     synced = []
     monkeypatch.setattr(settings.os, "fsync", synced.append)
@@ -301,8 +326,14 @@ def old_home(tmp_path, monkeypatch):
             raise KeyError(name)
         return types.SimpleNamespace(gr_gid=998 if name == "wheel" else 27, gr_mem=groups.get(name, []))
 
+    account.listed = []
+
+    def getpwall():
+        account.listed.append(1)
+        return [entry for entry in accounts if entry.pw_name != "remote"]      # a directory server lists nobody
+
     monkeypatch.setattr(settings, "pwd", types.SimpleNamespace(
-        getpwall=lambda: accounts, getpwnam=lambda name: find(lambda entry: entry.pw_name == name),
+        getpwall=getpwall, getpwnam=lambda name: find(lambda entry: entry.pw_name == name),
         getpwuid=lambda uid: find(lambda entry: entry.pw_name == {0: "root", 4242: "me"}.get(uid))))
     monkeypatch.setattr(settings, "grp", types.SimpleNamespace(getgrnam=getgrnam))
     monkeypatch.delenv("PKEXEC_UID", raising=False)
@@ -325,6 +356,13 @@ def test_migrate_prefers_who_asked_then_root_then_administrators(old_home, tmp_p
             os.unlink(target)
             os.unlink(expected)
     assert not os.path.exists(target)
+
+
+def test_migrate_finds_an_administrator_nobody_lists(old_home, tmp_path):
+    remote = old_home("remote", '{"theme": "planet"}', group="wheel")
+    old_home("ana", group="wheel")
+    assert settings.migrate_legacy(str(tmp_path / "etc" / "settings.json")) == str(remote)
+    assert len(old_home.listed) == 1
 
 
 def test_migrate_never_overwrites(old_home, tmp_path):

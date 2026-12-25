@@ -36,7 +36,7 @@ funcionando com a AX206.
 | `apply-settings` | JSON pela entrada padrão (≤ 8 MiB), validado pelo esquema, gravado atomicamente. Com o membro `changes`, só essa parte é mesclada ao arquivo, sob trava; com `over_damage` também, o resto substitui um arquivo danificado; sem `changes`, o arquivo todo é substituído |
 | `service start\|stop\|restart\|enable\|disable` | `systemctl` só para `big-screen-monitor-display.service` (`enable` usa `--now`) |
 | `recover` | `systemctl kill --signal=SIGUSR1 --kill-whom=main` |
-| `migrate` | importa uma única vez o arquivo da série 3.x (ver abaixo) e devolve o modo 0755 ao diretório das configurações |
+| `migrate` | importa uma única vez o arquivo da série 3.x (ver abaixo) e devolve os modos 0755 ao diretório das configurações e 0644 ao arquivo (nunca através de um link) |
 | `display-command` | JSON validado (≤ 4 KiB; ações `identify`, `pattern`, `clear_pattern`, `reconnect`) gravado no spool do serviço em execução; recusa link simbólico, cria com `O_EXCL\|O_NOFOLLOW` e só então dá o nome definitivo |
 
 Nenhum argumento chega a um shell; o interpretador roda com `python3 -I`;

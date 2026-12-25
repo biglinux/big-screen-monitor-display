@@ -526,14 +526,36 @@ def run_unreadable(window):
     os.chmod(path, 0)
     check("banner_shown", until(window.damage_banner.get_revealed))
     check("banner_title", window.damage_banner.get_title())
-    check("banner_button", window.damage_banner.get_button_label() or "")
+    check("banner_button", window.damage_banner.get_button_label())
     check("values_kept", (window.values["theme"], window.values["std_scheme"]))
     check("apply_closed", not window.apply_button.get_sensitive() and not window._apply())
-    os.chmod(path, 0o644)
+    asked = []
+
+    def run_helper(args):
+        asked.append(args)
+        os.chmod(path, 0o644)
+        return True, ""
+
+    config_gui.run_helper = run_helper
+    window.damage_banner.emit("button-clicked")
+    check("banner_gone", until(lambda: not window.damage_banner.get_revealed()))
+    check("helper_asked", asked)
     check("file_untouched", settings.read_file(path)[0]["theme"] == "planet"
           and not os.path.exists(path + ".damaged"))
-    check("banner_gone", until(lambda: not window.damage_banner.get_revealed()))
     check("apply_open", window.apply_button.get_sensitive())
+
+    def failing_open(file, *args, **kwargs):
+        if file == path:
+            raise OSError(errno.EIO, "disk error", path)
+        return open(file, *args, **kwargs)
+
+    settings.open = failing_open
+    settings.atomic_write_json(path, settings.defaults())
+    check("disk_error_shown", until(window.damage_banner.get_revealed))
+    check("disk_error_button", window.damage_banner.get_button_label() or "")
+    os.unlink(path)
+    settings.open = open
+    check("missing_file_opens_apply", until(window.apply_button.get_sensitive))
     window.close()
 
 

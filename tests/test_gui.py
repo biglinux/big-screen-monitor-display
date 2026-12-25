@@ -181,9 +181,11 @@ def test_damaged_settings_offer_the_good_copy(tmp_path):
 @needs_gui
 def test_unreadable_settings_are_not_replaced(tmp_path):
     checks = drive(tmp_path, "unreadable", [simulated("simulated", (480, 320))])
-    for name in ("banner_shown", "apply_closed", "file_untouched", "banner_gone", "apply_open"):
+    for name in ("banner_shown", "apply_closed", "file_untouched", "banner_gone", "apply_open", "disk_error_shown",
+                 "missing_file_opens_apply"):
         assert checks[name] is True, name
-    assert "refused by the test" in checks["banner_title"] and checks["banner_button"] == ""
+    assert "Repair Permissions" in checks["banner_title"] and checks["banner_button"] == "Repair Permissions"
+    assert checks["helper_asked"] == [["migrate"]] and checks["disk_error_button"] == ""
     assert checks["values_kept"] == ["planet", "nord"]
 
 

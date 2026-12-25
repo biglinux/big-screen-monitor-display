@@ -514,6 +514,19 @@ def _validate_displays(value, problems):
     return result
 
 
+# What to remember instead of ``file_stamp`` so that the next check reads the file again.
+READ_AGAIN = object()
+
+
+def file_stamp(path):
+    """Changes whenever the file is replaced, edited or gets another mode; None without a file."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_ctime_ns, info.st_size, info.st_ino
+
+
 def read_file(path):
     """Read and validate a settings file. Missing file -> defaults."""
     settings, problems, _error = read_file_checked(path)
@@ -615,15 +628,16 @@ def save(settings, path=None):
 
 
 def update(changed, path=None, over_damage=None):
-    """Merge ``changes()`` into the file as it is now. A damaged file is replaced by
-    ``over_damage`` as it is, else by the last good copy (else the defaults) with the
-    change applied. Raises OSError, with nothing replaced, when it cannot be read."""
+    """Merge ``changes()`` into the file as it is now. A damaged or missing file is
+    replaced by ``over_damage`` as it is; without it, a damaged one is replaced by the last
+    good copy (else the defaults) with the change applied. Raises OSError, with nothing
+    replaced, when it cannot be read."""
     path = path or config_path()
     with _write_lock(path):
         current, _problems, error = read_file_checked(path)
         if isinstance(error, OSError):
             raise error
-        if error and over_damage is not None:
+        if over_damage is not None and (error or not os.path.exists(path)):
             return _write(over_damage, path)
         if error:
             current = read_backup(path) or current
@@ -713,12 +727,15 @@ def _import_accounts():
     for uid in (os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID"), 0):
         with contextlib.suppress(KeyError, OverflowError, TypeError, ValueError):
             accounts.append(pwd.getpwuid(int(uid)))
-    administrators = []
-    for name in ADMINISTRATOR_GROUPS:
+    administrators, group_ids = [], set()
+    for group_name in ADMINISTRATOR_GROUPS:
         with contextlib.suppress(KeyError):
-            group = grp.getgrnam(name)
-            administrators += [account for account in pwd.getpwall()
-                               if account.pw_name in group.gr_mem or account.pw_gid == group.gr_gid]
+            group = grp.getgrnam(group_name)
+            group_ids.add(group.gr_gid)
+            for name in group.gr_mem:            # getpwall() may leave out a directory server's accounts
+                with contextlib.suppress(KeyError):
+                    administrators.append(pwd.getpwnam(name))
+    administrators += [account for account in pwd.getpwall() if account.pw_gid in group_ids]
 
     def modified(account):
         try:
@@ -768,24 +785,20 @@ class SettingsStore:
         self.path = path or config_path()
         self._lock = threading.Lock()
         self._signature = None
+        self._loaded = False           # valid settings were read at least once
         self.problems = []
         self._settings = defaults()
         self.refresh(force=True)
 
-    def _stat_signature(self):
-        try:
-            info = os.stat(self.path)
-            return (info.st_ctime_ns, info.st_size, info.st_ino)      # ctime: a new mode counts too
-        except OSError:
-            return None
-
     def refresh(self, force=False):
         """Reload when the file changed. Returns the set of changed keys."""
-        signature = self._stat_signature()
+        signature = file_stamp(self.path)
         if not force and signature == self._signature:
             return set()
         settings, problems, error = read_file_checked(self.path)
-        if error is not None and self._signature is not None:
+        if isinstance(error, OSError):
+            signature = READ_AGAIN
+        if error is not None and self._loaded:
             # A damaged or unreadable file (edited by hand, disk full...) must not wipe
             # the running configuration: keep the last valid settings.
             with self._lock:
@@ -795,6 +808,7 @@ class SettingsStore:
         with self._lock:
             old = self._settings
             self._settings = settings
+            self._loaded = error is None
             self._signature = signature
             self.problems = problems
         return {key for key in settings if old.get(key) != settings[key]} if not force else set(settings)

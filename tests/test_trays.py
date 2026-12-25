@@ -512,11 +512,11 @@ def test_rapid_changes_never_lose_the_newest_value(qt_env, monkeypatch):
     real = base.control.save_changes
     calls = []
 
-    def slow_first(before, after, helper=None):
+    def slow_first(before, after, helper=None, over_damage=False):
         calls.append(after)
         if len(calls) == 1:
             time.sleep(0.4)
-        return real(before, after, helper)
+        return real(before, after, helper, over_damage)
 
     monkeypatch.setattr(base.control, "save_changes", slow_first)
     tray.set_mode("usage")
@@ -537,10 +537,10 @@ def test_tray_keeps_what_another_program_saved(qt_env, monkeypatch):
     tray = make(qt_env, DeepCoolTray)
     real = base.control.save_changes
 
-    def window_saves_first(before, after, helper=None):
+    def window_saves_first(before, after, helper=None, over_damage=False):
         settings.update({"brightness": 25, "displays": {"usb-1-3": {"name": "Cooler"}}},
                         str(qt_env.path / "settings.json"))
-        return real(before, after, helper)
+        return real(before, after, helper, over_damage)
 
     monkeypatch.setattr(base.control, "save_changes", window_saves_first)
     tray.set_unit("f")
@@ -561,12 +561,76 @@ def test_failed_save_shows_the_saved_value_again(qt_env, monkeypatch):
     seen = []
     tray.notify = lambda title, message, error=False: seen.append((title, message))
     monkeypatch.setattr(base.control, "save_changes",
-                        lambda before, after, helper=None: (False, "[Errno 2] No such file or directory: 'pkexec'"))
+                        lambda *_args, **_options: (False, "[Errno 2] No such file or directory: 'pkexec'"))
     tray.choose_theme("planet")
     assert tray.window.cards["planet"].isChecked()          # optimistic while saving
     qt_env.wait(tray)
     assert tray.window.cards["gkrellm"].isChecked() and not tray.window.cards["planet"].isChecked()
     assert seen and seen[0][0] == "Could not save the settings"
+
+
+def tray_classes():
+    pytest.importorskip("traykit.qt")
+    from deepcooltray.app import DeepCoolTray
+    from screentray.app import ScreenTray
+    return ScreenTray, DeepCoolTray
+
+
+def test_unreadable_settings_are_not_taken_for_saved_ones(qt_env, monkeypatch):
+    path = qt_env.path / "settings.json"
+    real_open = open
+
+    def open_as_the_person(file, *args, **kwargs):       # the tests may run as root, which opens any file
+        if file == str(path) and not os.stat(path).st_mode & 0o777:
+            raise PermissionError(13, "refused by the test", file)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(settings, "open", open_as_the_person, raising=False)
+    qt_env.status([SCREEN, cooler()])
+    for tray_class in tray_classes():
+        qt_env.settings(theme="planet", brightness=25)
+        path.chmod(0)
+        tray = make(qt_env, tray_class)
+        seen = []
+        tray.notify = lambda title, message, error=False, seen=seen: seen.append((title, error))
+        tray.poll()
+        tray.poll()
+        assert seen == [("The settings file could not be read", True)]       # said once, not at every check
+        answers = []
+        tray.save(dict(tray.values, theme="standard"), lambda ok, message, answers=answers: answers.append(ok))
+        qt_env.wait(tray)
+        assert answers == [False] and len(seen) == 2
+        path.chmod(0o644)
+        assert qt_env.saved()["theme"] == "planet"
+        tray.poll()
+        assert (tray.values["theme"], tray.values["brightness"]) == ("planet", 25)
+        tray.save(dict(tray.values, theme="standard"))
+        qt_env.wait(tray)
+        assert (qt_env.saved()["theme"], qt_env.saved()["brightness"]) == ("standard", 25)
+        path.chmod(0)
+        tray.poll()
+        assert tray.values["brightness"] == 25                    # what was read before stays
+        path.chmod(0o644)
+
+
+@pytest.mark.parametrize("good_copy", [True, False])
+def test_choice_over_a_damaged_file_is_written_as_shown(qt_env, good_copy):
+    path = qt_env.path / "settings.json"
+    backup = qt_env.path / "settings.json.bak"
+    qt_env.status([SCREEN, cooler()])
+    for tray_class in tray_classes():
+        backup.unlink(missing_ok=True)
+        if good_copy:
+            qt_env.settings(theme="planet", brightness=25)
+            qt_env.settings(theme="planet", brightness=25)
+        path.write_text("{damaged")
+        tray = make(qt_env, tray_class)
+        assert tray.values["theme"] == ("planet" if good_copy else "standard")
+        tray.save(dict(tray.values, theme="standard"))
+        shown = tray.values
+        qt_env.wait(tray)
+        assert qt_env.saved()["theme"] == "standard"
+        assert settings.read_file(str(path))[0] == shown == tray.values
 
 
 @pytest.mark.parametrize("width", [360, 500, 800])

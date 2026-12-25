@@ -8,7 +8,8 @@ Only these fixed verbs exist - no argument is ever passed to a shell:
                                    with "over_damage" too, the rest replaces a damaged file
     bsm-helper service VERB        VERB in start|stop|restart|enable|disable
     bsm-helper recover             ask the running service to reconnect (SIGUSR1)
-    bsm-helper migrate             import the 3.x per-user settings once
+    bsm-helper migrate             import the 3.x per-user settings once, and make the
+                                   settings readable to every account again
     bsm-helper display-command     validated JSON on stdin -> command spool of the
                                    running service (test pattern, identify, reconnect)
     bsm-helper import-wallpaper    PNG on stdin (already normalised by the window, as the
@@ -109,6 +110,8 @@ def main(argv):
             else:
                 clean, problems = settings.update(changed, settings.SYSTEM_CONFIG,
                                                   over_damage=data if data.get("over_damage") is True else None)
+        except RecursionError:
+            fail("invalid JSON: nested too deep")
         except OSError as error:
             fail(str(error))
         log(f"settings written ({len(clean)} keys, {len(problems)} corrected)")
@@ -167,6 +170,8 @@ def main(argv):
             for path in (directory, os.path.join(directory, "wallpapers")):
                 if os.path.isdir(path):
                     os.chmod(path, 0o755)      # closed when an earlier version ran under a private umask
+            if os.path.isfile(settings.SYSTEM_CONFIG) and not os.path.islink(settings.SYSTEM_CONFIG):
+                os.chmod(settings.SYSTEM_CONFIG, 0o644)
             source = settings.migrate_legacy(settings.SYSTEM_CONFIG)
         except OSError as error:
             fail(str(error))

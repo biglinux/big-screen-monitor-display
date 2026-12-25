@@ -94,15 +94,6 @@ def save_changes(before, after, over_damage=False):
     return control.save_changes(before, after, helper=HELPER, over_damage=over_damage)
 
 
-def settings_stamp():
-    """Changes whenever the settings file is replaced or its permissions change."""
-    try:
-        info = os.stat(settings.config_path())
-    except OSError:
-        return None
-    return info.st_ctime_ns, info.st_size, info.st_ino
-
-
 def play_success_sound():
     for command in (["canberra-gtk-play", "-i", "complete"], ["canberra-gtk-play", "-i", "message"]):
         try:
@@ -973,17 +964,22 @@ class ConfigWindow(Adw.ApplicationWindow):
         return PREVIEW_SIZES.get(self.values.get("size"), (480, 320))
 
     def _read_saved(self):
-        stamp = settings_stamp()
+        stamp = settings.file_stamp(settings.config_path())
         saved, _problems, error = settings.read_file_checked(settings.config_path())
         self._unreadable = error if isinstance(error, OSError) else None
         self._damaged = error is not None and self._unreadable is None
-        self._saved_stamp = None if self._unreadable else stamp      # unreadable: tried again at each check
+        self._saved_stamp = settings.READ_AGAIN if self._unreadable else stamp
         if self.saved is None or self._unreadable is None:
             self.saved = saved
         self._good_copy = settings.read_backup() if self._damaged else None
-        if self._unreadable:
+        if isinstance(self._unreadable, PermissionError):
+            self.damage_banner.set_title(_("This account may not read the settings file, so changes cannot be "
+                                           "saved. Repair Permissions allows it again."))
+            self.damage_banner.set_button_label(_("Repair Permissions"))
+        elif self._unreadable:
             self.damage_banner.set_title(_("The settings file could not be read, so changes cannot be saved: "
-                                           "{error}").format(error=self._unreadable.strerror))
+                                           "{error}. The window keeps trying. If this message stays, check the "
+                                           "disk.").format(error=self._unreadable.strerror))
             self.damage_banner.set_button_label(None)
         elif self._damaged:
             self.damage_banner.set_title(_("The settings file is damaged and could not be read, so the "
@@ -1006,7 +1002,11 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._refresh_dirty()
 
     def _repair(self):
-        """Replace the damaged file with the last good copy (else the defaults)."""
+        """Replace the damaged file with the last good copy (else the defaults), or
+        make an unreadable one readable."""
+        if self._unreadable:
+            self._helper_action(["migrate"], _("Permissions repaired."))
+            return
         pending = settings.changes(self.saved, self.values)
         self.saved = self._good_copy or settings.defaults()
         self.values = settings.patched(self.saved, pending)
@@ -1167,7 +1167,7 @@ class ConfigWindow(Adw.ApplicationWindow):
     def _refresh_status(self):
         if self._closed:
             return False
-        if settings_stamp() != self._saved_stamp and not self.apply_spinner.get_visible():
+        if settings.file_stamp(settings.config_path()) != self._saved_stamp and not self.apply_spinner.get_visible():
             self._reread(self.saved)
         self.status = runtime.read_status()
         self.service_fresh = self._status_fresh()

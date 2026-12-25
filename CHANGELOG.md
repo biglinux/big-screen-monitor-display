@@ -12,7 +12,8 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Arquivo de configurações danificado:** a janela avisa e oferece a última
   cópia boa ou os valores padrão; o arquivo com defeito fica guardado como
   `settings.json.damaged`. Um arquivo que não pode ser aberto não é tratado como
-  danificado: a janela diz o motivo e nada é gravado por cima dele.
+  danificado: a janela e as bandejas avisam, nada é gravado por cima dele, e a
+  janela repara a permissão quando é ela que falta.
 - **Configurações da série 3.x:** a importação na instalação só lê o arquivo de
   quem a iniciou, do root ou de um administrador (grupos `wheel` e `sudo`), e só se
   for um arquivo comum daquela conta.
