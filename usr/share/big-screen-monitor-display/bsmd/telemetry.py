@@ -979,6 +979,9 @@ class Collector:
             with STATS_LOCK:
                 _push(gpu["usage_history"], 0.0)
                 _push(gpu["mem_history"], 0.0)
+                if index == SYSTEM_STATS.get("active_gpu_idx", 0):
+                    _push(GPU_USAGE_HISTORY, 0.0)
+                    _push(GPU_MEM_HISTORY, 0.0)
             return
         if gpu.get("vendor") == "nvidia" and self._sample_nvidia(gpu):
             gpu["nvml"] = True

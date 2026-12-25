@@ -1325,12 +1325,18 @@ class Runtime:
                 return
             if not ready:
                 return
-            if discovery.usb_changed(self._udev):
+            try:
+                if not discovery.usb_changed(self._udev):
+                    continue
                 # One plug is a burst of events (device, interfaces, ports): scan after it.
                 self.stop_event.wait(0.2)
                 discovery.usb_changed(self._udev)
-                self._last_discovery = -1e9
-                return
+            except OSError as error:
+                log.warning("udev announcements ended (%s): scanning every %.0f s", error, self.DISCOVERY_EVERY)
+                self._udev.close()
+                self._udev = None
+            self._last_discovery = -1e9
+            return
 
     def stop(self):
         self.stop_event.set()

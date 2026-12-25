@@ -1,5 +1,6 @@
 """Multi-display runtime: independent sessions, hot-plug discovery, spool commands."""
 
+import errno
 import json
 import os
 import socket
@@ -224,6 +225,45 @@ def test_udev_event_starts_a_scan(make, fake_panels, monkeypatch):
     udev.send(b"libudev\0ACTION=add\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0")
     assert wait_for(lambda: "usb-5-1.4.4" in app.sessions, timeout=2)
     udev.close()
+
+
+class BrokenEvents:
+    """A netlink socket always readable whose ``recv`` fails with each code in turn, then with the last one."""
+
+    def __init__(self, *codes):
+        self.codes, self.closed = list(codes), False
+        self.reader, self.writer = os.pipe()
+        os.write(self.writer, b"x")
+
+    def fileno(self):
+        return self.reader
+
+    def recv(self, _size):
+        code = self.codes.pop(0) if len(self.codes) > 1 else self.codes[0]
+        raise OSError(code, os.strerror(code))
+
+    def close(self):
+        self.closed = True
+        os.close(self.reader)
+        os.close(self.writer)
+
+
+def test_lost_udev_events_count_as_a_change():
+    events = BrokenEvents(errno.ENOBUFS, errno.EAGAIN)
+    assert discovery.usb_changed(events) is True
+    events.close()
+
+
+def test_broken_udev_socket_goes_back_to_sweeping(make, fake_panels, monkeypatch):
+    bus, events = FakeBus(), BrokenEvents(errno.EIO)
+    monkeypatch.setattr(discovery, "scan_usb", bus)
+    monkeypatch.setattr(discovery, "udev_events", lambda: events)
+    monkeypatch.setattr(FastRuntime, "DISCOVERY_FALLBACK", 60.0)
+    start, _config = make
+    app, _ = start()
+    assert wait_for(lambda: events.closed, timeout=4)
+    bus.devices.append(AX206_DEV)
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions, timeout=4)
 
 
 def test_nothing_is_sampled_without_a_display(make, fake_panels):

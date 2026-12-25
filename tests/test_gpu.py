@@ -149,8 +149,12 @@ def test_sleeping_card_is_left_asleep(tmp_path, monkeypatch):
     lib = FakeNVML()
     monkeypatch.setattr(nvidia, "_shared", nvidia.NVML(loader=lambda: lib))
     make_card(tmp_path, "card1", "10de", "0000:01:00.0", [("device/power/runtime_status", "suspended\n")])
+    monkeypatch.setitem(telemetry.SYSTEM_STATS, "active_gpu_idx", 0)
+    for history in ("GPU_USAGE_HISTORY", "GPU_MEM_HISTORY"):
+        monkeypatch.setattr(telemetry, history, [55.0] * 3)
     gpu = sample(telemetry.find_gpus(str(tmp_path / "card[0-9]"))[0])
     assert not lib.calls and not gpu["usage_known"]
+    assert telemetry.GPU_USAGE_HISTORY[-1] == telemetry.GPU_MEM_HISTORY[-1] == 0
     (tmp_path / "card1/device/power/runtime_status").write_text("active\n")
     assert sample(gpu)["percent"] == 87.0
 

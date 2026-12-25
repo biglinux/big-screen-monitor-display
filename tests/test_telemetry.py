@@ -1,5 +1,6 @@
 """Telemetry sampling checked against psutil on the running system."""
 
+import os
 import subprocess
 import sys
 
@@ -8,9 +9,12 @@ import psutil
 from bsmd import telemetry
 
 
-def test_process_list_matches_psutil():
-    name = "a-rather-long-process-name"
-    busy = subprocess.Popen(["bash", "-c", f"exec -a {name} {sys.executable} -c 'while True: pass'"])
+def test_process_list_matches_psutil(tmp_path, monkeypatch):
+    # A name only this run uses, and no cut at the busiest: other suites may be keeping the machine busy.
+    program = tmp_path / f"bsm-{os.getpid()}"
+    program.symlink_to(sys.executable)
+    monkeypatch.setattr(telemetry.heapq, "nlargest", lambda _n, items, key: sorted(items, key=key, reverse=True))
+    busy = subprocess.Popen([str(program), "-c", "while True: pass"])
     try:
         collector = telemetry.Collector()
         process = psutil.Process(busy.pid)
@@ -23,9 +27,7 @@ def test_process_list_matches_psutil():
         expected, memory = process.cpu_percent(None), process.memory_percent()
         collector._sample_processes()
         procs = telemetry.SYSTEM_STATS["procs"]
-        # The busiest entry of the same size is the child: its name comes from comm (python3...).
-        entry = min(procs, key=lambda p: abs(p["memory_percent"] - memory))
-        assert entry["name"] == process.name()
+        (entry,) = [p for p in procs if p["name"] == program.name]
         assert abs(entry["cpu_percent"] - expected) <= 0.15 * expected + 2
         assert abs(entry["memory_percent"] - memory) <= 0.1 * memory
     finally:

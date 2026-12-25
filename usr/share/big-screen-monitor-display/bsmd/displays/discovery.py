@@ -9,6 +9,7 @@ share serial numbers, and rev. C panels change VID/PID when they wake up,
 but the physical port stays the same.
 """
 
+import errno
 import glob
 import os
 import socket
@@ -146,15 +147,18 @@ def udev_events():
 
 
 def usb_changed(events):
-    """Empty the socket; True when a device discovery looks at came, went or changed."""
+    """Empty the socket; True when a device discovery looks at came, went or changed.
+    Raises OSError when the socket no longer works."""
     changed = False
     while True:
         try:
             data = events.recv(65536)
         except BlockingIOError:
             return changed
-        except OSError:                 # ENOBUFS: some events were lost
-            changed = True
+        except OSError as error:
+            if error.errno != errno.ENOBUFS:
+                raise
+            changed = True              # events were lost: one may have been of interest
             continue
         changed = changed or any(mark in data for mark in WATCHED)
 

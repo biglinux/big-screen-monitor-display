@@ -510,7 +510,7 @@ O diagrama mostra como o serviço se organiza por dentro: uma coleta de dados ú
 
 ```mermaid
 flowchart LR
-    U["Descoberta<br/>sysfs a cada 2 s"] --> H
+    U["Descoberta<br/>aviso do udev, varredura a cada 10 s"] --> H
     T["Coleta<br/>telemetria 0,5–2 s (perfil)"] --> S[("SYSTEM_STATS<br/>compartilhado")]
     S --> R1["Sessão A: tema"] --> X1["Transporte A"] --> D1(["AX206"])
     S --> R2["Sessão B: tema"] --> X2["Transporte B"] --> D2(["WeAct 0,96 pol."])
