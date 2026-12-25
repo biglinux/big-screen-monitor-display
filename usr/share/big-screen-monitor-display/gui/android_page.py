@@ -336,8 +336,12 @@ class PairDialog:
         self.secret = bsdp.b64e(secrets.token_bytes(18))
         self.expires = time.monotonic() + PAIR_SECONDS
         self.group.page.command({"action": "android_pair_open", "display": "*", "ticket": self.ticket,
-                                 "secret": self.secret, "seconds": PAIR_SECONDS}, quiet=True)
+                                 "secret": self.secret, "seconds": PAIR_SECONDS}, done=self._told)
         self.update((self.window.status or {}).get("android"))
+
+    def _told(self, ok, message):
+        if not ok:
+            self.window._error(_("The display did not receive the command"), message)
 
     def update(self, status):
         status = status or {}
@@ -392,18 +396,18 @@ class PairDialog:
         if self._timer is not None:
             GLib.source_remove(self._timer)
             self._timer = None
-        self.group.page.command({"action": "android_pair_close", "display": "*"}, quiet=True)
+        self.group.page.command({"action": "android_pair_close", "display": "*"}, done=self._told)
         self.group.dialog = None
 
 
 def detail_rows(page, group, display_id, own):
     """Rows of an Android display's own page."""
     group.add(page._combo(_("Picture quality"), [(k, _(v)) for k, v in QUALITY], own.get("android_quality", "auto"),
-                          lambda value: page._set(display_id, "android_quality", None if value == "auto" else value),
+                          lambda value: page.edit(display_id, "android_quality", None if value == "auto" else value),
                           _("Charts and text are always sent without loss; this affects photos and wallpapers.")))
     group.add(page._combo(_("Drawing size"), [(k, _(v)) for k, v in RESOLUTION],
                           own.get("android_resolution", "auto"),
-                          lambda value: page._set(display_id, "android_resolution",
+                          lambda value: page.edit(display_id, "android_resolution",
                                                   None if value == "auto" else value),
                           _("Themes are drawn at this size and scaled to the screen: smaller is lighter for the "
                             "computer and the network.")))
@@ -419,7 +423,7 @@ def detail_rows(page, group, display_id, own):
             ("touch_media", _("Media controls on the touchscreen"),
              _("Big Media Player: play, pause, next and volume on the phone (only what the player offers)."), True)):
         row = Adw.SwitchRow(title=title, subtitle=subtitle, active=own.get(key, default))
-        row.connect("notify::active", lambda r, _p, k=key, d=default: page._set(
+        row.connect("notify::active", lambda r, _p, k=key, d=default: page.edit(
             display_id, k, None if r.get_active() == d else r.get_active()))
         group.add(row)
     remove = Adw.ActionRow(title=_("Remove pairing"), subtitle=_("The phone has to be added again"),

@@ -9,6 +9,7 @@ GSettings and private XDG directories. Never touches the desktop or /etc.
 
 import copy
 import errno
+import gc
 import json
 import os
 import sys
@@ -22,7 +23,7 @@ import config_gui  # noqa: E402
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from bsmd import settings  # noqa: E402
-from bsmd.displays import discovery  # noqa: E402
+from bsmd.displays import discovery, registry  # noqa: E402
 
 # The displays come from the fake status only: whatever is plugged into the
 # machine running the tests must not appear (an unidentified USB device made
@@ -85,6 +86,16 @@ def saved_value(key):
         return json.load(handle).get(key)
 
 
+def report(change):
+    """The service reports ``change(status)`` next; waits until the window has read it."""
+    path = os.environ["BSM_STATUS"]
+    with open(path, encoding="utf-8") as handle:
+        status = json.load(handle)
+    change(status)
+    settings.atomic_write_json(path, status)
+    pump(2.5)
+
+
 def widgets(root):
     """Every widget below ``root``, in the order they are drawn."""
     child = root.get_first_child()
@@ -102,6 +113,12 @@ def row(root, title):
 def press(root, label):
     """Click the button called ``label`` below ``root``."""
     next(w for w in widgets(root) if isinstance(w, Gtk.Button) and w.get_label() == label).emit("clicked")
+
+
+def choose(combo, label):
+    """Pick ``label`` in a drop-down row."""
+    options = [combo.get_model().get_string(index) for index in range(combo.get_model().get_n_items())]
+    combo.set_selected(options.index(label))
 
 
 def choice(combo):
@@ -390,9 +407,13 @@ def run_deepcool(window):
     report = json.loads(detail.diagnostics_text()) if detail else {}
     check("cooler_diagnostics", report.get("family") == "deepcool_ak_pro" and "rows" in report)
     window._revert()
+    closed = page.weak_ref()
+    del page, detail
     displays.open_display("simulated")
     pump(0.6)
-    check("panel_detail_still_raster", getattr(displays.details.get("simulated"), "deepcool", None) is None)
+    gc.collect()
+    check("cooler_page_freed", closed() is None)
+    check("panel_detail_still_raster", displays.details["simulated"].deepcool is None)
     window.show_section("home")
     pump(0.5)
     dashboard = window.dashboard
@@ -614,6 +635,77 @@ def run_smartmonitor(window):
     processes.set_active(True)
     planet.set_selected(2)
     check("own_values", own())
+    window.close()
+
+
+def run_display_pages(window):
+    """The page of a display follows its model, its values and its presence, and leaves nothing behind."""
+    pump(1.0)
+    window.show_section("displays")
+    pump(1.0)
+    displays, nav = window.displays_page, window.sections["displays"]
+    displays.open_display("usb-1-2")
+    pump(0.5)
+    page = nav.get_visible_page()
+    choose(row(page, "Model / protocol"), registry.get("turing_rev_c").name)
+    pump(0.6)
+    page = nav.get_visible_page()
+    check("model_rows", [w.get_title() for w in widgets(page) if isinstance(w, Adw.ComboRow)].count("Panel size"))
+    check("model_keeps_focus", row(page, "Model / protocol").get_focus_child() is not None
+          or window.get_focus() is row(page, "Model / protocol"))
+
+    choose(row(page, "Theme"), "Planet")
+    choose(row(page, "Brightness"), "30%")
+    row(page, "Name").set_text("Desk")
+    check("edited", window.values["displays"]["usb-1-2"])
+    window._revert()
+    pump(0.6)
+    page = nav.get_visible_page()
+    check("discarded", (choice(row(page, "Theme")), choice(row(page, "Brightness")), row(page, "Name").get_text()))
+    window._set("brightness", 20)
+    pump(2.5)
+    check("default_named", "20%" in row(page, "Brightness").get_subtitle())
+    window._revert()
+
+    def opened(display_id):
+        window.show_section("home")
+        window.dashboard.selected = display_id
+        window.dashboard._open_display()
+        pump(0.5)
+        return nav.get_visible_page().get_title(), nav.get_navigation_stack().get_n_items()
+    check("opened_from_home", [opened("usb-1-3"), opened("usb-1-2"), opened("usb-1-3"), opened("usb-1-3")])
+    window.show_section("themes")
+    window.theme_gallery.open_theme("planet")
+    window.theme_gallery.open_theme("planet")
+    pump(0.5)
+    window.show_section("displays")
+
+    pages = []
+    for _ in range(6):
+        for display_id in ("usb-1-2", "usb-1-3"):
+            displays.open_display(display_id)
+            pages.append(nav.get_visible_page().weak_ref())
+            pump(0.3)
+    previews = len(window._previews)
+    nav.pop()
+    pump(0.6)
+    gc.collect()
+    pump(0.2)
+    check("closed_pages_freed", (sum(ref() is not None for ref in pages), previews - len(window._previews)))
+
+    window.displays_page._set("usb-1-2", "name", "Desk")
+    displays.open_display("usb-1-2")
+    pump(0.5)
+    page = nav.get_visible_page()
+    check("present", (row(page, "Reconnect").get_sensitive(), page.forget.get_visible()))
+    report(lambda status: status["displays"].pop(0))
+    texts = [w.get_label() for w in widgets(page) if isinstance(w, Gtk.Label) and w.get_mapped()]
+    check("gone", ("Not connected" in texts, "Working" in texts, row(page, "Reconnect").get_sensitive(),
+                   page.forget.get_visible(), page.get_title()))
+    row(page, "Forget This Display").emit("activated")
+    pump(0.6)
+    check("forgotten", (window.values["displays"], sorted(displays.grid.cards),
+                        nav.get_visible_page() is displays.page))
     window.close()
 
 

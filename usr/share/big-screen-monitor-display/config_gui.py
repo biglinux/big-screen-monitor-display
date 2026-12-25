@@ -416,7 +416,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             self.dashboard = Dashboard(self)
             return self.dashboard.page
         if key == "displays":
-            self.displays_page.nav = nav
+            self.displays_page.set_navigation(nav)
             return self.displays_page.page
         if key == "themes":
             self.theme_gallery = ThemeGallery(self, nav)
@@ -465,22 +465,28 @@ class ConfigWindow(Adw.ApplicationWindow):
             banner.set_revealed(not self._theme_used(theme_id, self.values))
 
     # ---------------------------------------------------------- previews
-    def live_preview(self, theme_id, description, height=300, follow_display=False, max_fps=None):
+    def live_preview(self, theme_id, description, height=300, max_fps=None):
         """A display preview rendered by the real theme engine; it renders only while on screen."""
         frame = ui.DisplayPreview(description, height=height)
         renderer = PreviewRenderer(frame.picture, max_fps)
         renderer.active = False
-        entry = {"frame": frame, "renderer": renderer, "theme": theme_id, "display": None,
-                 "follow": follow_display}
-        entry["mapped"] = False
-
-        def visible_changed(_frame, visible):
-            entry["mapped"] = visible
-            renderer.set_active(visible and self._focused(), still=visible)
-        frame.connect("visible-changed", visible_changed)
+        entry = {"frame": frame, "renderer": renderer, "theme": theme_id, "display": None, "mapped": False}
+        frame.connect("visible-changed", self._preview_visible)
         self._previews.append(entry)
         self._update_preview(entry)
         return frame
+
+    def _preview_visible(self, frame, visible):
+        for entry in self._previews:
+            if entry["frame"] is frame:
+                entry["mapped"] = visible
+                entry["renderer"].set_active(visible and self._focused(), still=visible)
+
+    def release_preview(self, frame):
+        """Stop drawing a preview whose page is gone."""
+        for entry in [entry for entry in self._previews if entry["frame"] is frame]:
+            entry["renderer"].stop()
+            self._previews.remove(entry)
 
     def renderer_of(self, frame):
         return next(entry["renderer"] for entry in self._previews if entry["frame"] is frame)
@@ -1019,6 +1025,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             for widget, extra in entries:
                 self._set_widget(widget, extra, self.values.get(key))
         self._loading = False
+        self.displays_page.sync_pages()
         self.displays_page.refresh(force=True)
         if kojiro and hasattr(self, "kojiro_page"):
             self.kojiro_page.reload()
@@ -1116,12 +1123,23 @@ class ConfigWindow(Adw.ApplicationWindow):
             except OSError as error:
                 self.toast(_("Could not start the media agent: {error}").format(error=error))
 
-    def _helper_action(self, args, success):
-        def worker():
-            ok, message = run_helper(args)
-            GLib.idle_add(lambda: (self.toast(success) if ok else self._error(_("Operation failed"), message))
-                          and False)
-        threading.Thread(target=worker, daemon=True).start()
+    def run_busy(self, work, done, widget=None):
+        """Run ``work`` off the main loop and give what it returns to ``done``; ``widget``, the
+        control that asked, cannot ask again before that."""
+        if widget is not None:
+            ui.set_busy(widget, True)
+
+        def finished(result):
+            if widget is not None:
+                ui.set_busy(widget, False)
+            done(*result)
+            return GLib.SOURCE_REMOVE
+        threading.Thread(target=lambda: GLib.idle_add(finished, work()), daemon=True).start()
+
+    def _helper_action(self, args, success, widget=None):
+        self.run_busy(lambda: run_helper(args),
+                      lambda ok, message: self.toast(success) if ok else self._error(_("Operation failed"), message),
+                      widget)
 
     def _startup_state(self, state, _error):
         self._loading, loading = True, self._loading

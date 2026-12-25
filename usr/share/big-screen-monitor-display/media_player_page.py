@@ -161,7 +161,7 @@ class MediaPlayerPage:
         customise = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text=_("All player options"))
         customise.set_child(Adw.ButtonContent(icon_name="emblem-system-symbolic", label=_("Customise")))
         customise.connect("clicked", lambda *_a: self.open_options())
-        content = ui.page_layout(self.banner, ui.adaptive_split(hero, self.preview, threshold=900), gallery,
+        content = ui.page_layout(self.banner, ui.adaptive_split(hero, self.preview), gallery,
                                  maximum=1300)
         self.page = ui.navigation_page(_("Big Media Player"), content, tag="big_media_player",
                                        header_end=[customise])

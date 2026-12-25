@@ -10,6 +10,7 @@ the running service are never touched.
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -83,6 +84,7 @@ def drive(tmp_path, scenario, displays=None, extra=None, values=None):
     line = next((ln for ln in text.splitlines() if ln.startswith("RESULT ")), None)
     assert line, text[-5000:]
     result = json.loads(line[7:])
+    result["errors"] += [ln for ln in text.splitlines() if re.match(r"\(gui_driver.py:.*-(CRITICAL|WARNING) \*\*", ln)]
     assert result["errors"] == [], "\n".join(result["errors"])
     return result["checks"]
 
@@ -136,6 +138,7 @@ def cooler(display_id):
 def test_deepcool_cooler_pages(tmp_path):
     checks = drive(tmp_path, "deepcool", [simulated("simulated", (480, 320)), cooler("usb-3-2")])
     for name in ("cooler_card", "cooler_card_thumbnail", "cooler_detail", "cooler_override", "cooler_diagnostics",
+                 "cooler_page_freed",
                  "panel_detail_still_raster", "dashboard_face"):
         assert checks[name] is True, name
     assert "Numeric display" in checks["cooler_card_text"] and "CPU Essentials" in checks["cooler_card_text"]
@@ -161,6 +164,28 @@ def test_smartmonitor_page_shows_its_own_values(tmp_path):
     assert checks["songs_off"] == [False, False]
     assert checks["songs_as_default"] is False
     assert checks["own_values"] == {"sm_ba_scene_minutes": "0", "sm_std_processes": "30"}
+
+
+def turing(display_id):
+    entry = simulated(display_id, (480, 320))
+    entry["device"]["model"] = f"Panel {display_id}"
+    entry.update(source={"profile": "turing_rev_a", "name": "Turing", "transport": "serial"})
+    return entry
+
+
+@needs_gui
+def test_display_page_follows_its_display(tmp_path):
+    checks = drive(tmp_path, "display_pages", [turing("usb-1-2"), turing("usb-1-3")])
+    assert checks["model_rows"] == 1 and checks["model_keeps_focus"] is True
+    assert checks["edited"] == {"profile": "turing_rev_c", "theme": "planet", "brightness": 30, "name": "Desk"}
+    assert checks["discarded"] == ["Default", "Default", ""]
+    assert checks["default_named"] is True
+    assert checks["opened_from_home"] == [["Panel usb-1-3", 2], ["Panel usb-1-2", 2], ["Panel usb-1-3", 2],
+                                          ["Panel usb-1-3", 2]]
+    assert checks["closed_pages_freed"] == [0, 1]
+    assert checks["present"] == [True, False]
+    assert checks["gone"] == [True, False, False, True, "Desk"]
+    assert checks["forgotten"] == [{}, ["usb-1-3"], True]
 
 
 @needs_gui

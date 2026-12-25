@@ -81,6 +81,52 @@ def set_pill(label, text, kind=None):
     label.set_label(text)
 
 
+def info_row(title, subtitle="—", lines=0):
+    """Read-only row; text from outside (devices, players, files) shows as it is, never as markup."""
+    row = Adw.ActionRow(use_markup=False, title=title, subtitle=subtitle, subtitle_selectable=True)
+    row.add_css_class("property")
+    if lines:
+        row.set_subtitle_lines(lines)
+    return row
+
+
+def group_column(*groups):
+    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+    for group in groups:
+        column.append(group)
+    return column
+
+
+def set_busy(widget, busy):
+    """Hold a row or button back while what it started runs, with a spinner in it."""
+    if busy:
+        widget.had_focus = widget.is_focus()
+        widget.busy = Adw.Spinner()
+        if isinstance(widget, Adw.ActionRow):
+            widget.add_suffix(widget.busy)
+        else:
+            widget.idle_label = widget.get_label()
+            content = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+            content.append(widget.busy)
+            content.append(Gtk.Label(label=widget.idle_label))
+            widget.set_child(content)
+    elif isinstance(widget, Adw.ActionRow):
+        widget.remove(widget.busy)
+        widget.busy = None
+    else:
+        widget.set_label(widget.idle_label)
+        widget.busy = None
+    widget.set_sensitive(not busy)
+    root = widget.get_root()
+    if not busy and widget.had_focus and root is not None and root.get_focus() is None:
+        widget.grab_focus()
+
+
+def set_usable(widget, usable):
+    """Sensitivity of a control that :func:`set_busy` may be holding."""
+    widget.set_sensitive(usable and getattr(widget, "busy", None) is None)
+
+
 def page_layout(*children, maximum=1000, spacing=24):
     """Vertically stacked content in a clamp, inside a scroller (AshyWall detail layout)."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing, margin_top=18, margin_bottom=24,
@@ -112,6 +158,17 @@ def navigation_page(title, content, tag=None, header_start=(), header_end=(), bo
     return page
 
 
+def open_page(nav, root, page):
+    """Show ``page`` right after ``root``: one page of a section is open at a time."""
+    current = nav.get_visible_page()
+    if current is page:
+        return
+    if current is root:
+        nav.push(page)
+    else:
+        nav.replace([root, page])
+
+
 class Adaptive:
     """Boxes that are side by side on wide windows and stacked on narrow ones.
 
@@ -122,7 +179,7 @@ class Adaptive:
 
     def __init__(self):
         self.narrow = False
-        self.boxes = []
+        self.boxes = []             # on screen; the others take the layout when they are shown
 
     def attach(self, window, collapse_targets=(), wide="max-width: 1100sp", narrow="max-width: 640sp"):
         """Two window breakpoints (libadwaita applies only the last matching one):
@@ -139,7 +196,6 @@ class Adaptive:
 
     def set_narrow(self, narrow):
         self.narrow = narrow
-        self.boxes = [box for box in self.boxes if True]
         for box in self.boxes:
             self._apply(box)
 
@@ -154,15 +210,20 @@ class Adaptive:
                 child.set_valign(Gtk.Align.FILL if self.narrow else Gtk.Align.START)
 
     def add(self, box):
+        self._apply(box)
+        box.connect("map", self._mapped)
+        box.connect("unmap", self.boxes.remove)
+        return box
+
+    def _mapped(self, box):
         self.boxes.append(box)
         self._apply(box)
-        return box
 
 
 ADAPTIVE = Adaptive()
 
 
-def adaptive_split(first, second, threshold=None, ratio=None):
+def adaptive_split(first, second):
     """Side by side when the window is wide, stacked when narrow (see :class:`Adaptive`)."""
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24, homogeneous=True)
     first.set_hexpand(True)
@@ -197,9 +258,9 @@ class DisplayPreview(Gtk.Box):
         self.badge = Gtk.Label(halign=Gtk.Align.START, valign=Gtk.Align.START, visible=False)
         self.badge.add_css_class("preview-badge")
         overlay.add_overlay(self.badge)
-        self.spinner = Adw.Spinner(width_request=28, height_request=28, halign=Gtk.Align.CENTER,
-                                   valign=Gtk.Align.CENTER)
-        overlay.add_overlay(self.spinner)
+        spinner = Adw.Spinner(width_request=28, height_request=28, halign=Gtk.Align.CENTER,
+                              valign=Gtk.Align.CENTER)
+        overlay.add_overlay(spinner)
         bezel = Gtk.Box()
         bezel.add_css_class("display-bezel")
         overlay.set_hexpand(True)
@@ -218,12 +279,12 @@ class DisplayPreview(Gtk.Box):
                                 tooltip_text=_("Enlarge preview"), halign=Gtk.Align.END)
             button.add_css_class("flat")
             set_label(button, _("Enlarge preview"))
-            button.connect("clicked", lambda _b: self.open_viewer())
+            button.connect("clicked", lambda b: b.get_ancestor(DisplayPreview).open_viewer())
             footer.append(button)
         self.append(footer)
-        self.picture.connect("map", lambda _w: self.emit("visible-changed", True))
-        self.picture.connect("unmap", lambda _w: self.emit("visible-changed", False))
-        self.picture.connect("notify::paintable", lambda p, _x: self.spinner.set_visible(p.get_paintable() is None))
+        self.connect("map", lambda preview: preview.emit("visible-changed", True))
+        self.connect("unmap", lambda preview: preview.emit("visible-changed", False))
+        self.picture.connect("notify::paintable", lambda p, _x: spinner.set_visible(p.get_paintable() is None))
 
     def set_ratio(self, width, height):
         if width and height:

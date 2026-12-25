@@ -79,9 +79,7 @@ class Dashboard:
         self.state_card = ui.StateCard()
 
         # An overview: 2 frames per second are enough (the theme pages show the real rate).
-        self.preview = window.live_preview(None, _("What the display shows"), height=300, follow_display=True,
-                                           max_fps=2)
-        self.preview_holder = self.preview
+        self.preview = window.live_preview(None, _("What the display shows"), height=300, max_fps=2)
         info = Adw.PreferencesGroup(title=_("Display"))
         self.display_combo = Gtk.DropDown(model=Gtk.StringList.new([]), valign=Gtk.Align.CENTER, visible=False,
                                           tooltip_text=_("Choose the display shown here"))
@@ -98,7 +96,7 @@ class Dashboard:
             info.add(row)
         self.state_pill = ui.pill("—")
         self.rows["state"].add_suffix(self.state_pill)
-        main = ui.adaptive_split(self.preview, info, threshold=820)
+        main = ui.adaptive_split(self.preview, info)
         main_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         main_card.add_css_class("card")
         main_card.add_css_class("hero-card")
