@@ -131,7 +131,7 @@ class BigMediaPlayerTheme:
         self.chromes = collections.OrderedDict()
         self.art_tiles = collections.OrderedDict()
         self.halos = collections.OrderedDict()
-        self.accents = {}
+        self.accents = collections.OrderedDict()
         self.blurred = collections.OrderedDict()
         self.marquees = {}
         self.animating = False
@@ -140,7 +140,10 @@ class BigMediaPlayerTheme:
         self.inactive_since = None
         self.track_key = None
         self.track_changed = -1e9
-        self.previous_tile = None
+        self.track_replaced = -1e9       # like track_changed, but not for the first track seen
+        self.art_shown = None            # key and tile of the cover on screen, and the one it replaced
+        self.art_tile = self.previous_tile = None
+        self.art_changed = -1e9
         self.tele_visible = "init"
         self.tele_changed = -1e9
         self.idle_theme = None
@@ -342,6 +345,7 @@ class BigMediaPlayerTheme:
             d.accent = self._accent(art_key, art_image, skin)
         if self.motion(settings) == "off" and settings.get("bmp_animations") == "off":
             d.marquee = False
+        self._mark_track(player, now)
         d.compact_buttons = bool(L.buttons) and P.width(L.buttons) < P.height(L.buttons) * 5.2
 
         img = self._chrome(skin, L, d, settings).copy()
@@ -351,7 +355,8 @@ class BigMediaPlayerTheme:
         if modern:
             skin.before_art(img, L, d)
         if L.art and idle and not d.title:
-            skin.art(img, P.ibox(L.art), self._logo_art(L.art, d, skin), d)
+            self.art_shown, self.art_tile = "logo", self._logo_art(L.art, d, skin)
+            skin.art(img, P.ibox(L.art), self.art_tile, d)
         elif L.art:
             self._draw_art(img, L.art, skin, d, art_image, art_key, settings, now, player)
         if settings.get("bmp_art_background") and art_image is not None and L.info and not idle and not modern:
@@ -381,7 +386,6 @@ class BigMediaPlayerTheme:
         if L.tele:
             self._draw_tele(img, L, skin, d, settings, tele_mode, player, idle, now, wall)
         self._overlays(img, L, skin, d, settings, idle, now)
-        self._mark_track(player, now)
         return img
 
     # ------------------------------------------------------------ modern collection
@@ -459,9 +463,9 @@ class BigMediaPlayerTheme:
         if (osd == "all" or (osd == "modern" and modern)) and now - self._vol_changed < OSD_TIME and \
                 d.vol_percent is not None:
             d.osd = now - self._vol_changed
-        if modern and settings.get("bmp_track_banner") and not idle and self.track_key is not None and \
-                now - self.track_changed < BANNER_TIME:
-            d.banner = (now - self.track_changed) if d.motion != "off" else 1.0
+        if modern and settings.get("bmp_track_banner") and not idle and \
+                now - self.track_replaced < BANNER_TIME:
+            d.banner = (now - self.track_replaced) if d.motion != "off" else 1.0
             if d.motion != "off":
                 self.animating = True
         if modern:
@@ -670,14 +674,17 @@ class BigMediaPlayerTheme:
             angle = int((now * 40) % 360) // 3 * 3          # 33⅓ rpm feel, 3° steps
             self.animating = True
         tile = self._art_tile(box, image, key, shape, radius, skin, angle, vinyl, getattr(skin, "art_fit", "auto"))
-        # Short crossfade from the previous cover after a track change.
+        # Short crossfade from the previous cover: when the picture changes, which may be
+        # later than the track (a cover still being downloaded).
+        if key != self.art_shown:
+            self.previous_tile, self.art_changed, self.art_shown = self.art_tile, now, key
         if settings.get("bmp_transitions", True) and self.motion(settings) != "off" and \
                 self.previous_tile is not None and \
-                now - self.track_changed < TRANSITION and self.previous_tile[0].size == tile[0].size:
-            t = (now - self.track_changed) / TRANSITION
+                now - self.art_changed < TRANSITION and self.previous_tile[0].size == tile[0].size:
+            t = (now - self.art_changed) / TRANSITION
             tile = (Image.blend(self.previous_tile[0], tile[0], t), tile[1])
             self.animating = True
-        self._current_tile = tile
+        self.art_tile = tile
         if frame:
             skin.art(img, box, tile, d)
         else:
@@ -744,19 +751,22 @@ class BigMediaPlayerTheme:
         return hit
 
     def _mark_track(self, player, now):
-        key = (player["bus"], player["track_id"], player["title"]) if player else None
+        if player is None:
+            return
+        key = (player["bus"], player["track_id"], player["title"])
         if key != self.track_key:
             if self.track_key is not None:
-                self.previous_tile = getattr(self, "_current_tile", None)
-                self.track_changed = now
+                self.track_replaced = now
+            self.track_changed = now
             self.track_key = key
 
     def _accent(self, key, image, skin):
+        key = (key, skin.id)
         if key not in self.accents:
             color = P.dominant_color(image)
             self.accents[key] = None if color is None else P.ensure_contrast(color, skin.pal["lcd_bg"], 3.0)
-            if len(self.accents) > 32:
-                self.accents.clear()
+            while len(self.accents) > 32:
+                self.accents.popitem(last=False)
         return self.accents[key]
 
     def _blur_background(self, img, box, key, image):
@@ -857,8 +867,7 @@ class BigMediaPlayerTheme:
         if mode == "paused":
             return "media" if playing else "tele"
         if mode == "idle":
-            changed = now - self.track_changed if self.track_key else 1e9
-            return "tele" if idle or changed >= settings.get("bmp_tele_idle_after", 60) else "media"
+            return "tele" if idle or now - self.track_changed >= settings.get("bmp_tele_idle_after", 60) else "media"
         if mode == "alerts":
             return "tele" if self._alerts(settings, telemetry.snapshot()) else "media"
         return "tele"

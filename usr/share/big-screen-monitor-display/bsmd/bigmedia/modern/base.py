@@ -718,7 +718,7 @@ class ModernSkin(Skin):
         pal = d.pal
         w, h = P.width(card), P.height(card)
         if d.ambient and d.art_image is not None:
-            tile = ambient_tile(d.art_image, w, h, pal)
+            tile = ambient_tile(d.art_image, d.art_key, w, h, pal)
         else:
             tile = gradient_tile(w, h, ((0, pal["bg"]), (1, pal["bg2"])), horizontal=False)
         img.paste(tile, card[:2], rrect_mask(w, h, r))
@@ -1225,9 +1225,9 @@ def badge_width(logo_style, distro, base, W):
     return width
 
 
-def ambient_tile(image, w, h, pal):
+def ambient_tile(image, art_key, w, h, pal):
     """Blurred, toned-down cover filling the card (cached per cover and size)."""
-    key = ("amb", id(image), w, h, pal["bg"], bool(pal.get("light")))
+    key = ("amb", art_key, w, h, pal["bg"], bool(pal.get("light")))
 
     def make():
         small = P.cover_fit(image.convert("RGB"), (max(8, w // 8), max(8, h // 8)))

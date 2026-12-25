@@ -2,6 +2,7 @@
 
 import base64
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -362,3 +363,77 @@ def test_tele_drops_swap_and_disk_before_the_gpu():
     assert "GPU" in kept and "CPU" in kept
     assert kept.index("GPU") == kept.index("CPU") + 1
     assert "SWAP" not in kept or "DISK" in kept
+
+
+BUS = "org.mpris.MediaPlayer2.spotify"
+
+
+def cover_view(art, color, title="A Song"):
+    """A snapshot whose cover is a plain ``color``."""
+    h = hub.MediaHub()
+    h.on_message(1000, {"type": "snapshot", "v": 1, "players": [wire(art=art, title=title)], "active": BUS,
+                        "volume": {"available": True, "percent": 35, "muted": False}})
+    image = Image.new("RGB", (40, 40), color)
+    h.on_message(1000, {"type": "art", "id": art, "w": 40, "h": 40, "rgb": base64.b64encode(image.tobytes()).decode()})
+    return h.view()
+
+
+def test_cover_colours_survive_any_number_of_covers():
+    theme = BigMediaPlayerTheme(themes.REGISTRY["big_media_player"])
+    for index in range(100):
+        theme._accent(f"cover{index}", Image.new("RGB", (8, 8), (200, index, 40)), skins.get("bigamp"))
+    assert len(theme.accents) <= 32
+
+
+def test_blurred_background_belongs_to_the_cover_shown():
+    """Regression: a new cover in the memory of a dropped one got the background of that one."""
+    red, blue = cover_view("red", (200, 0, 0)), cover_view("blue", (0, 0, 200))
+    _image, theme = render(red, bmp_skin="big_lounge", bmp_transitions=False)
+    memory = red.art("red")
+    memory.paste((0, 0, 200), (0, 0, 40, 40))
+    blue._arts["blue"] = memory
+    image, _theme = render(blue, theme=theme, bmp_skin="big_lounge", bmp_transitions=False)
+    corner = image.getpixel((470, 160))
+    assert corner[2] > corner[0]
+
+
+@pytest.mark.parametrize("skin", ["bigamp", "bigmatch", "big_pure", "big_flow"])
+def test_cover_transition_blends_the_two_covers(monkeypatch, skin):
+    now = [1000.0]
+    monkeypatch.setattr("bsmd.bigmedia.time", SimpleNamespace(monotonic=lambda: now[0], time=time.time,
+                                                              strftime=time.strftime, localtime=time.localtime))
+
+    def frames(transitions):
+        theme = themes.create("big_media_player", Ctx())
+        options = dict(bmp_skin=skin, bmp_transitions=transitions, bmp_visualizer="off")
+        now[0] = 1000.0
+        render(cover_view("red", (220, 0, 0)), theme=theme, **options)
+        now[0] = 1010.0
+        blue = cover_view("blue", (0, 0, 220), title="Another")
+        render(blue, theme=theme, **options)
+        now[0] = 1010.3
+        half = render(blue, theme=theme, **options)[0]
+        now[0] = 1011.0
+        return half, render(blue, theme=theme, **options)[0], theme
+    half, final, theme = frames(True)
+    x0, y0, x1, y1 = theme_art_box(skin)
+    middle = ((x0 + x1) // 2, (y0 + y1) // 2)
+    assert final.getpixel(middle)[0] < 20 < 60 < half.getpixel(middle)[0]
+    assert frames(False)[0].getpixel(middle) == final.getpixel(middle)
+    assert not theme.animating                       # nothing left to animate once the new cover is there
+
+
+def theme_art_box(skin_id):
+    skin = skins.get(skin_id)
+    opts = {"title_bar": True, "tele": "bottom", "vis": False, "variant": "full"}
+    layout_of = skin.compute_layout if skin.modern else (lambda w, h, o: layout.compute(w, h, skin, o))
+    return layout_of(480, 320, opts).art
+
+
+def test_telemetry_after_a_while_waits_on_the_first_track_too():
+    theme = BigMediaPlayerTheme(themes.REGISTRY["big_media_player"])
+    options = values(bmp_tele_mode="idle", bmp_tele_idle_after=60)
+    player = make_view([wire()]).players[0]
+    theme._mark_track(player, 1000.0)
+    assert theme._tele_visible("idle", options, player, False, 1030.0, 0) == "media"
+    assert theme._tele_visible("idle", options, player, False, 1061.0, 0) == "tele"
