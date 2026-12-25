@@ -375,7 +375,7 @@ Configurações antigas com Escuro, Claro, Neon ou Cyberpunk são migradas autom
 
 | Seção | O que tem |
 | --- | --- |
-| **Início** | prévia do que o display mostra, nome, modelo, resolução, conexão, tema, estado e desempenho reais; ações rápidas; avisos com a próxima ação (primeiro uso, serviço parado, nenhum display, modelo a escolher, display sem resposta) |
+| **Início** | prévia do que o display mostra, nome, modelo, resolução, conexão, tema, estado e desempenho reais; ações rápidas; avisos com a próxima ação (primeiro uso, serviço parado, nenhum display, modelo a escolher, display sem resposta, celular pedindo para conectar) |
 | **Meus Displays** | um cartão por display; a página de cada um tem nome, uso, tema, orientação, brilho e desempenho próprios (ou "igual ao padrão"), modelo/protocolo, dados do hardware, sensores e testes (identificar, padrões, reconectar); abaixo, os padrões para todos os displays |
 | **Galeria de Temas** | os 7 temas em cartões, busca (Ctrl+F); cada tema abre com prévia grande, ampliação e todas as opções |
 | **Kojiro Design Studio** | o editor visual: canvas, camadas, inspetor, predefinições, ao vivo |
@@ -387,8 +387,8 @@ Configurações antigas com Escuro, Claro, Neon ou Cyberpunk são migradas autom
 
 Cada alteração aparece na prévia na hora; a barra inferior mostra quantas
 estão pendentes, com **Descartar** e **Aplicar** (Ctrl+S). Aplicar vale em até
-1 s, sem reiniciar o serviço; operações administrativas continuam pedindo
-autorização pelo Polkit. A janela segue o tema claro/escuro do sistema (ou o
+1 s, sem reiniciar o serviço; fechar a janela com alterações pendentes pergunta
+antes. Operações administrativas continuam pedindo autorização pelo Polkit. A janela segue o tema claro/escuro do sistema (ou o
 escolhido em Preferências), funciona com teclado e leitor de tela e se adapta
 a janelas estreitas.
 
@@ -463,6 +463,7 @@ Outras versões, notas e o `SHA256SUMS` ficam nas [releases](https://github.com/
 | --- | --- |
 | Abrir a configuração | menu do sistema → *Big Screen Monitor Display* · `big-screen-monitor-config.sh` |
 | Adicionar celular Android (QR Code) | `big-screen-monitor-config.sh --add-android` |
+| Abrir numa seção | `big-screen-monitor-config.sh --page diagnostics` (as seções: `--help`) |
 | Bandeja das telas | menu → *Big Screen Monitor Tray* · `big-screen-monitor-tray` |
 | Bandeja dos coolers DeepCool | menu → *DeepCool Digital* · `big-screen-monitor-deepcool` |
 | Estado do serviço | `systemctl status big-screen-monitor-display` (a linha **Status** diz o que está acontecendo) |
@@ -606,7 +607,7 @@ Textos marcados com gettext (`locale/big-screen-monitor-display.pot`, 1747 mensa
 | Display "aguardando a escolha do modelo" | O identificador USB é compartilhado (ex.: `1a86:5722` sem número de série conhecido) ou o dispositivo serial não é reconhecido. Em **Meus Displays**, escolha o modelo e pressione *Aplicar*. |
 | Display atribuído manualmente dá "permissão" | Só os IDs da tabela recebem acesso pelo udev. Crie uma regra local para aquele dispositivo (veja [docs/14](docs/14-deteccao.md)). |
 | "Dispositivo ocupado" | Outro programa usa o display (por exemplo, `main.py` aberto manualmente). Feche-o. |
-| Cooler DeepCool "ocupado" ou piscando | Outro programa DeepCool (`deepcool-digital-linux`, `deepcool-digital-info`, …) controla o cooler. A página do cooler → *Diagnóstico* lista o que foi encontrado e o comando para desativar; o Big Screen Monitor nunca para serviços de terceiros sozinho. |
+| Cooler DeepCool "ocupado" ou piscando | Outro programa DeepCool (`deepcool-digital-linux`, `deepcool-digital-info`, …) controla o cooler. A página do cooler avisa no alto, e em *Diagnóstico* lista o que foi encontrado e o comando para desativar; o Big Screen Monitor nunca para serviços de terceiros sozinho. |
 | Potência da CPU indisponível no cooler | O contador RAPL só é legível pelo grupo do serviço depois da regra udev do pacote: reinstale o pacote ou rode `sudo udevadm trigger --subsystem-match=powercap --action=change`. Sem RAPL/zenergy (algumas VMs), a potência fica indisponível — nunca 0 W. |
 | Aviso de permissões | Uma regra udev local em `/etc/udev/rules.d/` pode estar sobrepondo a do pacote (por exemplo, `MODE="0666"`). Remova-a e reconecte o display. |
 | Serviço sem watchdog/isolamento | Há uma cópia antiga em `/etc/systemd/system/big-screen-monitor-display.service`; remova-a e rode `sudo systemctl daemon-reload`. O diagnóstico avisa. |

@@ -17,6 +17,40 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Configurações da série 3.x:** a importação na instalação só lê o arquivo de
   quem a iniciou, do root ou de um administrador (grupos `wheel` e `sudo`), e só se
   for um arquivo comum daquela conta.
+- **Janela, fechar com alterações:** pergunta se você quer aplicar, descartar ou
+  cancelar, em vez de perdê-las; se aplicar falhar, a janela fica aberta com elas.
+- **Janela, página do display:** mostra sempre o display que você abriu e acompanha o
+  que muda nele (modelo escolhido, valores, desconexão), e *Esquecer este display*
+  apaga o que foi guardado de um que você não usa mais. As opções do SmartMonitor
+  mostram e guardam os valores daquele painel.
+- **Janela, Início:** guarda o display escolhido, distingue conectado, sem resposta e
+  desconectado, diz quando a prévia não é o que o display mostra, e os botões não
+  perdem mais o foco do teclado a cada dois segundos.
+- **Janela, adicionar Android:** o código só é criado quando você pede, então a senha
+  de administrador não aparece mais sozinha; o pedido do celular chega no mesmo
+  diálogo, que diz quando ele foi adicionado, quando o código expirou e o que falhou.
+- **Janela, Big Media Player:** os atalhos do teclado funcionam em toda a página, um
+  comando que falha diz por quê ao lado dos botões, e um player de nome longo não
+  alarga mais a janela.
+- **Janela, Diagnóstico:** *Recuperar o display agora* e *Reiniciar o serviço*, na
+  lista de ferramentas, não faziam nada; funcionam, e uma ação em andamento não é
+  pedida duas vezes. O relatório pode ser salvo no celular ou numa pasta de rede, e os
+  estados aparecem no idioma da janela.
+- **Janela, cooler DeepCool:** outro programa que controla o cooler aparece no alto da
+  página, e o aviso some quando ele é fechado.
+- **Janela, avisos:** uma falha abre um aviso que espera você ler, em vez de sumir em
+  quatro segundos, e nomes com `&` ou `<` (celular, música, arquivo) aparecem inteiros.
+- **Janela, roda do mouse:** rola a página também sobre os controles deslizantes, sem
+  mudar o volume ou o brilho no caminho.
+- **Janela, ícones:** quatro que faltavam no tema Adwaita aparecem.
+- **Janela estreita:** cabe em 360 px em todas as páginas, com os botões principais
+  dentro da página.
+- **Janela, linha de comando:** `--page` e `--add-android` valem também com a janela já
+  aberta, e uma seção que não existe dá erro no terminal.
+- **Janela mais leve:** minimizada, ela para de trabalhar (de 1 % ou mais para cerca de
+  0,1 % de um núcleo), e em Desempenho também quase não gasta. Abrir muitas vezes o
+  diálogo do Android não acumula mais memória, e a página de um display acumula menos.
+- **Kojiro:** o botão que volta à fonte padrão funciona.
 - **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
   não tinham efeito. Arquivos antigos continuam abrindo.
 - **Mais leve:** sem display conectado o serviço para de medir o sistema (de
