@@ -73,9 +73,10 @@ def render(width, height, settings, theme_id="standard", stats=None):
     image = Image.new("RGB", (width, height), colors["bg"])
     draw = ImageDraw.Draw(image)
     options = settings if theme_id not in ("gkrellm", "planet", "old_computer") else {}
-    clock = time.strftime("%H:%M")
+    now = time.localtime()
+    clock = time.strftime("%H:%M", now)
     if not options.get("std_clock_24h", True):
-        clock = time.strftime("%I:%M %p").lstrip("0")
+        clock = time.strftime("%I:%M", now).lstrip("0") + (" AM" if now.tm_hour < 12 else " PM")
     portrait = height > width
     metrics = _metrics(stats, options)[:4 if portrait else 3]
     pad = max(2, min(width, height) // 24)

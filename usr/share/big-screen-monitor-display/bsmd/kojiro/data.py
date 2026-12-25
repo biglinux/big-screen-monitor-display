@@ -310,7 +310,7 @@ def _clock(widget, opts, stats, now):
         text = time.strftime("%H:%M:%S" if opts.get("seconds") else "%H:%M", local)
     else:
         text = time.strftime("%I:%M:%S" if opts.get("seconds") else "%I:%M", local).lstrip("0") or "12"
-        text += " " + time.strftime("%p", local)
+        text += " AM" if local.tm_hour < 12 else " PM"
     parts = []
     if opts.get("weekday", True):
         parts.append(_(WEEKDAYS[local.tm_wday]))

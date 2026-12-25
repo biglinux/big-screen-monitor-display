@@ -136,7 +136,10 @@ def test_tiny_panel_follows_the_theme_options(monkeypatch, written):
         draw(monkeypatch, theme, (160, 80), machine, **options)
         return [text for text, _box, _size in written]
     assert "100% 226°F" in texts(std_temp_unit="f")
-    assert texts(std_clock_24h=False)[0].endswith(("AM", "PM"))
+    # Many languages, pt_BR among them, have no %p.
+    monkeypatch.setattr(time, "strftime",
+                        lambda form, *at, real=time.strftime: real(form.replace("%p", ""), *at))
+    assert texts(std_clock_24h=False)[0].endswith((" AM", " PM"))
     assert "CPU" not in texts(std_show_cpu=False) and "CPU" in texts(theme="planet", std_show_cpu=False)
     assert texts("starting").count("—") == 3
     monkeypatch.setitem(MACHINES, "two", {"active_gpu_idx": 1, "gpus": [
