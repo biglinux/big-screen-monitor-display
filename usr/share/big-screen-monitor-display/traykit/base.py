@@ -171,7 +171,8 @@ class TrayApp(QObject):
             self._read_settings()
             if force or not self._unreadable:
                 self.on_settings(self.values)
-            if self._unreadable and not self._unreadable_told and (self.tray is not None or self.window.isVisible()):
+            seen = self.tray is not None or (self.window is not None and self.window.isVisible())
+            if self._unreadable and not self._unreadable_told and seen:
                 self._report_unreadable()
 
     def _read_settings(self):

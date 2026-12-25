@@ -249,7 +249,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         apply_style(load_gui_settings().get("style", "system"))
         self._replace_all = False        # defaults restored: Apply writes the whole file
         self.saved = None
-        self.damage_banner = Adw.Banner()
+        self.damage_banner = Adw.Banner(use_markup=False)      # it shows an error of the system
         self.damage_banner.connect("button-clicked", lambda *_: self._repair())
         self._read_saved()
         self.values = copy.deepcopy(self.saved)
