@@ -14,7 +14,7 @@ import time
 
 import psutil
 
-from bsmd import control, telemetry
+from bsmd import control, telemetry, userstate
 from bsmd.displays.deepcool import models
 from bsmd.displays.deepcool.metrics import PRESETS
 from bsmd.i18n import N_, _
@@ -29,8 +29,7 @@ from traykit.window import FlowLayout, PanelWindow, muted_label, section_label
 from . import openrgb
 
 log = logging.getLogger("bsmd.deepcooltray")
-STATE_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                          "big-screen-monitor-display", "deepcool-tray.json")
+STATE = "deepcool-tray.json"
 LEGACY_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                            "deepcool-digital", "settings.json")
 ALARM_CHOICES = (60, 65, 70, 75, 80, 85, 90, 95, 100)
@@ -102,14 +101,9 @@ class CpuReader:
 
 
 def load_local():
-    try:
-        with open(STATE_FILE, encoding="utf-8") as handle:
-            data = json.load(handle)
-        if isinstance(data, dict):
-            return data
-    except (OSError, ValueError):
-        pass
-    data = {}
+    data = userstate.load(STATE)
+    if data:
+        return data
     try:                                                   # first version (pull request #11): keep the colour
         with open(LEGACY_FILE, encoding="utf-8") as handle:
             legacy = json.load(handle)
@@ -123,17 +117,6 @@ def load_local():
     except (OSError, ValueError, AttributeError):
         pass
     return data
-
-
-def save_local(data):
-    try:
-        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-        tmp = STATE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-        os.replace(tmp, STATE_FILE)
-    except OSError as error:
-        log.warning("could not save %s: %s", STATE_FILE, error)
 
 
 def cooler_name(entry):
@@ -667,7 +650,7 @@ class DeepCoolTray(TrayApp):
 
     def set_notify_alarm(self, enabled):
         self.local["notify_alarm"] = bool(enabled)
-        save_local(self.local)
+        userstate.save(STATE, self.local)
 
     def set_autostart(self, enabled):
         super().set_autostart(enabled)
@@ -759,7 +742,7 @@ class DeepCoolTray(TrayApp):
             rgb.pop("device", None)
             rgb.pop("index", None)
         self.local["openrgb"] = rgb
-        save_local(self.local)
+        userstate.save(STATE, self.local)
         self._menu_signature = None
         self.sync()
 
@@ -769,7 +752,7 @@ class DeepCoolTray(TrayApp):
             return
         rgb["colour"] = colour
         self.local["openrgb"] = rgb
-        save_local(self.local)
+        userstate.save(STATE, self.local)
         self.run_async(lambda: openrgb.apply(colour, rgb["device"], rgb.get("index")), self._rgb_done)
         self._menu_signature = None
         self.sync()

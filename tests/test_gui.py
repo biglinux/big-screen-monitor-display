@@ -328,6 +328,14 @@ def test_gui_preferences_are_per_user(config_gui, tmp_path, monkeypatch):
     assert preferences_page.load_gui_settings() == {}
 
 
+@needs_gui
+def test_style_that_cannot_be_saved_is_told(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "big-screen-monitor-display").write_text("a file where the folder should be")
+    checks = drive(tmp_path, "style", [simulated("simulated", (480, 320))])
+    assert checks["told"] == "The style could not be saved" and checks["applied"] is True
+
+
 def test_pairing_code_carries_the_vpn_address(config_gui):
     import urllib.parse
     from gui.android_page import pairing_url

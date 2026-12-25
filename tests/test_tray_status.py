@@ -89,7 +89,8 @@ def _submenu(tray, prefix):
 
 
 def test_menu_selects_a_display_and_remembers_it(qt_env):  # noqa: F811
-    from screentray.app import ScreenTray, _load_state
+    from bsmd import userstate
+    from screentray.app import STATE, ScreenTray
     qt_env.status([SCREEN, AX206])
     qt_env.settings()
     tray = make(qt_env, ScreenTray)
@@ -97,7 +98,7 @@ def test_menu_selects_a_display_and_remembers_it(qt_env):  # noqa: F811
     choices = {a.text(): a for a in _submenu(tray, "Display:").actions() if a.isCheckable()}
     assert choices["All displays"].isChecked()
     choices["AX206 DPF — Connected"].trigger()
-    assert tray.target_id == "usb-1-4" and _load_state()["target"] == "usb-1-4"
+    assert tray.target_id == "usb-1-4" and userstate.load(STATE)["target"] == "usb-1-4"
     tray.set_orientation("vertical")
     qt_env.wait(tray)
     assert qt_env.saved()["displays"] == {"usb-1-4": {"orientation": "vertical"}}    # only the chosen one

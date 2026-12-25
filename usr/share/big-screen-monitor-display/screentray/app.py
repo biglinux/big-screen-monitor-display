@@ -12,7 +12,7 @@ import logging
 import os
 import sys
 
-from bsmd import __version__, control
+from bsmd import __version__, control, userstate
 from bsmd.i18n import N_, _, ngettext
 
 from traykit import autostart
@@ -37,12 +37,7 @@ ALL = ""
 PILL = {states.GREEN: "ok", states.YELLOW: "warning", states.RED: "error", states.GREY: "off"}
 # Settings a display must support to receive them (key -> capability in the status).
 NEEDS = {"brightness": "brightness"}
-
-
-def state_file():
-    """Tray choices of this user (last selected display, brightness to restore)."""
-    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                        "big-screen-monitor-display", "screen-tray.json")
+STATE = "screen-tray.json"        # last selected display, brightness to restore
 
 
 def display_name(entry):
@@ -59,27 +54,6 @@ def display_size(entry, orientation):
     if str(orientation).startswith("vertical"):
         width, height = height, width
     return int(width), int(height)
-
-
-def _load_state():
-    try:
-        with open(state_file(), encoding="utf-8") as handle:
-            data = json.load(handle)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _save_state(data):
-    path = state_file()
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-        os.replace(tmp, path)
-    except OSError as error:
-        log.warning("could not save %s: %s", path, error)
 
 
 class ThemeCard(QToolButton):
@@ -309,7 +283,7 @@ class ScreenTray(TrayApp):
 
     def __init__(self, app, autostarted=False):
         super().__init__(app, autostarted)
-        self.local = _load_state()
+        self.local = userstate.load(STATE)
         # The last display chosen in the menu or the window survives restarts; when it is
         # unplugged it stays selected (shown as unavailable), never silently replaced.
         target = self.local.get("target")
@@ -429,7 +403,7 @@ class ScreenTray(TrayApp):
             self.local["target_name"] = display_name(entry)
         elif not display_id:
             self.local.pop("target_name", None)
-        _save_state(self.local)
+        userstate.save(STATE, self.local)
         log.info("commands now go to %s", display_id or "all displays")
         self._sync_target_combo()
         self.sync()
@@ -446,7 +420,7 @@ class ScreenTray(TrayApp):
         entry = next((e for e in self.screens() if e.get("id") == self.target_id), None)
         if entry is not None and self.local.get("target_name") != display_name(entry):
             self.local["target_name"] = display_name(entry)
-            _save_state(self.local)
+            userstate.save(STATE, self.local)
         self._sync_target_combo()
         self.sync()
 
@@ -746,7 +720,7 @@ class ScreenTray(TrayApp):
         restore = self.local.setdefault("restore_brightness", {})
         if current > 0:
             restore[key] = current
-            _save_state(self.local)
+            userstate.save(STATE, self.local)
             self.apply({"brightness": 0})
         else:
             self.apply({"brightness": int(restore.get(key) or 70)})

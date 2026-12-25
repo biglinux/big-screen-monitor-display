@@ -560,6 +560,17 @@ def run_unseen(window):
     window.close()
 
 
+def run_style(window):
+    pump(1.0)
+    window.show_section("preferences")
+    window.preferences_page.style_row.set_selected(2)
+    pump(0.5)
+    dialog = window.get_visible_dialog()
+    check("told", dialog.get_heading() if dialog else "")
+    check("applied", Adw.StyleManager.get_default().get_color_scheme() == Adw.ColorScheme.FORCE_DARK)
+    window.close()
+
+
 def run_second_start(window):
     """Options given while the window is open act on it; a wrong one is told to whoever typed it."""
     def start(*options):
