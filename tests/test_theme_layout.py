@@ -118,3 +118,26 @@ def test_planet_is_painted_once_a_minute(monkeypatch):
     monkeypatch.setattr(legacy_themes, "ASTRONOMY_TIME", datetime(2030, 5, 1, 12, 1))
     draw(monkeypatch, "planet", (480, 320))
     assert len(minutes) == 2 * drawn
+
+
+@pytest.mark.parametrize("size", [(160, 80), (80, 160), (120, 240)])
+@pytest.mark.parametrize("machine", ["full", "no_gpu"])
+def test_tiny_panel_texts_stay_apart(monkeypatch, written, machine, size):
+    for unit in ("c", "f"):
+        written.clear()
+        draw(monkeypatch, "standard", size, machine, std_temp_unit=unit, std_clock_24h=False)
+        assert_readable(written, (size, unit))
+
+
+def test_tiny_panel_follows_the_theme_options(monkeypatch, written):
+    def texts(machine="full", theme="standard", **options):
+        written.clear()
+        draw(monkeypatch, theme, (160, 80), machine, **options)
+        return [text for text, _box, _size in written]
+    assert "100% 226°F" in texts(std_temp_unit="f")
+    assert texts(std_clock_24h=False)[0].endswith(("AM", "PM"))
+    assert "CPU" not in texts(std_show_cpu=False) and "CPU" in texts(theme="planet", std_show_cpu=False)
+    assert texts("starting").count("—") == 3
+    monkeypatch.setitem(MACHINES, "two", {"active_gpu_idx": 1, "gpus": [
+        dict(GPU, usage_known=False), dict(GPU, percent=91.0)]})
+    assert "91%" in texts("two")
