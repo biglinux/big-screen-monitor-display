@@ -21,7 +21,6 @@ from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 from bsmd.i18n import _  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SPACING = 12
 THUMB_SIZE = (240, 150)
 # Rendered thumbnails: 1.5x the card, sharp on scaled screens without holding 2x pixels.
 THUMB_RENDER = (360, 225)
@@ -551,7 +550,6 @@ class Thumbnailer:
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stop_event = threading.Event()
-        self.generation = 0
         self.thread = threading.Thread(target=self._loop, name="thumbnails", daemon=True)
         self.thread.start()
 
@@ -574,15 +572,6 @@ class Thumbnailer:
             self.pending.move_to_end(key, last=False)          # newest first
         self.wake.set()
 
-    def invalidate(self, prefix=None):
-        with self.lock:
-            self.generation += 1
-            if prefix is None:
-                self.cache.clear()
-            else:
-                for key in [k for k in self.cache if k[0] == prefix]:
-                    del self.cache[key]
-
     def stop(self):
         self.stop_event.set()
         self.wake.set()
@@ -596,7 +585,6 @@ class Thumbnailer:
                     if not self.pending:
                         break
                     key, (work, callbacks) = self.pending.popitem(last=False)
-                    generation = self.generation
                 self.ready.wait()
                 try:
                     result = work()
@@ -607,10 +595,9 @@ class Thumbnailer:
                     texture = None
                 if texture is not None:
                     with self.lock:
-                        if generation == self.generation:
-                            self.cache[key] = texture
-                            while len(self.cache) > self.capacity:
-                                self.cache.popitem(last=False)
+                        self.cache[key] = texture
+                        while len(self.cache) > self.capacity:
+                            self.cache.popitem(last=False)
                 for callback in callbacks:
                     GLib.idle_add(lambda cb=callback, t=texture: cb(t) and False)
 
