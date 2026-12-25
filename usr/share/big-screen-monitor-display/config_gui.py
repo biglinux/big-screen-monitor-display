@@ -289,7 +289,9 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.content_page = Adw.NavigationPage(child=content, title=_("Home"))
         self.split = Adw.NavigationSplitView(sidebar=self._build_sidebar(), content=self.content_page,
                                              min_sidebar_width=220, max_sidebar_width=280)
-        ui.ADAPTIVE.attach(self, collapse_targets=[(self.split, "collapsed", True)])
+        ui.ADAPTIVE.attach(self, collapse_targets=[
+            (self.split, "collapsed", True),
+            (self.pending_revealer.get_child(), "orientation", Gtk.Orientation.VERTICAL)])
         self.toasts = Adw.ToastOverlay(child=self.split)
         self.set_content(self.toasts)
         self._install_actions()
@@ -645,8 +647,14 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.apply_button = Gtk.Button(label=_("Apply"), tooltip_text=_("Save and send to the displays (Ctrl+S)"))
         self.apply_button.add_css_class("suggested-action")
         self.apply_button.connect("clicked", lambda *_: self._apply())
-        for widget in (icon, self.changes_label, self.apply_spinner, self.revert_button, self.apply_button):
-            bar.append(widget)
+        text = Gtk.Box(spacing=12)
+        text.append(icon)
+        text.append(self.changes_label)
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.END)
+        for button in (self.apply_spinner, self.revert_button, self.apply_button):
+            buttons.append(button)
+        bar.append(text)
+        bar.append(buttons)
         self.pending_revealer = Gtk.Revealer(child=bar, transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
                                              reveal_child=False)
         return self.pending_revealer
@@ -931,7 +939,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         diagnose.connect("clicked", lambda *_: self._run_diagnostics())
         content = ui.page_layout(self.diag_card, self.results_group, state, tools, self.incidents_group,
                                  maximum=900)
-        return ui.navigation_page(_("Diagnostics"), content, tag="diagnostics", header_end=[diagnose])
+        return ui.navigation_page(_("Diagnostics"), content, tag="diagnostics", main_action=diagnose)
 
     def diagnose(self):
         self.show_section("diagnostics")

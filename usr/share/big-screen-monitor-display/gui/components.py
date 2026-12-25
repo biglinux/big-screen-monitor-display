@@ -158,21 +158,22 @@ def page_layout(*children, maximum=1000, spacing=24):
     return scroller
 
 
-def navigation_page(title, content, tag=None, header_start=(), header_end=(), bottom=None):
-    """Adw.NavigationPage with a header bar, like every AshyWall page."""
+def navigation_page(title, content, tag=None, header_end=(), main_action=None):
+    """Adw.NavigationPage with a header bar, like every AshyWall page.
+
+    ``main_action``: button of the header that has no room beside the title in a narrow
+    window, where it opens the content (a :func:`page_layout`)."""
     header = Adw.HeaderBar()
-    for widget in header_start:
-        header.pack_start(widget)
     for widget in reversed(list(header_end)):
         header.pack_end(widget)
     toolbar = Adw.ToolbarView(content=content)
     toolbar.add_top_bar(header)
-    if bottom is not None:
-        toolbar.add_bottom_bar(bottom)
     page = Adw.NavigationPage(child=toolbar, title=title, tag=tag) if tag else \
         Adw.NavigationPage(child=toolbar, title=title)
     page.header = header
     page.toolbar = toolbar
+    if main_action is not None:
+        ADAPTIVE.add_action(main_action, header, content.content_box)
     return page
 
 
@@ -197,7 +198,9 @@ class Adaptive:
 
     def __init__(self):
         self.narrow = False
+        self.compact = False
         self.boxes = []             # on screen; the others take the layout when they are shown
+        self.actions = []           # (button, header, content) of pages kept as long as the window
 
     def attach(self, window, collapse_targets=(), wide="max-width: 1100sp", narrow="max-width: 640sp"):
         """Two window breakpoints (libadwaita applies only the last matching one):
@@ -210,14 +213,34 @@ class Adaptive:
         window.add_breakpoint(medium)
         window.add_breakpoint(small)
         window.connect("notify::current-breakpoint",
-                       lambda w, _p: self.set_narrow(w.get_current_breakpoint() is not None))
+                       lambda w, _p: self.set_narrow(w.get_current_breakpoint() is not None,
+                                                     w.get_current_breakpoint() is small))
 
-    def set_narrow(self, narrow):
-        self.narrow = narrow
+    def set_narrow(self, narrow, compact=False):
+        self.narrow, self.compact = narrow, compact
         for box in self.boxes:
             self._apply(box)
+        for action in self.actions:
+            self._place(*action)
+
+    def add_action(self, button, header, content):
+        header.pack_end(button)
+        self.actions.append((button, header, content))
+        self._place(button, header, content)
+
+    def _place(self, button, header, content):
+        in_content = button.get_parent() is content
+        if self.compact and not in_content:
+            header.remove(button)
+            content.prepend(button)
+        elif not self.compact and in_content:
+            content.remove(button)
+            header.pack_end(button)
 
     def _apply(self, box):
+        if isinstance(box, CompactBox):
+            box.set_compact(self.compact)
+            return
         box.set_orientation(Gtk.Orientation.VERTICAL if self.narrow else Gtk.Orientation.HORIZONTAL)
         if isinstance(box, Gtk.Paned):
             return
@@ -467,16 +490,29 @@ def action_tile(icon, title, callback, tooltip=None):
     return button
 
 
-class StateCard(Gtk.Box):
+class CompactBox(Gtk.Box):
+    """Row of widgets that is a column in a narrow window."""
+
+    __gtype_name__ = "BsmdCompactBox"
+
+    def __init__(self, **properties):
+        super().__init__(**properties)
+        ADAPTIVE.add(self)
+
+    def set_compact(self, compact):
+        self.set_orientation(Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
+
+
+class StateCard(CompactBox):
     """Problem or onboarding card: icon, title, explanation and up to two actions."""
 
     __gtype_name__ = "BsmdStateCard"
 
     def __init__(self):
+        self.icon = Gtk.Image(valign=Gtk.Align.START)
         super().__init__(spacing=18, visible=False)
         self.add_css_class("state-card")
         self.add_css_class("card")
-        self.icon = Gtk.Image(valign=Gtk.Align.START)
         self.icon.add_css_class("state-icon")
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
         self.title = Gtk.Label(xalign=0, wrap=True)
@@ -485,7 +521,7 @@ class StateCard(Gtk.Box):
         self.body.add_css_class("dim-label")
         text.append(self.title)
         text.append(self.body)
-        self.buttons = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        self.buttons = CompactBox(spacing=8, valign=Gtk.Align.CENTER)
         self.append(self.icon)
         self.append(text)
         self.append(self.buttons)
@@ -493,6 +529,10 @@ class StateCard(Gtk.Box):
         self._kind = None
         self._labels = []
         self._callbacks = []
+
+    def set_compact(self, compact):
+        super().set_compact(compact)
+        self.icon.set_halign(Gtk.Align.START if compact else Gtk.Align.FILL)
 
     def show(self, kind, icon, title, body, actions=()):
         """``actions``: (label, callback). A status that says the same again leaves the buttons,

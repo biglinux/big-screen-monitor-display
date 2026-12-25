@@ -127,7 +127,6 @@ class ThemeGallery:
         use = Gtk.Button(label=_("Use This Theme"), tooltip_text=_("Select it for every display; Apply sends it"))
         use.add_css_class("suggested-action")
         use.connect("clicked", lambda _b: self._use(theme_id))
-        header_end = [use]
         about = Adw.PreferencesGroup(title=_("About"))
         description = Adw.ActionRow(title=_(info.description), title_lines=4)
         description.add_css_class("property")
@@ -153,7 +152,7 @@ class ThemeGallery:
         for group in side:
             options.append(group)
         content = ui.page_layout(ui.adaptive_split(preview, options), maximum=1400)
-        page = ui.navigation_page(title, content, tag=f"theme-{theme_id}", header_end=header_end)
+        page = ui.navigation_page(title, content, tag=f"theme-{theme_id}", main_action=use)
         page.use_button = use
         return page
 

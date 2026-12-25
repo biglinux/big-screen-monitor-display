@@ -129,9 +129,11 @@ class RequestRows:
         row.allow.add_css_class("suggested-action")
         row.allow.set_tooltip_text(_("Only if the phone shows the same code"))
         this = weakref.proxy(self)      # the rows are kept here: they must not keep this in turn
+        buttons = ui.CompactBox(spacing=6, valign=Gtk.Align.CENTER)
         for button, approved in ((row.refuse, False), (row.allow, True)):
             button.connect("clicked", lambda b, a=approved: this._decide(b, request["request"], a))
-            row.add_suffix(button)
+            buttons.append(button)
+        row.add_suffix(buttons)
         return row
 
     def _decide(self, button, request_id, approved):

@@ -182,7 +182,7 @@ class MediaPlayerPage:
         content = ui.page_layout(self.banner, ui.adaptive_split(hero, self.preview), gallery,
                                  maximum=1300)
         self.page = ui.navigation_page(_("Big Media Player"), content, tag="big_media_player",
-                                       header_end=[customise])
+                                       main_action=customise)
         # GtkWindow and the sliders use Ctrl+arrows too: the keys are taken on their way down.
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key_pressed)

@@ -338,8 +338,8 @@ class DeepCoolDetail:
         self.diag["conflicts"].set_subtitle(text)
         rivals = [item["name"] for item in self._conflicts if item["kind"] == "process" or item.get("enabled")]
         if rivals:
-            self.banner.set_title(_("Another program drives DeepCool coolers: {names}. While both run, the numbers "
-                                    "may flicker or be wrong.").format(names=", ".join(rivals)))
+            self.banner.set_title(_("Another program drives DeepCool coolers: {names}. The numbers may flicker or "
+                                    "be wrong.").format(names=", ".join(rivals)))
         self.banner.set_revealed(bool(rivals))
 
     def values_changed(self):
