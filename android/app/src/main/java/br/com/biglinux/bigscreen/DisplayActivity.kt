@@ -81,10 +81,15 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         super.onCreate(savedInstanceState)
         store = Store(this)
         setContentView(build())
-        // After Android ended the process, the intent may lead to a computer that was new then.
+        // After Android ended the process, the intent may be from before the cable was plugged in, or
+        // lead to a computer that was new then.
         val saved = savedInstanceState?.getString(STATE_REACHED)?.takeIf { store.computer(it) != null }
-        if (saved != null && intent.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) {
-            setIntent(forComputer(this, saved))
+        if (saved != null) {
+            setIntent(if (savedInstanceState?.getBoolean(STATE_CABLE) == true) {
+                Intent(this, DisplayActivity::class.java).setAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
+            } else {
+                forComputer(this, saved)
+            })
         }
         follow(intent)
         reached = saved
@@ -94,6 +99,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_REACHED, reached)
+        outState.putBoolean(STATE_CABLE, cable)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -775,6 +781,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         /** Marks the intents of [forAddress], which other apps cannot know: the person chose that computer here. */
         private const val EXTRA_CHOSEN = "chosen"
         private const val STATE_REACHED = "reached"
+        private const val STATE_CABLE = "cable"
         private val chosenHere = UUID.randomUUID().toString()
         const val PREF_BRIGHTNESS = "computer_brightness"
         const val PREF_IMMERSIVE = "immersive"
