@@ -15,14 +15,15 @@ Authentication: the kernel reports the peer's uid (SO_PEERCRED). Only the
 user of the active session on seat0 is rendered (``/run/systemd/seats``),
 so on a shared computer one user's agent cannot paint over another user's
 session; without logind the service's own uid and regular users are accepted.
-Limits: frame size, number of connections, per-connection rate.
+Limits: frame size, number of connections, frames and bytes per second. A client
+over one of them, or one that sends anything else than JSON objects, is closed.
 """
 
+import collections
 import errno
 import json
 import logging
 import os
-import queue
 import selectors
 import socket
 import struct
@@ -36,10 +37,12 @@ SYSTEM_SOCKET = "/run/big-screen-monitor-display/media.sock"
 MAX_FRAME = 2 * 1024 * 1024
 MAX_CLIENTS = 8
 MAX_FRAMES_PER_SECOND = 60
+MAX_BYTES_PER_SECOND = 4 * MAX_FRAME
 HEADER = struct.Struct(">I")
 REMOTE_ACTIONS = ("play_pause", "next", "previous", "volume_up", "volume_down", "mute")
 REMOTE_PER_SECOND = 10
 SEATS_DIR = "/run/systemd/seats"
+NOBODY = -1          # logind runs and no session is in front of the computer
 
 
 def encode(message):
@@ -63,31 +66,30 @@ class FrameDecoder:
             if length > MAX_FRAME:
                 raise ValueError("frame too large")
             if len(self.buffer) < HEADER.size + length:
-                if len(self.buffer) > MAX_FRAME + HEADER.size:
-                    raise ValueError("buffer overflow")
                 break
             payload = bytes(self.buffer[HEADER.size:HEADER.size + length])
             del self.buffer[:HEADER.size + length]
             try:
                 message = json.loads(payload.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError) as error:
+            except (ValueError, RecursionError) as error:
                 raise ValueError(f"bad frame: {error}") from None
-            if isinstance(message, dict):
-                messages.append(message)
+            if not isinstance(message, dict):
+                raise ValueError("bad frame: not an object")
+            messages.append(message)
         return messages
 
 
 def peer_uid(sock):
     try:
-        creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-        _pid, uid, _gid = struct.unpack("3i", creds)
+        creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+        _pid, uid, _gid = struct.unpack("iII", creds)
         return uid
     except OSError:
         return None
 
 
 def active_seat_uid(seats_dir=SEATS_DIR, seat="seat0"):
-    """uid of the user in front of the computer (logind), or None when unknown."""
+    """uid of the user in front of the computer, NOBODY, or None without logind."""
     try:
         with open(os.path.join(seats_dir, seat), encoding="utf-8") as handle:
             for line in handle:
@@ -96,7 +98,7 @@ def active_seat_uid(seats_dir=SEATS_DIR, seat="seat0"):
                     return int(value)
     except OSError:
         return None
-    return None
+    return NOBODY
 
 
 def default_authorize(uid, seats_dir=SEATS_DIR):
@@ -119,6 +121,21 @@ def socket_candidates():
 
 # ---------------------------------------------------------------- service side
 
+def _wake_pair():
+    """(read end, write end) that ends a wait in select() from another thread."""
+    reader, writer = socket.socketpair()
+    reader.setblocking(False)
+    writer.setblocking(False)
+    return reader, writer
+
+
+def _wake(writer):
+    try:
+        writer.send(b"\0")
+    except OSError:          # full: already awake; closed: nobody waits any more
+        pass
+
+
 class Server:
     """Accepts agents and hands validated messages to ``on_message(uid, message)``.
 
@@ -135,9 +152,14 @@ class Server:
         self.listener = None
         self.clients = {}
         self.stop_event = threading.Event()
+        self.waker = None
         self.thread = None
         self.rejected = 0
         self.error = None
+
+    @property
+    def listening(self):
+        return self.thread is not None and self.thread.is_alive()
 
     def bind(self):
         directory = os.path.dirname(self.path)
@@ -148,13 +170,17 @@ class Server:
         except OSError:
             pass
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
-        listener.bind(self.path)
-        # Any local user may connect; the peer uid decides what is used.
-        os.chmod(self.path, 0o666)
-        listener.listen(MAX_CLIENTS)
+        try:
+            listener.bind(self.path)
+            # Any local user may connect; the peer uid decides what is used.
+            os.chmod(self.path, 0o666)
+            listener.listen(MAX_CLIENTS)
+        except OSError:
+            listener.close()
+            raise
         listener.setblocking(False)
         self.listener = listener
-        self.selector.register(listener, selectors.EVENT_READ, None)
+        self.selector.register(listener, selectors.EVENT_READ, "listener")
 
     def start(self):
         try:
@@ -163,6 +189,8 @@ class Server:
             self.error = str(error)
             log.warning("media socket unavailable (%s): %s", self.path, error)
             return False
+        self.waker = _wake_pair()
+        self.selector.register(self.waker[0], selectors.EVENT_READ, "wake")
         self.thread = threading.Thread(target=self._loop, name="media-ipc", daemon=True)
         self.thread.start()
         return True
@@ -170,14 +198,14 @@ class Server:
     def stop(self):
         self.stop_event.set()
         if self.thread:
+            _wake(self.waker[1])
             self.thread.join(timeout=2.0)
         for sock in list(self.clients):
             self._drop(sock)
+        self.selector.close()
+        for sock in self.waker or ():
+            sock.close()
         if self.listener:
-            try:
-                self.selector.unregister(self.listener)
-            except (KeyError, ValueError):
-                pass
             self.listener.close()
             try:
                 os.unlink(self.path)
@@ -186,29 +214,30 @@ class Server:
 
     def _loop(self):
         while not self.stop_event.is_set():
-            try:
-                events = self.selector.select(timeout=0.5)
-            except OSError:
-                time.sleep(0.5)
-                continue
-            for key, _mask in events:
-                if key.data is None:
+            for key, _mask in self.selector.select():
+                if key.data == "listener":
                     self._accept()
-                else:
+                elif key.data == "client":
                     self._read(key.fileobj)
 
     def _accept(self):
         try:
             sock, _addr = self.listener.accept()
         except OSError:
+            self.stop_event.wait(0.5)      # out of descriptors: the listener stays readable
             return
+        # A session that left the seat must not hold the places of the next one.
+        for other, state in list(self.clients.items()):
+            if not self.authorize(state["uid"]):
+                self._drop(other)
         uid = peer_uid(sock)
         if len(self.clients) >= MAX_CLIENTS or not self.authorize(uid):
             self.rejected += 1
             sock.close()
             return
         sock.setblocking(False)
-        self.clients[sock] = {"uid": uid, "decoder": FrameDecoder(), "window": time.monotonic(), "count": 0}
+        self.clients[sock] = {"uid": uid, "decoder": FrameDecoder(), "window": time.monotonic(), "count": 0,
+                              "bytes": 0}
         self.selector.register(sock, selectors.EVENT_READ, "client")
 
     def _read(self, sock):
@@ -224,26 +253,28 @@ class Server:
         if not data:
             self._drop(sock)
             return
+        now = time.monotonic()
+        if now - state["window"] >= 1.0:
+            state.update(window=now, count=0, bytes=0)
+        state["bytes"] += len(data)
         try:
-            messages = state["decoder"].feed(data)
+            if state["bytes"] > MAX_BYTES_PER_SECOND:
+                raise ValueError("too many bytes per second")
+            for message in state["decoder"].feed(data):
+                state["count"] += 1
+                if state["count"] > MAX_FRAMES_PER_SECOND:
+                    raise ValueError("too many frames per second")
+                # The seat may have switched users since the connection was made. Closing tells
+                # the agent to send everything again when its user is back.
+                if not self.authorize(state["uid"]):
+                    raise ValueError("no longer the user of the seat")
+                self.on_message(state["uid"], message)
         except ValueError as error:
             log.debug("media agent uid %s: %s", state["uid"], error)
             self._drop(sock)
-            return
-        now = time.monotonic()
-        if now - state["window"] >= 1.0:
-            state["window"], state["count"] = now, 0
-        for message in messages:
-            state["count"] += 1
-            if state["count"] > MAX_FRAMES_PER_SECOND:
-                continue          # flood: drop silently, keep the connection
-            # Re-check: the seat may have switched users since the connection was made.
-            if not self.authorize(state["uid"]):
-                continue
-            try:
-                self.on_message(state["uid"], message)
-            except Exception:  # noqa: BLE001 - a bad message must never kill the server
-                log.exception("media message handler failed")
+        except Exception:  # noqa: BLE001 - a bad message must never kill the server
+            log.exception("media message handler failed")
+            self._drop(sock)
 
     def send(self, uid, message):
         """Send ``message`` to the agents of ``uid``; True when one took it."""
@@ -267,147 +298,87 @@ class Server:
             pass
         sock.close()
         if state and self.on_disconnect:
-            self.on_disconnect(state["uid"])
+            try:
+                self.on_disconnect(state["uid"])
+            except Exception:  # noqa: BLE001 - as in _read
+                log.exception("media disconnect handler failed")
 
 
 # ---------------------------------------------------------------- agent side
 
 class Publisher:
-    """Sends the latest snapshot (coalesced), art and spectrum frames to every
-    reachable service socket from a worker thread, reconnecting with backoff."""
+    """Sends the newest snapshot, the covers and the spectrum to every reachable
+    service and takes its commands, in one thread that sleeps until a socket, a
+    ``publish`` or the next connection attempt wakes it.
+
+    A service that does not take this user closes the connection at once, so
+    nothing is sent, and no attempt counts as good, before ``KEPT_AFTER``.
+    """
 
     RETRY = (1.0, 2.0, 5.0, 10.0)
+    KEPT_AFTER = 0.5
 
     def __init__(self, paths=None):
         self.paths = paths or socket_candidates()
-        self.queue = queue.Queue(maxsize=64)
+        self.lock = threading.Lock()                  # guards pending and latest
+        self.pending = collections.deque(maxlen=64)
         self.latest = {}
-        self.lock = threading.Lock()
-        self.wake = threading.Event()
-        self.stop_event = threading.Event()
-        self.sockets = {}
-        self.next_try = {}
-        self.failures = {}
-        self.connected = set()
+        self.links = {}                               # path -> {"sock", "decoder", "since", "kept"}
+        self.failures = dict.fromkeys(self.paths, 0)
+        self.next_try = dict.fromkeys(self.paths, 0.0)
+        self.connected = frozenset()                  # paths of the services that kept the connection
         self.on_connect = None
-        self.on_command = None            # callable(action) for commands from the service
-        self.decoders = {}
-        self.sock_lock = threading.Lock()
+        self.on_command = None                        # callable(action) for commands from the service
+        self.command_window = (0.0, 0)
+        self.stop_event = threading.Event()
+        self.selector = selectors.DefaultSelector()
+        self.waker = _wake_pair()
+        self.selector.register(self.waker[0], selectors.EVENT_READ, None)
         self.thread = threading.Thread(target=self._loop, name="media-publisher", daemon=True)
-        self.reader = threading.Thread(target=self._read_loop, name="media-commands", daemon=True)
 
     def start(self):
         self.thread.start()
-        self.reader.start()
-
-    def _read_loop(self):
-        """Commands sent back by the service (touch controls). Only the
-        actions of REMOTE_ACTIONS reach ``on_command``."""
-        import select
-        window = (time.monotonic(), 0)
-        while not self.stop_event.is_set():
-            with self.sock_lock:
-                items = list(self.sockets.items())
-            if not items:
-                self.stop_event.wait(0.5)
-                continue
-            try:
-                ready, _, _ = select.select([sock for _path, sock in items], [], [], 0.5)
-            except (OSError, ValueError):
-                continue
-            for path, sock in items:
-                if sock not in ready:
-                    continue
-                try:
-                    data = sock.recv(4096)
-                except BlockingIOError:
-                    continue
-                except OSError:
-                    data = b""
-                if not data:
-                    with self.sock_lock:
-                        if self.sockets.get(path) is sock:
-                            self._close(path)
-                    continue
-                try:
-                    messages = self.decoders.setdefault(path, FrameDecoder()).feed(data)
-                except ValueError:
-                    with self.sock_lock:
-                        if self.sockets.get(path) is sock:
-                            self._close(path)
-                    continue
-                for message in messages:
-                    action = message.get("action") if isinstance(message, dict) else None
-                    if message.get("type") != "command" or action not in REMOTE_ACTIONS:
-                        continue
-                    now = time.monotonic()
-                    if now - window[0] >= 1.0:
-                        window = (now, 0)
-                    if window[1] >= REMOTE_PER_SECOND:
-                        continue
-                    window = (window[0], window[1] + 1)
-                    if self.on_command is not None:
-                        self.on_command(action)
 
     def stop(self):
         self.stop_event.set()
-        self.wake.set()
-        self.thread.join(timeout=2.0)
-        if self.reader.is_alive():
-            self.reader.join(timeout=2.0)
-        with self.sock_lock:
-            for sock in self.sockets.values():
-                sock.close()
+        _wake(self.waker[1])
+        self.thread.join(timeout=5.0)
+        for link in self.links.values():
+            link["sock"].close()
+        self.selector.close()
+        for sock in self.waker:
+            sock.close()
 
     def publish(self, message, coalesce=None):
         """``coalesce`` (e.g. "snapshot") keeps only the newest message of that kind."""
-        if coalesce:
-            with self.lock:
+        with self.lock:
+            if coalesce:
                 self.latest[coalesce] = message
-        else:
-            try:
-                self.queue.put_nowait(message)
-            except queue.Full:
-                pass
-        self.wake.set()
+            else:
+                self.pending.append(message)
+        _wake(self.waker[1])
 
     def _loop(self):
         while not self.stop_event.is_set():
-            self.wake.wait(1.0)
-            self.wake.clear()
             self._connect()
-            messages = []
-            while True:
-                try:
-                    messages.append(self.queue.get_nowait())
-                except queue.Empty:
-                    break
-            with self.lock:
-                latest, self.latest = self.latest, {}
-            messages += list(latest.values())
-            if not messages:
-                continue
-            frames = []
-            for message in messages:
-                try:
-                    frames.append(encode(message))
-                except (ValueError, TypeError):
-                    continue
-            with self.sock_lock:
-                targets = list(self.sockets.items())
-            for path, sock in targets:
-                try:
-                    for frame in frames:
-                        sock.sendall(frame)
-                except OSError:
-                    with self.sock_lock:
-                        if self.sockets.get(path) is sock:
-                            self._close(path)
+            self._settle()
+            self._send()
+            for key, _mask in self.selector.select(self._until_next()):
+                if key.data is None:
+                    key.fileobj.recv(4096)
+                else:
+                    self._receive(key.data)
+
+    def _until_next(self):
+        """Seconds to the next connection attempt or trial end; None: only events matter."""
+        moments = [self.next_try[path] for path in self.paths if path not in self.links]
+        moments += [link["since"] + self.KEPT_AFTER for link in self.links.values() if not link["kept"]]
+        return max(0.0, min(moments) - time.monotonic()) if moments else None
 
     def _connect(self):
         now = time.monotonic()
         for path in self.paths:
-            if path in self.sockets or now < self.next_try.get(path, 0):
+            if path in self.links or now < self.next_try[path]:
                 continue
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
             sock.settimeout(2.0)
@@ -415,23 +386,80 @@ class Publisher:
                 sock.connect(path)
             except OSError as error:
                 sock.close()
-                count = self.failures.get(path, 0)
-                self.failures[path] = count + 1
-                self.next_try[path] = now + self.RETRY[min(count, len(self.RETRY) - 1)]
+                self._retry_later(path)
                 if error.errno not in (errno.ENOENT, errno.ECONNREFUSED):
                     log.debug("media socket %s: %s", path, error)
                 continue
-            with self.sock_lock:
-                self.sockets[path] = sock
-                self.decoders.pop(path, None)
-            self.failures[path] = 0
-            self.connected.add(path)
-            if self.on_connect:
-                self.on_connect(path)
+            self.links[path] = {"sock": sock, "decoder": FrameDecoder(), "since": now, "kept": False}
+            self.selector.register(sock, selectors.EVENT_READ, path)
+
+    def _settle(self):
+        now = time.monotonic()
+        for path, link in self.links.items():
+            if not link["kept"] and now - link["since"] >= self.KEPT_AFTER:
+                link["kept"] = True
+                self.failures[path] = 0
+                self.connected |= {path}
+                if self.on_connect:
+                    self.on_connect(path)
+
+    def _send(self):
+        kept = [(path, link["sock"]) for path, link in self.links.items() if link["kept"]]
+        with self.lock:
+            if not kept:
+                if not self.links:
+                    self.pending.clear()      # everything is sent again at the next connection
+                return
+            messages = [*self.pending, *self.latest.values()]
+            self.pending.clear()
+            self.latest.clear()
+        frames = []
+        for message in messages:
+            try:
+                frames.append(encode(message))
+            except (ValueError, TypeError) as error:
+                log.warning("media %s not sent: %s", message.get("type"), error)
+        for path, sock in kept:
+            try:
+                for frame in frames:
+                    sock.sendall(frame)
+            except OSError:
+                self._close(path)
+
+    def _receive(self, path):
+        """Commands sent back by the service (touch controls). Only the
+        actions of REMOTE_ACTIONS reach ``on_command``."""
+        link = self.links[path]
+        try:
+            data = link["sock"].recv(4096)
+            messages = link["decoder"].feed(data)
+        except (OSError, ValueError):
+            data = b""
+        if not data:
+            self._close(path)
+            return
+        for message in messages:
+            action = message.get("action")
+            if message.get("type") != "command" or action not in REMOTE_ACTIONS:
+                continue
+            now = time.monotonic()
+            start, count = self.command_window
+            if now - start >= 1.0:
+                start, count = now, 0
+            if count >= REMOTE_PER_SECOND:
+                continue
+            self.command_window = (start, count + 1)
+            if self.on_command is not None:
+                self.on_command(action)
 
     def _close(self, path):
-        sock = self.sockets.pop(path, None)
-        self.connected.discard(path)
-        if sock:
-            sock.close()
-        self.next_try[path] = time.monotonic() + 1.0
+        sock = self.links.pop(path)["sock"]
+        self.selector.unregister(sock)
+        sock.close()
+        self.connected -= {path}
+        self._retry_later(path)
+
+    def _retry_later(self, path):
+        delay = self.RETRY[min(self.failures[path], len(self.RETRY) - 1)]
+        self.failures[path] += 1
+        self.next_try[path] = time.monotonic() + delay
