@@ -113,7 +113,7 @@ class Dashboard:
                 ("video-display-symbolic", _("Display settings"), self._open_display),
                 ("applications-graphics-symbolic", _("Kojiro Design Studio"), lambda: window.show_section("kojiro")),
                 ("system-search-symbolic", _("Look for displays"), self._scan),
-                ("utilities-system-monitor-symbolic", _("Diagnose"), window.diagnose)):
+                ("applications-engineering-symbolic", _("Diagnose"), window.diagnose)):
             tiles.append(ui.action_tile(icon_name, label, callback))
         self.brightness_group = Adw.PreferencesGroup()
         self.brightness_row = window._scale("brightness", _("Brightness"), 0, 100, 5,

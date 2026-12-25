@@ -55,8 +55,8 @@ SECTIONS = (
     ("kojiro", N_("Customise"), N_("Kojiro Design Studio"), "applications-graphics-symbolic"),
     ("big_media_player", N_("Customise"), N_("Big Media Player"), "audio-x-generic-symbolic"),
     ("brother_away", N_("Customise"), N_("Brother Away"), "weather-clear-symbolic"),
-    ("performance", N_("System"), N_("Performance"), "speedometer-symbolic"),
-    ("diagnostics", N_("System"), N_("Diagnostics"), "utilities-system-monitor-symbolic"),
+    ("performance", N_("System"), N_("Performance"), "power-profile-performance-symbolic"),
+    ("diagnostics", N_("System"), N_("Diagnostics"), "applications-engineering-symbolic"),
     ("preferences", N_("System"), N_("Preferences"), "preferences-system-symbolic"),
 )
 SECTION_TITLES = {key: title for key, _group, title, _icon in SECTIONS}
@@ -1278,7 +1278,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         state = status.get("state")
         description = diagnostics.describe_state(status)
         if state == "healthy" and not status.get("stalled"):
-            self.diag_card.show("accent", "emblem-ok-symbolic", _("Everything is working"), description, [])
+            self.diag_card.show("accent", "object-select-symbolic", _("Everything is working"), description, [])
         else:
             self.diag_card.show("warning", "dialog-warning-symbolic", _("Attention needed"), description,
                                 [(_("Diagnose"), self._run_diagnostics)])
@@ -1305,7 +1305,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             self.incidents_group.remove(row)
         self._incident_rows = []
         for incident in list(reversed(incidents))[:12]:
-            icon = {"info": "emblem-ok-symbolic", "warning": "dialog-warning-symbolic"}.get(
+            icon = {"info": "object-select-symbolic", "warning": "dialog-warning-symbolic"}.get(
                 incident.get("severity"), "dialog-error-symbolic")
             row = Adw.ActionRow(title=GLib.markup_escape_text(incident.get("message", "")),
                                 subtitle=incident.get("time", "")[:19].replace("T", " "))
@@ -1336,7 +1336,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             self.results_group.remove(row)
         self._result_rows = []
         for check in report["checks"]:
-            icon = "emblem-ok-symbolic" if check["ok"] else (
+            icon = "object-select-symbolic" if check["ok"] else (
                 "dialog-error-symbolic" if check["severity"] == "error" else "dialog-warning-symbolic")
             row = Adw.ActionRow(title=GLib.markup_escape_text(check["title"]),
                                 subtitle=GLib.markup_escape_text(check["detail"]))

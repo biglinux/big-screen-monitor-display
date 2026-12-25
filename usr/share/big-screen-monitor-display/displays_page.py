@@ -777,7 +777,7 @@ class DisplaysPage:
         group.add(touch_row)
         for title, subtitle, action, icon in (
                 (_("Touch test"), _("Draws your finger's path on the panel (hold to leave)"), "touch_test",
-                 "input-touchscreen-symbolic"),
+                 "input-touchpad-symbolic"),
                 (_("Calibrate touch"), _("Opens the navigator's own calibration (tap the crosses)"), "calibrate",
                  "find-location-symbolic"),
                 (_("Close the client on the navigator"),

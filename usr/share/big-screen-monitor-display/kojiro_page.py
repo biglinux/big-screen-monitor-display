@@ -515,7 +515,7 @@ class KojiroPage:
                                          "applications-graphics-symbolic"),
                                         (self.general_page, "general", _("General"), "emblem-system-symbolic"),
                                         (self.advanced_page, "advanced", _("Advanced"),
-                                         "utilities-system-monitor-symbolic")):
+                                         "applications-engineering-symbolic")):
             self.inspector.add_titled_with_icon(page, name, title, icon)
         self._element_groups = []
         self._layer_groups = []

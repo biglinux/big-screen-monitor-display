@@ -471,6 +471,20 @@ def test_pairing_asks_only_on_a_click_and_shows_the_result(tmp_path):
     assert checks["dialogs_freed"] == 0 and checks["open_ticket_closed"] == 4
 
 
+@needs_gui
+def test_icons_come_with_gtk():
+    """An icon Adwaita lacks shows as a broken picture for whoever uses no other theme."""
+    root = "/usr/share/icons/Adwaita"
+    shipped = {name[:-4] for _folder, _folders, names in os.walk(root) for name in names}
+    used = set()
+    for folder, _folders, names in os.walk(APP):
+        for name in names:
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                    used.update(re.findall(r'"([a-z0-9-]+-symbolic)"', handle.read()))
+    assert len(used) > 40 and used <= shipped
+
+
 def test_report_text_has_version_checks_and_journal(config_gui, monkeypatch, tmp_path):
     from bsmd import __version__
     monkeypatch.setattr(config_gui.diagnostics, "run_checks",
