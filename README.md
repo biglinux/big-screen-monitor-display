@@ -174,7 +174,7 @@ acordando sozinho quando o tema volta a ser usado. O mpv precisa do plugin
 `mpv-mpris` para aparecer.
 
 **Escolher o player**: *Automático* (recomendado) mantém o que está tocando e
-não deixa uma aba com um som curto roubar o display; *Último utilizado*; ou um
+não deixa uma aba com um som curto roubar o display; *Último usado*; ou um
 player fixo. Também dá para ignorar aplicativos e escolher um player
 manualmente em *Tocando agora*.
 
@@ -438,8 +438,8 @@ Requer Python 3.10 ou mais novo. Detalhes, garantias e testes sem root em [docs/
 
 1. Abra o link acima no navegador do celular (Android 5.0 ou mais novo) e toque no arquivo baixado. O Android pede para **permitir instalar apps de fontes desconhecidas** para o navegador — é normal fora de uma loja.
 2. No computador, abra **Big Screen Monitor Display › Meus Displays › Celulares e tablets Android**, ligue **Conectar pela rede** e aplique.
-3. Toque em **Adicionar Android…** e leia o QR Code com a câmera do celular (ou abra o app e toque em "Scan the code"). O celular vira mais um display. Também funciona pelo **cabo USB, sem depuração**.
-4. **Longe de casa:** com o [Tailscale](https://tailscale.com) ligado no computador e no celular (mesma conta), o app conecta de qualquer lugar — dados móveis, outro Wi-Fi. Pareie uma vez em casa; o app aprende o endereço `100.x.y.z` sozinho (ou use *Add by address* com ele). Detalhes e firewall em [docs/android/04-conexao-rede.md](docs/android/04-conexao-rede.md#acesso-remoto-tailscale).
+3. Toque em **Adicionar Android…** e leia o QR Code com a câmera do celular (ou abra o app e toque em **Ler o código**). O celular vira mais um display. Também funciona pelo **cabo USB, sem depuração**.
+4. **Longe de casa:** com o [Tailscale](https://tailscale.com) ligado no computador e no celular (mesma conta), o app conecta de qualquer lugar — dados móveis, outro Wi-Fi. Pareie uma vez em casa; o app aprende o endereço `100.x.y.z` sozinho (ou use **Adicionar pelo endereço** com ele). Detalhes e firewall em [docs/android/04-conexao-rede.md](docs/android/04-conexao-rede.md#acesso-remoto-tailscale).
 
 Outras versões, notas e o `SHA256SUMS` ficam nas [releases](https://github.com/ruscher/big-screen-monitor-display/releases). Desde a 5.5.2 o APK é assinado com a **chave oficial** do projeto (pacote `br.com.biglinux.bigscreen`) e as atualizações instalam por cima, mantendo o pareamento. Quem tem a versão de depuração da 5.5.1 ou anterior (`br.com.biglinux.bigscreen.debug`) instala a nova ao lado, pareia uma vez e desinstala a antiga. O app pede só permissões de rede. Compilar o APK, firewall e detalhes: [docs/android](docs/android/12-instalacao-e-apk.md).
 
@@ -537,7 +537,7 @@ HEALTHY ⇄ DEGRADED → RECOVERING → HEALTHY
                DISCONNECTED → RETRYING → FAILED → systemd reinicia
 ```
 
-Erro transitório degrada; dois seguidos ou desconexão reabrem o driver, redetectam o dispositivo, reaplicam o brilho e mandam um quadro completo. Ausente: espera sondando a cada 2 s. Presente mas mudo: backoff 1→30 s, reset USB **somente** do próprio display na 4ª tentativa, e após 8 falhas o processo sai para o systemd reiniciar (atraso de 5 s a 5 min).
+Erro transitório degrada; dois seguidos ou desconexão reabrem o driver, redetectam o dispositivo, reaplicam o brilho e mandam um quadro completo. Ausente: espera sondando a cada 2 s. Presente mas mudo: backoff 1→30 s, reset USB **somente** do próprio display na 4ª tentativa, e após 8 falhas uma tentativa por minuto. Quando todos os displays chegam a esse ponto, o processo sai para o systemd reiniciar (atraso de 5 s a 5 min).
 
 ### systemd
 
@@ -591,7 +591,7 @@ O Automático limita os temas animados a 8 fps (as poses são desenhadas "em doi
 
 ### Traduções
 
-Textos marcados com gettext (`locale/big-screen-monitor-display.pot`, 1747 mensagens) e traduzidos em 28 idiomas em `locale/*.po`, compilados no PKGBUILD. Depois de mudar um texto, rode `tools/update-pot.sh`; os testes falham se o `.pot` não acompanhar o código ou se algum catálogo tiver mensagem sem tradução. Como as traduções são feitas e revisadas: [docs/i18n.md](docs/i18n.md).
+Textos marcados com gettext (`locale/big-screen-monitor-display.pot`) e traduzidos em 28 idiomas em `locale/*.po`, compilados no PKGBUILD. Depois de mudar um texto, rode `tools/update-pot.sh`; os testes falham se o `.pot` não acompanhar o código ou se algum catálogo tiver mensagem sem tradução. Como as traduções são feitas e revisadas: [docs/i18n.md](docs/i18n.md).
 
 ---
 
@@ -601,7 +601,7 @@ Textos marcados com gettext (`locale/big-screen-monitor-display.pot`, 1747 mensa
 
 | Sintoma | O que fazer |
 | --- | --- |
-| Display apagado ou parado | Janela → **Diagnóstico** → *Diagnosticar meu display*. *Recuperar o display agora* reconecta sem reiniciar o serviço. |
+| Display apagado ou parado | Janela → **Diagnóstico** → *Diagnosticar*. *Recuperar o display agora* reconecta sem reiniciar o serviço. |
 | "Display não encontrado" | Confira o cabo, troque de porta, evite hubs sem fonte. `error -71` em `journalctl -k` indica problema elétrico (cabo, porta ou alimentação). |
 | Display "aguardando a escolha do modelo" | O identificador USB é compartilhado (ex.: `1a86:5722` sem número de série conhecido) ou o dispositivo serial não é reconhecido. Em **Meus Displays**, escolha o modelo e pressione *Aplicar*. |
 | Display atribuído manualmente dá "permissão" | Só os IDs da tabela recebem acesso pelo udev. Crie uma regra local para aquele dispositivo (veja [docs/14](docs/14-deteccao.md)). |
@@ -635,7 +635,7 @@ Textos marcados com gettext (`locale/big-screen-monitor-display.pot`, 1747 mensa
 ## 🧪 Desenvolvimento
 
 ```bash
-python3 -m pytest -q tests                                  # 1409 testes, sem hardware (os de D-Bus usam um barramento privado)
+python3 -m pytest -q tests                                  # sem hardware (os de D-Bus usam um barramento privado)
 ./tools/make_screenshots.sh                                 # regenera docs/images
 python3 usr/share/big-screen-monitor-display/main.py --simulate 480x320 --snapshot /tmp/f.png
 BSM_CONFIG=/tmp/s.json python3 usr/share/big-screen-monitor-display/config_gui.py
@@ -674,7 +674,7 @@ usr/share/big-screen-monitor-display/
     ├── dashboard.py     tema Padrão (8 esquemas de cores)
     ├── gkrellm.py       tema GKrellM em módulos
     ├── legacy_themes.py Planet, Computador Antigo e utilitários compartilhados
-    ├── diagnostics.py   "Diagnosticar meu display"
+    ├── diagnostics.py   verificações da página Diagnóstico
     ├── sound.py         efeitos sonoros opcionais
     └── brother_away/    personagem, mundo, poses, narrativa, histórias, falas, overlay
 usr/lib/big-screen-monitor-display/bsm-helper    assistente Polkit

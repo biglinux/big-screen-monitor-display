@@ -25,7 +25,7 @@ reconstruídos sobre a arquitetura do projeto (doc 22 explica por quê).
 * **As bandejas nunca abrem um dispositivo.** Telas, estados e conexão/desconexão
   vêm do `status.json` que o serviço reescreve a cada 2 s; o serviço é quem
   acompanha o udev e reconecta. Assim não há disputa pela porta serial ou pelo
-  hidraw e uma tela desconectada aparece em até 2 s, sem laço de erros.
+  hidraw e uma tela desconectada aparece em poucos segundos, sem laço de erros.
 * **Gravação igual à da janela de configuração** (`bsmd/control.py`, usado pelos
   dois lados): validação de `bsmd.settings`, escrita atômica com `.bak`, sempre
   por `pkexec bsm-helper apply-settings` fora do modo de desenvolvimento. Só o
@@ -34,9 +34,9 @@ reconstruídos sobre a arquitetura do projeto (doc 22 explica por quê).
   gravação por vez; mudanças feitas durante uma gravação entram na próxima (a mais
   nova sempre por último). Se falhar (autorização negada, `pkexec` ausente), a
   janela volta a mostrar o valor realmente salvo e explica o erro.
-* **Global ou por display, como a janela**: "Todas as telas" grava o valor global
-  e remove os overrides daquela chave (o tema escolhido chega a todas); escolher
-  uma tela grava só nela. As chaves `dc_*` são sempre do cooler escolhido.
+* **Global ou por display, como a janela**: "Todos os displays" grava o valor global
+  e remove os overrides daquela chave (o tema escolhido chega a todos); escolher
+  um display grava só nele. As chaves `dc_*` são sempre do cooler escolhido.
 * **Leve**: `bsmd.control`/`bsmd.statusfile` não importam Pillow, numpy nem os
   temas (≈30 ms). As miniaturas da galeria são desenhadas pelo mesmo
   `themes.render_for_panel` do serviço num subprocesso de baixa prioridade, no
@@ -49,7 +49,7 @@ a bandeja inicia na hora (só o ícone) e com cada sessão — é a mesma entrad
 autostart que o item "Iniciar com a sessão" do menu da bandeja escreve.
 Desligado: a bandeja em execução recebe `quit` pelo socket
 `$XDG_RUNTIME_DIR/<app>-<uid>.sock` e a entrada sai do autostart. A página
-mostra "Rodando" e explica quando o desktop não tem bandeja ou falta o PyQt.
+mostra "Em execução" e explica quando o desktop não tem bandeja ou falta o PyQt.
 
 Ao abrir a janela, a bandeja ligada que não estiver rodando é iniciada. Na
 primeira vez em que há um aparelho conectado e o desktop tem bandeja, a do tipo

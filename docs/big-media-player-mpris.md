@@ -62,7 +62,7 @@ medidos pelo agente — agente e displays chegam ao mesmo resultado.
 | Modo | Regra |
 | --- | --- |
 | Automático (padrão) | mantém o player atual enquanto toca; outro só assume se o atual estiver pausado/parado/ausente **e** o novo tocar há ≥ 2 s; clipes < 8 s nunca assumem (sons de notificação, prévias ao passar o mouse) |
-| Último utilizado | o player com atividade mais recente assume na hora |
+| Último usado | o player com atividade mais recente assume na hora |
 | Fixo | o player cujo nome/identidade contém o padrão (ex.: `spotify`); automático enquanto ele não existir |
 | Troca automática desligada | mantém o atual enquanto existir |
 | Ignorados | lista separada por vírgulas; nunca escolhidos |

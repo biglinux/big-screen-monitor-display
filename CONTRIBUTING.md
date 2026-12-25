@@ -17,15 +17,15 @@ welcome too.*
 ## Rodando a partir do código
 
 ```bash
-./install-system.sh --print-deps    # pacotes que faltam neste sistema
+./install-system.sh --print-deps    # pacotes que o programa usa neste sistema
 ./run-local.sh config               # janela de configuração
 ./run-local.sh --simulate 480x320 --snapshot /tmp/frame.png   # sem hardware
 QT_QPA_PLATFORM=offscreen python -m pytest -q tests
 ```
 
-O serviço instalado e o `run-local.sh` não disputam o mesmo display: pare o
-serviço (`sudo systemctl stop big-screen-monitor-display`) antes de testar um
-painel com o código local.
+O serviço instalado e o `run-local.sh` disputam o mesmo display, e só um pode
+abri-lo: pare o serviço (`sudo systemctl stop big-screen-monitor-display`) antes de
+testar um painel com o código local.
 
 ## Regras para um PR ser aceito
 
@@ -48,7 +48,7 @@ painel com o código local.
 ## Arquivos grandes
 
 `runtime.py`, `legacy_themes.py`, `config_gui.py`, `kojiro_page.py` e
-`smartmonitor/capture.py` passam de 1.400 linhas. **Divida um deles só quando já
+`smartmonitor/capture.py` têm perto de 1.400 linhas ou mais. **Divida um deles só quando já
 for mexer nele por outro motivo**, num PR só de movimentação (sem mudar
 comportamento), com os testes verdes antes e depois. Nunca reescreva tudo de uma
 vez: o ganho não aparece para o usuário e o risco de regressão é alto.

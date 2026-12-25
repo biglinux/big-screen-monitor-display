@@ -24,8 +24,9 @@ Um tema estático legitimamente não envia nada. Cada subsistema registra
 **operações em andamento** (`begin("present")` … `end()`). O supervisor
 detecta:
 
-- operação presa: `present` em andamento há mais de 30 s;
-- ausência de progresso: nenhuma iteração há mais de 30 s;
+- operação presa: um envio ao display em andamento há mais de 30 s, ou um desenho ou
+  uma medição há mais de 20 s;
+- ausência de progresso: nenhuma iteração há mais de 30 s (20 s na telemetria);
 - thread morta.
 
 Nesses casos o supervisor **para de enviar `WATCHDOG=1`** e registra um
@@ -55,7 +56,7 @@ STARTING ─► RECOVERING ─► HEALTHY ◄─► DEGRADED
                │   ▲          │           │
                │   │          └───────────┴──► RECOVERING
                ▼   │
-        DISCONNECTED ─► RETRYING ─► FAILED ─► (processo sai com código 3)
+        DISCONNECTED ─► RETRYING ─► FAILED ─► (todos os displays: sai com código 3)
 ```
 
 Transições inválidas levantam `InvalidTransition` (testado). Regras:
@@ -67,7 +68,7 @@ Transições inválidas levantam `InvalidTransition` (testado). Regras:
 | Reabertura | redetecta o dispositivo, reaplica brilho, envia quadro completo |
 | Dispositivo ausente | `RETRYING` com sonda a cada 2 s, indefinidamente, sem contar como falha |
 | Presente mas sem responder | backoff exponencial (1 → 30 s, jitter 20%); na 4ª tentativa, reset USB **somente** do dispositivo validado por VID/PID |
-| 8 falhas com dispositivo presente | `FAILED`; no serviço, sai com código 3 para o systemd reiniciar o processo (contexto libusb novo) |
+| 8 falhas com dispositivo presente | `FAILED`: uma tentativa a cada 60 s. No serviço, só quando todos os displays chegam a esse estado ele sai com código 3, para o systemd reiniciar o processo (contexto libusb novo) |
 | `permission`/`busy` | nunca escalam para `FAILED` (reiniciar não resolve); tentativas a cada ≥ 10 s com mensagem acionável |
 
 Nenhuma etapa reseta controladores, hubs ou portas inteiras.
@@ -108,7 +109,7 @@ transport: incident kind=recovered display communication restored model=AX206 DP
 
 ## Diagnóstico acessível
 
-- **Interface → Diagnóstico → "Diagnosticar meu display"**: serviço ativo e
+- **Interface → Diagnóstico → "Diagnosticar"**: serviço ativo e
   habilitado, display no USB, permissões do nó, regra udev, helper, unit
   sobrescrita em `/etc`, arquivo de configurações, frescor do relatório,
   estado do enlace, pipeline, erros recentes. Itens com problema oferecem
