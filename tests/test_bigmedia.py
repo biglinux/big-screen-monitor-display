@@ -11,7 +11,7 @@ from PIL import Image
 
 from bsmd import runtime, settings, telemetry, themes
 from bsmd.bigmedia import BigMediaPlayerTheme, layout, logo_candidates, paint, skins
-from bsmd.media import hub, model
+from bsmd.media import hub, ipc, model
 
 SIZES = [(480, 320), (320, 480), (320, 240), (800, 480), (160, 80), (80, 160), (1920, 480), (480, 480),
          (1280, 720)]
@@ -160,6 +160,52 @@ def test_idle_modes(mode):
     image = themes.render_for_panel(theme, 480, 320, values(bmp_idle_mode=mode, bmp_idle_after=5), ctx)
     if mode == "rest":
         assert max(max(px) for px in pixels(image.resize((40, 40)))) < 120
+
+
+@pytest.fixture
+def seat(monkeypatch):
+    """(hub of the service, set the user in front of the computer)."""
+    active = [1000]
+    monkeypatch.setattr(ipc, "active_seat_uid", lambda *_args: active[0])
+    monkeypatch.setattr(time, "time", lambda: 1_750_000_000.0)
+    return hub.MediaHub("/nowhere/media.sock"), lambda uid: active.__setitem__(0, uid)
+
+
+def play(service_hub, uid, title, color):
+    service_hub.on_message(uid, {"type": "art", "id": f"cover{uid}", "w": 40, "h": 40,
+                                 "rgb": base64.b64encode(bytes(color) * 1600).decode()})
+    service_hub.on_message(uid, {"type": "snapshot", "v": 1, "active": "org.mpris.MediaPlayer2.spotify",
+                                 "players": [wire(title=title, art=f"cover{uid}")]})
+
+
+@pytest.mark.parametrize("next_user,kept", [(1001, False), (ipc.NOBODY, False), (1000, True), (None, True)],
+                         ids=["another", "nobody", "same", "no logind"])
+def test_last_track_is_kept_only_for_its_user(seat, next_user, kept):
+    service_hub, switch_to = seat
+    options = {"bmp_idle_mode": "last_art", "bmp_tele_mode": "hidden", "bmp_animations": "off"}
+    switch_to(None if next_user is None else 1000)
+    play(service_hub, 1000, "Private song", (200, 0, 0))
+    _image, theme = render(service_hub.view(), **options)
+    service_hub._disconnected(1000)
+    switch_to(next_user)
+    view = service_hub.view()
+    assert view.players == []
+    image, _theme = render(view, theme=theme, **options)
+    untouched, _theme = render(view, **options)
+    assert (image.tobytes() != untouched.tobytes()) is kept
+
+
+def test_cover_of_the_previous_user_never_fades_into_the_next(seat):
+    service_hub, switch_to = seat
+    play(service_hub, 1000, "Song of A", (250, 0, 0))
+    play(service_hub, 1001, "Song of B", (0, 0, 250))
+
+    def red(image):
+        return sum(r > 100 and g < 40 and b < 200 for r, g, b in pixels(image))
+    image, theme = render(service_hub.view())
+    shown = red(image)
+    switch_to(1001)
+    assert red(render(service_hub.view(), theme=theme)[0]) < shown / 10
 
 
 def test_idle_hands_over_to_another_theme_and_comes_back():

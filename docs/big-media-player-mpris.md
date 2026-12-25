@@ -42,14 +42,16 @@ consultado por scraping. Miniaturas não quadradas são mostradas inteiras
 
 | Origem | Regras |
 | --- | --- |
-| `file://` | arquivo regular, ≤ 6 MiB (lido como o usuário, no agente) |
+| `file://` | arquivo regular deste computador, ≤ 6 MiB (lido como o usuário, no agente); relido a cada faixa se a data ou o tamanho mudou, porque muitos players gravam cada capa por cima da anterior |
 | `data:image/...;base64` | ≤ 6 MiB |
-| `http(s)://` | timeout 6 s, ≤ 6 MiB, até 3 redirecionamentos, cada salto só http(s) e só para endereços públicos (bloqueia loopback, privados, link-local, multicast, reservados), sem credenciais na URL |
+| `http(s)://` | 6 s por resposta e 20 s no total (sem contar a busca do endereço, que segue o prazo do sistema), ≤ 6 MiB, até 3 redirecionamentos, cada salto só http(s) e só para endereços públicos (bloqueia loopback, privados, 100.64.0.0/10, link-local, multicast, reservados, também dentro de IPv6), sem credenciais na URL. A conexão vai para o endereço conferido, sem resolver o nome de novo, e o certificado continua sendo o do nome; por isso não usa proxy |
 
-Decodificação com Pillow, apenas JPEG/PNG/WebP/GIF/BMP, ≤ 40 Mpx, reduzida a
-240 px. Cache em `~/.cache/big-screen-monitor-display/art` (300 arquivos /
-40 MB, LRU) + 24 em memória. Downloads em threads (2 simultâneos), nunca no
-loop principal nem no render.
+Decodificação com Pillow, uma por vez, apenas JPEG/PNG/WebP/GIF/BMP, ≤ 40 Mpx
+(WebP ≤ 16 Mpx, que o decodificador ocupa quatro vezes), reduzida a 240 px antes de
+qualquer outra conta. Cache das capas remotas em
+`~/.cache/big-screen-monitor-display/art` (300 arquivos / 40 MB, LRU) + 24 em
+memória. Downloads em threads (2 simultâneos), nunca no loop principal nem no
+render. Uma capa que falhou é pedida de novo na próxima faixa, depois de um minuto.
 
 ## ActivePlayerManager (`bsmd/media/selection.py`)
 

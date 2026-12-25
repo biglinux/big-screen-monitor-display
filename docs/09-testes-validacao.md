@@ -14,7 +14,7 @@ exigem hardware nem GTK. CI: `.github/workflows/tests.yml` (pytest + `msgfmt -c`
 | `test_runtime.py` | 10 | pipeline completo com painel simulado: entrega de quadros, **recuperação de desconexão no meio da transferência**, timeout transitório sem reabrir, desconectar/reconectar, ausente na partida, **transferência travada suspende o watchdog e retoma**, falha persistente sai com código 3, mudanças ao vivo sem reconectar, tema quebrado cai para Dark, `status.json` |
 | `test_helper.py` | 11 | só verbos fixos, JSON validado, entrada grande, somente esta unit, SIGUSR1 |
 | `test_brother_away.py` | 32 | 5 resoluções/orientações, escala inteira, **cada uma das 14 histórias até o fim passando pelas 4 fases**, interrupção restaura o mundo, baixa repetição, **um dia simulado** sem erros e com memória limitada, modo estático, persistência atômica e tolerante a lixo, prévia não grava, histerese das reações, humor/bordões, overlay sem dados, posições do overlay |
-| `test_sound.py` | 4 | WAVs válidos, mapeamento de eventos, eventos limitados, autostart |
+| `test_sound.py` | 6 | WAVs válidos, mapeamento de eventos, eventos limitados, autostart, só eventos novos, volume e ritmo |
 | `test_themes.py` | 93 | Padrão, GKrellM, Planet e Computador Antigo em 7 resoluções (incluindo 240×320 e 1024×600), os 8 esquemas, todas as combinações de painel lateral/valores/barras, tudo desligado, `fit()` nunca excede a largura, ids antigos, colunas do GKrellM, ausência de dados inventados, cores de destaque preservando a Terra, paletas e cartões do Computador Antigo, regressão da recoloração de ícones |
 
 ## Simulação de falhas (painel simulado)

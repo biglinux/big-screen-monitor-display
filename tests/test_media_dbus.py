@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -22,8 +23,9 @@ if not shutil.which("dbus-daemon"):
     pytest.skip("dbus-daemon not installed", allow_module_level=True)
 
 from bsmd import runtime, settings, themes  # noqa: E402
-from bsmd.media import agent, hub, ipc, model, mpris, volume  # noqa: E402
+from bsmd.media import agent, artwork, hub, ipc, model, mpris, volume  # noqa: E402
 from mpris_fake import FakePlayer  # noqa: E402
+from test_media import png_bytes  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -207,8 +209,17 @@ def test_agent_control_interface_single_instance(bus_address, monkeypatch, tmp_p
     settings.save(dict(settings.defaults(), theme="big_media_player"), str(config))
     env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=bus_address, BSM_CONFIG=str(config),
                XDG_RUNTIME_DIR=str(tmp_path), XDG_CACHE_HOME=str(tmp_path))
-    main = os.path.join(os.path.dirname(__file__), "..", "usr", "share", "big-screen-monitor-display", "main.py")
-    proc = subprocess.Popen([sys.executable, main, "--media-agent"], env=env, stdout=subprocess.DEVNULL,
+    app = os.path.join(os.path.dirname(__file__), "..", "usr", "share", "big-screen-monitor-display")
+    # The real command, away from the sound and the display service of this computer.
+    command = [sys.executable, "-c", f"""
+import runpy, sys
+sys.path.insert(0, {app!r})
+from bsmd.media import ipc, volume
+volume.BACKENDS, ipc.SYSTEM_SOCKET = (), {str(tmp_path / "media.sock")!r}
+sys.argv = ["main.py", "--media-agent"]
+runpy.run_path({os.path.join(app, "main.py")!r}, run_name="__main__")
+"""]
+    proc = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     try:
         conn = connect(bus_address)
@@ -217,7 +228,7 @@ def test_agent_control_interface_single_instance(bus_address, monkeypatch, tmp_p
         assert state["type"] == "snapshot" and state["players"] == []
         ok, message = agent.call_agent(conn, "next")
         assert not ok and message == "no media player"
-        second = subprocess.run([sys.executable, main, "--media-agent"], env=env, timeout=15, capture_output=True)
+        second = subprocess.run(command, env=env, timeout=15, capture_output=True)
         assert second.returncode == 0          # already running: exits at once
         assert proc.poll() is None
     finally:
@@ -268,3 +279,228 @@ def test_agent_goes_dormant_and_wakes_up_with_the_theme(bus_address, monkeypatch
     finally:
         first._deactivate()
         second._deactivate()
+
+
+# ---------------------------------------------------------------- covers of a whole list
+
+@pytest.fixture
+def display(bus_address, player_conn, monkeypatch, tmp_path):
+    """(core, player, hub) with covers in ``tmp_path``: ``agent -> service`` without the socket."""
+    monkeypatch.setattr(volume, "BACKENDS", ())
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    service_hub = hub.MediaHub()
+    core = agent.MediaCore(connect(bus_address), dict(settings.defaults(), theme="big_media_player"),
+                           sink=lambda message, coalesce=None: service_hub.on_message(1000, message))
+    core.start()
+    fake = FakePlayer(player_conn, "covers")
+    fake.set_status("Playing")
+    assert spin(lambda: fake.name in core.watcher.players and core.watcher.players[fake.name].ready)
+    yield core, fake, service_hub
+    fake.close()
+    core.close()
+
+
+def shown_cover(service_hub):
+    view = service_hub.view()
+    image = view.art(view.players[0]["art"]) if view.players else None
+    return image.getpixel((0, 0)) if image is not None else None
+
+
+def test_covers_return_after_a_long_list(display, tmp_path):
+    from PIL import Image
+    _core, fake, service_hub = display
+    colors = [(10 * index, 0, 0) for index in range(hub.ART_CACHE + 2)]
+    for index, color in enumerate(colors):
+        Image.new("RGB", (4, 4), color).save(tmp_path / f"{index}.png")
+    for index in [*range(len(colors)), 0, 1]:
+        fake.art_url = (tmp_path / f"{index}.png").as_uri()
+        fake.set_track(index)
+        assert spin(lambda wanted=colors[index]: shown_cover(service_hub) == wanted), f"cover {index}"
+
+
+def test_player_running_through_covers_waits_for_the_last(display, monkeypatch):
+    core, fake, service_hub = display
+    release = threading.Event()
+
+    def fetch(url):
+        release.wait(5)
+        return png_bytes((4, 4), (int(url.rpartition("/")[2]), 0, 0), "BMP")
+    monkeypatch.setattr(artwork, "fetch", fetch)
+    player = core.watcher.players[fake.name]
+    for index in range(200):
+        player.meta["art_url"] = f"https://cover.example/{index}"
+        core._update_art(fake.name, player, True)
+    assert list(core.loader.pending) == ["https://cover.example/199"]
+    release.set()
+    assert spin(lambda: shown_cover(service_hub) == (199, 0, 0))
+
+
+def test_cover_that_failed_is_tried_on_the_next_track(display, monkeypatch):
+    core, fake, service_hub = display
+    network = []
+
+    def fetch(_url):
+        if not network:
+            raise artwork.ArtError("network down")
+        return png_bytes((4, 4), (90, 0, 0), "BMP")
+    monkeypatch.setattr(artwork, "fetch", fetch)
+    monkeypatch.setattr(artwork, "FAILED_FOR", 0.0)
+    fake.art_url = "https://cover.example/album"
+    fake.set_track(1)
+    assert spin(lambda: core.art[fake.name][2] == "error")
+    network.append("up")
+    fake.set_track(2)                            # another track of the same album
+    assert spin(lambda: shown_cover(service_hub) == (90, 0, 0))
+
+
+def test_long_cover_address_does_not_fill_the_snapshot(display):
+    core, fake, service_hub = display
+    fake.art_url = "file:///" + "x" * 15_000
+    fake.set_track(1)
+    assert spin(lambda: core.art[fake.name][2] == "error")
+    assert len(ipc.encode(core.snapshot())) < 10_000
+    assert spin(lambda: service_hub.view().agent["errors"])
+
+
+def test_cover_in_use_outlives_the_covers_of_another_player(display, bus_address, tmp_path):
+    from PIL import Image
+    _core, album, service_hub = display
+    red, blues = (250, 0, 0), [(0, 0, 5 * index) for index in range(hub.ART_CACHE + 2)]
+    for index, color in enumerate([*blues, red]):
+        Image.new("RGB", (4, 4), color).save(tmp_path / f"{index}.png")
+
+    def cover_of(fake):
+        view = service_hub.view()
+        player = next((p for p in view.players if p["bus"] == fake.name), {})
+        image = view.art(player.get("art"))
+        return image.getpixel((0, 0)) if image is not None else None
+    album.art_url = (tmp_path / f"{len(blues)}.png").as_uri()
+    album.set_track(0)
+    assert spin(lambda: cover_of(album) == red)
+    album.set_status("Paused")
+    browser = FakePlayer(connect(bus_address), "browsercovers")
+    try:
+        browser.set_status("Playing")
+        for index, color in enumerate(blues):
+            browser.art_url = (tmp_path / f"{index}.png").as_uri()
+            browser.set_track(index)
+            assert spin(lambda wanted=color: cover_of(browser) == wanted), f"cover {index}"
+        assert cover_of(album) == red
+        album.set_status("Playing")
+        album.set_track(1)                       # the next track of the same album
+        spin(lambda: False, 0.2)
+        assert cover_of(album) == red
+    finally:
+        browser.close()
+
+
+def test_cover_file_written_over_is_shown(display, tmp_path):
+    from PIL import Image
+    _core, fake, service_hub = display
+    cover = tmp_path / "current.png"
+    fake.art_url = cover.as_uri()
+    for index, color in enumerate([(200, 0, 0), (0, 200, 0), (0, 0, 200)]):
+        Image.new("RGB", (4, 4), color).save(cover)
+        os.utime(cover, ns=(index, index))
+        fake.set_track(index)
+        assert spin(lambda wanted=color: shown_cover(service_hub) == wanted), f"track {index}"
+
+
+# ---------------------------------------------------------------- values a player may send
+
+def test_odd_player_values_are_survived(display):
+    core, fake, service_hub = display
+    fake.extra = {"mpris:length": GLib.Variant("d", float("inf")), "xesam:title": GLib.Variant("s", "t" * 3_000_000),
+                  "xesam:artist": GLib.Variant("as", ["a" * 1000] * 5000),
+                  "mpris:trackid": GLib.Variant("s", "/not a path"),
+                  "mpris:artUrl": GLib.Variant("s", "file:///" + "x" * 9_000_000)}
+    fake.props["Rate"] = float("inf")
+    fake.changed("Metadata", "Rate")
+    player = core.watcher.players[fake.name]
+    assert spin(lambda: player.meta["title"].startswith("ttt"))
+    assert player.meta["length_us"] is None and player.rate == 1.0 and player.meta["art_url"] == ""
+    assert len(ipc.encode(core.snapshot())) < 10_000
+    assert spin(lambda: service_hub.view().players[0]["title"] == "t" * model.MAX_TEXT)
+
+    replies = []
+    core.command("seek_to", "", 5_000_000, lambda ok, message: replies.append(ok))
+    assert spin(lambda: replies == [True])
+    assert [name for name, _args in fake.calls] == ["Seek"]            # SetPosition needs an object path
+    for value in (float("inf"), float("nan")):
+        core.command("seek_to", "", value, lambda ok, message: replies.append(ok))
+        core.command("volume_set", "", value, lambda ok, message: replies.append(ok))
+    assert replies == [True] + [False] * 4
+
+    # A new session finds the same player already with those values.
+    other = mpris.MprisWatcher(core.conn, lambda bus, areas: None)
+    other.start()
+    try:
+        assert spin(lambda: fake.name in other.players and other.players[fake.name].ready)
+    finally:
+        other.stop()
+
+
+def test_two_names_on_one_connection_are_both_followed(watcher, player_conn):
+    w, _events = watcher
+    fake = FakePlayer(player_conn, "namea")
+    second = "org.mpris.MediaPlayer2.nameb"
+    owner = Gio.bus_own_name_on_connection(player_conn, second, Gio.BusNameOwnerFlags.NONE, None, None)
+    try:
+        assert spin(lambda: all(name in w.players and w.players[name].ready for name in (fake.name, second)))
+        fake.set_status("Playing")
+        assert spin(lambda: [w.players[name].status for name in (fake.name, second)] == ["Playing"] * 2)
+        fake.seek_to(70_000_000)
+        assert spin(lambda: all(w.players[name].position_us >= 70_000_000 for name in (fake.name, second)))
+        Gio.bus_unown_name(owner)
+        owner = None
+        assert spin(lambda: second not in w.players)
+        fake.set_status("Paused")
+        assert spin(lambda: w.players[fake.name].status == "Paused")
+    finally:
+        if owner:
+            Gio.bus_unown_name(owner)
+        fake.close()
+
+
+# ---------------------------------------------------------------- commands the agent refuses
+
+def test_commands_a_player_does_not_announce_are_not_sent(display):
+    core, fake, _service_hub = display
+    player = core.watcher.players[fake.name]
+    replies = []
+    player.shuffle = player.loop = player.volume = None           # properties this player does not have
+    for action in ("shuffle", "loop", "player_volume"):
+        core.command(action, "", 1.0, lambda ok, message: replies.append(ok))
+    assert replies == [False] * 3
+    replies.clear()
+    player.shuffle, player.loop, player.volume = False, "None", 0.5
+    fake.set_caps(CanSeek=False, CanControl=False)
+    assert spin(lambda: not player.can["control"] and not player.can["seek"])
+    for action in ("play_pause", "stop", "seek_to", "seek_by", "shuffle", "loop", "player_volume", "launch"):
+        core.command(action, "", 1.0, lambda ok, message: replies.append(ok))
+    assert replies == [False] * 8
+    spin(lambda: False, 0.2)
+    assert fake.calls == []
+
+
+def test_player_volume_and_seek_stay_in_range(display):
+    core, fake, _service_hub = display
+    player = core.watcher.players[fake.name]
+    for action, value in (("player_volume", 9.0), ("player_volume", -1.0), ("seek_to", 1e15), ("seek_to", -5.0)):
+        fake.calls.clear()
+        core.command(action, "", value)
+        assert spin(lambda: fake.calls)
+        got = fake.calls[0][-1]
+        assert got in ({"player_volume": (1.0, 0.0),
+                        "seek_to": (("/test/track/0", player.meta["length_us"] - 1), ("/test/track/0", 0))}[action])
+
+
+def test_dormant_agent_refuses_calls(bus_address, monkeypatch, tmp_path):
+    monkeypatch.setenv("BSM_CONFIG", str(tmp_path / "settings.json"))
+    answers = []
+
+    class Invocation:
+        def return_dbus_error(self, name, _message):
+            answers.append(name)
+    agent.Agent()._on_call(None, None, None, None, "Command", GLib.Variant("(ssd)", ("next", "", 0.0)), Invocation())
+    assert answers == ["org.freedesktop.DBus.Error.ServiceUnknown"]

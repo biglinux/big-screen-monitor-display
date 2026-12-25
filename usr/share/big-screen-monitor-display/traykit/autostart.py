@@ -5,6 +5,7 @@ the app gives up quietly on desktops without a tray host.
 """
 
 import os
+import re
 
 # Entries written by the first version of these apps (pull request #11), replaced
 # by the new ones: removed only when they start those launchers.
@@ -26,35 +27,41 @@ def path(app_id):
     return os.path.join(directory(), f"{app_id}.desktop")
 
 
-def command(app_id):
-    import shlex
-    from .session import command as session_command
-    return shlex.join(session_command(app_id))
+def exec_line(argv):
+    """``argv`` as the value of Exec: quoted by the Desktop Entry rules, which are not the shell's."""
+    def quote(arg):
+        if re.fullmatch(r"[\w@+=:,./-]+", arg):
+            return arg
+        return '"' + re.sub(r'(["`$\\])', r"\\\1", arg).replace("%", "%%") + '"'
+    return " ".join(map(quote, argv)).replace("\\", "\\\\")
 
 
 def is_enabled(app_id):
     return os.path.exists(path(app_id))
 
 
-def enable(app_id):
+def write(app_id, name, argv, extra=""):
+    """The entry that starts ``argv`` with the session, replaced whole or not at all."""
     os.makedirs(directory(), exist_ok=True)
-    content = (
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        f"Name={NAMES.get(app_id, app_id)}\n"
-        f"Exec={command(app_id)} --autostart\n"
-        f"Icon={app_id}\n"
-        "Terminal=false\n"
-        "NoDisplay=true\n"
-        "X-GNOME-Autostart-enabled=true\n"
-        "X-KDE-autostart-after=panel\n"
-        "X-KDE-StartupNotify=false\n"
-    )
     target = path(app_id)
     tmp = target + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(content)
+        handle.write("[Desktop Entry]\n"
+                     "Type=Application\n"
+                     f"Name={name}\n"
+                     f"Exec={exec_line(argv)}\n"
+                     "NoDisplay=true\n"
+                     "X-GNOME-Autostart-enabled=true\n" + extra)
     os.replace(tmp, target)
+
+
+def enable(app_id):
+    from .session import command
+    write(app_id, NAMES.get(app_id, app_id), [*command(app_id), "--autostart"],
+          f"Icon={app_id}\n"
+          "Terminal=false\n"
+          "X-KDE-autostart-after=panel\n"
+          "X-KDE-StartupNotify=false\n")
 
 
 def disable(app_id):
