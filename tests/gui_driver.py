@@ -439,11 +439,12 @@ def run_android(window):
     check("android_card", card is not None)
     check("android_card_title", card.title.get_label() if card else "")
     check("android_card_subtitle", card.subtitle.get_label() if card else "")
-    check("android_request_rows", len(group.dynamic))
-    check("android_request_text", group.dynamic[0].get_subtitle())
+    check("android_request_rows", (len(group.requests.rows), len(group.paired_rows)))
+    request = next(iter(group.requests.rows.values()))
+    check("android_request_text", request.get_subtitle())
     check("android_state", group.state_row.get_subtitle())
     spool = os.path.join(os.path.dirname(os.environ["BSM_STATUS"]), "commands")
-    group._decide("0011223344556677", True)
+    press(request, "Allow")
     pump_until(lambda: glob.glob(os.path.join(spool, "*.json")))
     sent = [json.load(open(path)) for path in sorted(glob.glob(os.path.join(spool, "*.json")))]
     check("android_approve_sent", [c.get("action") for c in sent])
@@ -510,6 +511,89 @@ def run_home(window):
         context.iteration(False)
         time.sleep(0.003)
     check("stale", (*shown(), window.status_label.get_label()))
+    window.close()
+
+
+def run_pairing(window):
+    """Adding a phone: nothing is asked without a click, and what happens is seen in the dialog."""
+    import displays_page
+    sent, answer = [], [(False, "refused by the test")]
+
+    def send(command, _run_helper):
+        sent.append(command["action"])
+        return answer[0]
+    displays_page.send_display_command = send
+    pump(1.0)
+    window.show_section("displays")
+    pump(1.0)
+    group = window.displays_page.android
+
+    def shown(dialog):
+        return [w.get_label() for w in widgets(dialog.dialog) if isinstance(w, Gtk.Label) and w.get_mapped()
+                and w.get_label()]
+
+    def code_shown(dialog):
+        return dialog.picture.get_mapped() and dialog.picture.get_paintable() is not None
+
+    group.open_pairing()
+    pump(2.5)
+    dialog = group.dialog
+    check("refused", (list(sent), code_shown(dialog), "refused by the test" in shown(dialog)))
+    answer[0] = (True, "")
+    press(dialog.dialog, "Try Again")
+    pump(1.0)
+    check("accepted", (list(sent), code_shown(dialog)))
+    dialog.expires = time.monotonic()
+    pump(2.5)
+    check("expired", (list(sent), code_shown(dialog), "This code expired" in shown(dialog)))
+
+    request = {"request": "0011223344556677", "name": "R&D <b>phone</b>", "model": "Tab", "code": "123456",
+               "transport": "wifi", "address": "192.168.1.30", "expires_in_s": 90}
+    report(lambda status: status["android"].update(requests=[request]))
+    texts = shown(dialog)
+    check("request_in_dialog", ("R&D <b>phone</b> wants to connect" in texts,
+                                any("123 456" in text for text in texts), "Allow" in texts, "Refuse" in texts))
+    dialog.dialog.close()
+    pump(0.5)
+    check("expired_ticket_not_closed", list(sent))
+
+    window.show_section("home")
+    pump(0.5)
+    card = window.dashboard.state_card
+    check("home_card", (card.get_mapped(), card.title.get_label()))
+    press(card, "See the Request")
+    pump(0.5)
+    check("request_focused", (window.current_section, window.get_focus().get_label()))
+    report(lambda status: status["android"].update(requests=[]))
+
+    group.open_pairing()
+    pump(0.5)
+    dialog = group.dialog
+    phone = {"display_id": "android-aaaaaaaaaaaa", "name": "Mom & Dad", "last_seen": time.time() - 7300}
+    report(lambda status: status["android"].update(paired=status["android"]["paired"] + [phone], pairing_open=False))
+    texts = shown(dialog)
+    check("added", ("Mom &amp; Dad added" in texts, code_shown(dialog), "Add Another" in texts))
+    dialog.dialog.close()
+    pump(0.5)
+    check("used_ticket_not_closed", list(sent))
+    subtitle = group.paired_rows["android-aaaaaaaaaaaa"].get_subtitle
+    before = subtitle()
+    phone["last_seen"] = time.time() - 3 * 3600 - 60
+    report(lambda status: status["android"]["paired"].__setitem__(-1, phone))
+    check("last_seen", (before.split(" · ")[-1], subtitle().split(" · ")[-1]))
+
+    closed = []
+    del dialog
+    for _ in range(4):
+        group.open_pairing()
+        pump(0.4)
+        closed.append(group.dialog.dialog.weak_ref())
+        group.dialog.dialog.close()
+        pump(0.4)
+    gc.collect()
+    pump(0.1)
+    check("dialogs_freed", sum(ref() is not None for ref in closed))
+    check("open_ticket_closed", sent.count("android_pair_close"))
     window.close()
 
 

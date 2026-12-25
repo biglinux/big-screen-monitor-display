@@ -429,7 +429,7 @@ def test_android_in_my_displays(tmp_path):
     assert checks["android_group"] is True and checks["android_card"] is True
     assert checks["android_card_title"] == "Galaxy S24"
     assert "Kojiro" in checks["android_card_subtitle"]        # the theme the phone really shows
-    assert checks["android_request_rows"] == 2              # one request + one paired phone
+    assert checks["android_request_rows"] == [1, 1]         # one request, one paired phone
     code, advice = checks["android_request_text"].split("\n")
     assert code.startswith("Code 123 456") and "confirm it there first" in advice
     assert "192.168.1.20" in checks["android_state"]
@@ -451,6 +451,24 @@ def test_home_keeps_the_choice_and_tells_states_apart(tmp_path):
     assert checks["focus_kept"] is True
     assert checks["disconnected"] == "The display is not connected"
     assert checks["stale"] == ["No display connected", "The monitor service is not running", "Service stopped"]
+
+
+@needs_gui
+def test_pairing_asks_only_on_a_click_and_shows_the_result(tmp_path):
+    pytest.importorskip("qrcode")
+    status = {"android": dict(ANDROID_STATUS["android"], requests=[])}
+    checks = drive(tmp_path, "pairing", [simulated("simulated", (480, 320))], status)
+    assert checks["refused"] == [["android_pair_open"], False, True]
+    assert checks["accepted"] == [["android_pair_open"] * 2, True]
+    assert checks["expired"] == [["android_pair_open"] * 2, False, True]
+    assert checks["request_in_dialog"] == [True] * 4
+    assert checks["expired_ticket_not_closed"] == ["android_pair_open"] * 2
+    assert checks["home_card"] == [True, "R&D <b>phone</b> wants to connect"]
+    assert checks["request_focused"] == ["displays", "Refuse"]
+    assert checks["added"] == [True, False, True]
+    assert checks["used_ticket_not_closed"] == ["android_pair_open"] * 3
+    assert checks["last_seen"] == ["last seen 2 h ago", "last seen 3 h ago"]
+    assert checks["dialogs_freed"] == 0 and checks["open_ticket_closed"] == 4
 
 
 def test_report_text_has_version_checks_and_journal(config_gui, monkeypatch, tmp_path):

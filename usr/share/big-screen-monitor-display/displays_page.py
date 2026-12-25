@@ -23,6 +23,7 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from bsmd import HARDWARE_REPORT_URL, patterns, runtime, settings, themes  # noqa: E402
 from bsmd.displays import discovery, registry  # noqa: E402
+from bsmd.displays.android import aoa  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 from gui import components as ui  # noqa: E402
 from gui import android_page, deepcool_page, smartmonitor_view  # noqa: E402
@@ -105,7 +106,7 @@ def scan(assigned):
     """Discovery (sysfs, read-only): run in the worker thread."""
     devices = discovery.scan_usb()
     return (discovery.discover(devices, assigned=assigned), discovery.unknown_serial_devices(devices),
-            deepcool_page.unsupported_rows(devices))
+            deepcool_page.unsupported_rows(devices), aoa.android_phones())
 
 
 class DisplaysPage:
@@ -166,6 +167,11 @@ class DisplaysPage:
         self.nav = nav
         for signal in ("popped", "replaced"):
             nav.connect(signal, lambda *_: self._drop_closed_pages())
+
+    def show_request(self):
+        """The gallery, with the focus on the first phone that asks to connect."""
+        self.nav.pop_to_page(self.page)
+        self.android.focus_request()
 
     def add_defaults(self, group):
         self.content.content_box.append(group)
@@ -240,7 +246,7 @@ class DisplaysPage:
 
     def _scanned(self, result, error, force):
         if error is not None:
-            result = ([], [], [])
+            result = ([], [], [], [])
         self._show_unsupported(result[2])
         entries, unknown = self._collect(*result[:2])
         signature = (tuple(sorted(entries)), tuple(c.id for c in unknown),
@@ -252,7 +258,7 @@ class DisplaysPage:
         for entry in self.entries.values():
             self._update_card(entry)
         self.sync_pages()
-        self.android.update()
+        self.android.update(result[3])
         if self._announce:
             self._announce = False
             count = sum(1 for e in self.entries.values() if e.candidate)

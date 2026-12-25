@@ -130,6 +130,10 @@ class Dashboard:
         if self.selected:
             self.window.displays_page.open_display(self.selected)
 
+    def _show_request(self):
+        self.window.show_section("displays")
+        self.window.displays_page.show_request()
+
     def _scan(self):
         self.window.displays_page.refresh(force=True, announce=True)
 
@@ -224,6 +228,13 @@ class Dashboard:
                       [(_("Start Service"), lambda: window._helper_action(["service", "start"],
                                                                          _("Service started."), card.pressed)),
                        (_("Diagnose"), window.diagnose)])
+            return
+        requests = (status.get("android") or {}).get("requests") or []
+        if requests:
+            card.show("accent", "phone-symbolic",
+                      _("{name} wants to connect").format(name=requests[0]["name"]),
+                      _("Compare the code on the phone with the one in My Displays, then allow or refuse it there."),
+                      [(_("See the Request"), self._show_request)])
             return
         if current and current.get("attention") == "replug":
             card.show("error", "dialog-warning-symbolic", _("Unplug the display and plug it in again"),
