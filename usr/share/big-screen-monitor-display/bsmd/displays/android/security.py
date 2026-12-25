@@ -13,6 +13,8 @@ Pairing tickets (QR code) and confirmation requests are kept in memory only:
 a restart cancels them.
 """
 
+import collections
+import contextlib
 import hashlib
 import json
 import logging
@@ -31,10 +33,18 @@ log = logging.getLogger("bsmd")
 MAX_PAIRED = 32
 MAX_PENDING = 4
 PENDING_SECONDS = 120.0
+CODES_PER_MINUTE = 10              # from all addresses together: each one is a guess at six digits
 
 
 class IdentityError(Exception):
     pass
+
+
+def _keep_damaged(path):
+    """Keep a damaged file as ``path.damaged``; a link, so the file itself is never missing."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path + ".damaged")
+    os.link(path, path + ".damaged")
 
 
 class ServerIdentity:
@@ -51,18 +61,21 @@ class ServerIdentity:
         """Read or create the identity. A file that cannot be read (permissions, I/O error)
         raises instead of being replaced: the phones already paired depend on it."""
         os.makedirs(self.directory, mode=0o700, exist_ok=True)
+        found, server_id = True, None
         try:
             with open(self.info_path, encoding="utf-8") as handle:
                 info = json.load(handle)
             server_id = info.get("server_id") if isinstance(info, dict) else None
         except FileNotFoundError:
-            server_id = None
-        except ValueError as error:
-            log.warning("android: %s is damaged (%s): new computer id, paired phones must pair again",
-                        self.info_path, error)
-            server_id = None
+            found = False
+        except (ValueError, RecursionError):
+            pass                           # damaged: reported below
         if not (isinstance(server_id, str) and len(server_id) == 32 and
                 all(ch in "0123456789abcdef" for ch in server_id)):
+            if found:
+                _keep_damaged(self.info_path)
+                log.warning("android: %s is damaged, kept as %s.damaged: new computer id, paired phones must "
+                            "pair again", self.info_path, os.path.basename(self.info_path))
             server_id = secrets.token_hex(16)
             atomic_write_json(self.info_path, {"server_id": server_id}, mode=0o600)
         self.server_id = server_id
@@ -154,13 +167,14 @@ class DeviceStore:
                 data = json.load(handle)
         except FileNotFoundError:
             return
-        except ValueError:
+        except (ValueError, RecursionError):
             data = None
         devices = data.get("devices") if isinstance(data, dict) else None
         if not isinstance(devices, dict):
-            os.replace(self.path, self.path + ".damaged")
+            _keep_damaged(self.path)
             log.warning("android: the list of paired phones is damaged, kept as %s.damaged: phones must pair again",
                         self.path)
+            self._save()
             return
         for dev_id, entry in list(devices.items())[:MAX_PAIRED]:
             try:
@@ -171,6 +185,12 @@ class DeviceStore:
             if len(token) != 32:
                 continue
             self.devices[dev_id] = dict(entry, display_id=bsdp.display_id(dev_id))
+        dropped = len(devices) - len(self.devices)
+        if dropped:
+            _keep_damaged(self.path)
+            log.warning("android: %d of %d paired phones have damaged entries, kept in %s.damaged: they must "
+                        "pair again", dropped, len(devices), self.path)
+            self._save()
 
     def _save(self):
         try:
@@ -234,6 +254,14 @@ class DeviceStore:
                     for entry in self.devices.values()]
 
 
+class PairingRefused(Exception):
+    """No code is shown for this request; ``reason`` is the REJECT reason."""
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 class PairingWindow:
     """QR-code tickets (single use, short lived) and confirmation requests."""
 
@@ -242,6 +270,7 @@ class PairingWindow:
         self.lock = threading.Lock()
         self.tickets = {}             # ticket id -> (secret, expires)
         self.pending = {}             # request id -> PendingRequest
+        self.codes = collections.deque(maxlen=CODES_PER_MINUTE)    # when the last codes were shown
 
     # tickets ---------------------------------------------------------------
     def open(self, ticket, secret, seconds):
@@ -274,15 +303,22 @@ class PairingWindow:
 
     # confirmation ----------------------------------------------------------
     def request(self, hello, code, address, transport):
+        """Show ``code`` in the window, or raise PairingRefused. A phone that asks again from
+        the same address replaces its request; no other address can take it over."""
         with self.lock:
             now = self.clock()
             self.pending = {key: req for key, req in self.pending.items() if req.expires > now and not req.done}
-            for req in self.pending.values():
-                if req.device_id == hello.device_id:
-                    req.decide(False)          # a newer request replaces it
-            others = [req for req in self.pending.values() if not req.done]
-            if len(others) >= MAX_PENDING or any(req.address == address for req in others):
-                return None                    # one address never fills the list
+            again = [req for req in self.pending.values()
+                     if (req.device_id, req.address) == (hello.device_id, address)]
+            others = [req for req in self.pending.values() if req not in again]
+            if len(others) >= MAX_PENDING or \
+                    any(req.address == address or req.device_id == hello.device_id for req in others):
+                raise PairingRefused(bsdp.R_BUSY, "another pairing request is waiting")
+            if len(self.codes) == CODES_PER_MINUTE and now - self.codes[0] < 60:
+                raise PairingRefused(bsdp.R_RATE, "too many pairing requests")
+            self.codes.append(now)
+            for req in again:
+                req.decide(False)
             req = PendingRequest(secrets.token_hex(8), hello, code, address, transport, now + PENDING_SECONDS)
             self.pending[req.id] = req
             return req

@@ -215,12 +215,9 @@ class AccessoryBridge:
         self._release()
 
     def _socket_to_usb(self):
-        self.theirs.settimeout(0.5)
         while self.running:
             try:
-                data = self.theirs.recv(65536)
-            except socket.timeout:
-                continue
+                data = self.theirs.recv(65536)         # close() ends it
             except OSError:
                 break
             if not data:

@@ -43,6 +43,7 @@ class Link:
         self.outbox = bytearray()
         self.backlog = []
         self.handler = None
+        self.on_end = None                # called once in the I/O thread when the link ends
         self.error = None
         self.closed = False
         self.hello = None                 # bsdp.Hello once known
@@ -159,7 +160,7 @@ class Link:
                 readable = self.tls and sock.pending()
                 if not readable:
                     try:
-                        r, w, _ = select.select([sock, self._wake_r], [sock] if want_write else [], [], 1.0)
+                        r, w, _ = select.select([sock, self._wake_r], [sock] if want_write else [], [])
                     except (OSError, ValueError) as error:
                         raise DisplayError(DISCONNECTED, "socket closed", error)
                     if self._wake_r in r:
@@ -186,6 +187,8 @@ class Link:
                 self.closed = True
                 self.cond.notify_all()
             self._release()
+            if self.on_end is not None:
+                self.on_end()
 
     def _write(self):
         with self.cond:

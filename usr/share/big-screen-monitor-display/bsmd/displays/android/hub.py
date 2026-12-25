@@ -19,7 +19,7 @@ touches of an earlier connection can never reach the new one, and the device
 keeps one display (its id comes from the device, not the transport).
 """
 
-import collections
+import contextlib
 import hmac
 import ipaddress
 import json
@@ -35,7 +35,7 @@ import time
 from ..base import DISCONNECTED, TIMEOUT, DisplayError
 from . import protocol as bsdp
 from .link import Link
-from .security import DeviceStore, PairingWindow, ServerIdentity
+from .security import DeviceStore, PairingRefused, PairingWindow, ServerIdentity
 
 log = logging.getLogger("bsmd")
 
@@ -105,6 +105,29 @@ def order_addresses(entries, default_ifaces=()):
     return [entry for _rank, _index, entry in ranked][:MAX_ADDRESSES]
 
 
+class Slot:
+    """One network connection that has not finished its handshake."""
+
+    def __init__(self, address, sock):
+        self.address = address
+        self.sock = sock
+        self.link = None
+        self.evicted = False
+
+    @property
+    def silent(self):
+        """Nobody knows yet who is there."""
+        return self.link is None or self.link.hello is None
+
+    def evict(self):
+        self.evicted = True
+        try:
+            # Not SSLSocket.shutdown(), which would take the TLS state away from its thread.
+            socket.socket.shutdown(self.sock, socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 class AndroidHub:
     def __init__(self, state_directory, on_link=None, clock=time.monotonic, host_name=None,
                  identity=None, store=None, usb=True):
@@ -118,8 +141,7 @@ class AndroidHub:
         self.lock = threading.Lock()
         self.links = {}                   # device id -> Link (authenticated)
         self.claimed = {}                 # device id -> Link handed to a session
-        self.handshakes = threading.BoundedSemaphore(MAX_HANDSHAKES)
-        self.busy_addresses = collections.Counter()    # handshakes in progress per address
+        self.slots = []                   # handshakes in progress over the network, oldest first
         self.failures = {}                # address -> (count, since)
         self.stop_event = threading.Event()   # of the current listener; its links and threads keep it
         self.listener = None
@@ -309,29 +331,36 @@ class AndroidHub:
                     stop.wait(0.2)            # out of descriptors: the listener stays readable
                     continue
                 address = addr[0]
-                if not self._take_slot(address):
+                slot = self._take_slot(address, sock)
+                if slot is None:
                     self.counters["rejected"] += 1
                     sock.close()
                     continue
                 self.counters["accepted"] += 1
-                threading.Thread(target=self._serve_tcp, args=(sock, address, stop),
+                threading.Thread(target=self._serve_tcp, args=(slot, stop),
                                  name=f"android-hs:{address}", daemon=True).start()
 
-    def _take_slot(self, address):
-        """A handshake slot for ``address``; one address never holds all of them."""
+    def _take_slot(self, address, sock):
+        """A handshake slot for ``address``, or None. One address never holds all of them, and
+        when all are taken the oldest connection that did not even say HELLO gives way."""
         with self.lock:
-            if self._banned(address) or self.busy_addresses[address] >= MAX_HANDSHAKES_PER_ADDRESS or \
-                    not self.handshakes.acquire(blocking=False):
-                return False
-            self.busy_addresses[address] += 1
-            return True
+            if self._banned(address) or \
+                    sum(slot.address == address for slot in self.slots) >= MAX_HANDSHAKES_PER_ADDRESS:
+                return None
+            if len(self.slots) >= MAX_HANDSHAKES:
+                oldest = next((slot for slot in self.slots if slot.silent), None)
+                if oldest is None:
+                    return None
+                self.slots.remove(oldest)
+                oldest.evict()
+            slot = Slot(address, sock)
+            self.slots.append(slot)
+            return slot
 
-    def _free_slot(self, address):
+    def _free_slot(self, slot):
         with self.lock:
-            self.busy_addresses[address] -= 1
-            if not self.busy_addresses[address]:
-                del self.busy_addresses[address]
-        self.handshakes.release()
+            if slot in self.slots:             # not when it had to give way
+                self.slots.remove(slot)
 
     def _discovery(self):
         try:
@@ -377,24 +406,31 @@ class AndroidHub:
             if len(self.failures) > 256:
                 self.failures.pop(next(iter(self.failures)))
 
-    def _serve_tcp(self, sock, address, stop):
+    def _serve_tcp(self, slot, stop):
+        sock, address = slot.sock, slot.address
         try:
             sock.settimeout(HANDSHAKE_TIMEOUT)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             try:
-                tls_sock = self.tls.wrap_socket(sock, server_side=True)
+                if not sock.recv(1, socket.MSG_PEEK):
+                    sock.close()          # the app tries all addresses at once and drops the slower ones
+                    return
+                with self.lock:           # wrapping moves the descriptor to another object
+                    slot.sock = sock = self.tls.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
+                sock.do_handshake()
             except (ssl.SSLError, OSError) as error:
-                self.counters["tls_failed"] += 1
-                self._failed(address)
-                log.info("android %s: TLS handshake failed: %s", address, error)
                 sock.close()
+                if not slot.evicted:
+                    self.counters["tls_failed"] += 1
+                    self._failed(address)
+                    log.info("android %s: TLS handshake failed: %s", address, error)
                 return
             transport = "usb-adb" if ipaddress.ip_address(address).is_loopback else "network"
-            link = Link(tls_sock, transport=transport, address=address, tls=True, clock=self.clock).start()
-            self.handshake(link, self.identity.fingerprint, stop)
+            slot.link = Link(sock, transport=transport, address=address, tls=True, clock=self.clock).start()
+            self.handshake(slot.link, self.identity.fingerprint, stop)
         finally:
-            self._free_slot(address)
+            self._free_slot(slot)
 
     # ------------------------------------------------------------ handshake
     def adopt(self, link):
@@ -407,7 +443,11 @@ class AndroidHub:
 
     def handshake(self, link, cert_fp, stop=None):
         """Run the handshake and offer the link to the sessions. ``stop`` is set when the
-        listener the link came through closes: nothing more is accepted through it."""
+        listener the link came through closes: nothing more is accepted through it.
+
+        A peer that said HELLO and got no further failed once, whoever closed the link: the
+        slots and the codes on the screen are limited by that count. A fault of this computer
+        and the end of its listener are not its failure."""
         inbox = queue.Queue(maxsize=16)
 
         def collect(_link, msg):
@@ -415,24 +455,30 @@ class AndroidHub:
                 inbox.put_nowait(msg)
             except queue.Full:
                 raise bsdp.ProtocolError("too many messages during the handshake")
+
+        def ended():
+            with contextlib.suppress(queue.Full):      # full: nobody is waiting for a message
+                inbox.put_nowait(None)
+        link.on_end = ended
         link.set_handler(collect)
+        ok = blame = False
         try:
             ok = self._handshake(link, cert_fp, inbox, stop)
-        except (bsdp.ProtocolError, ValueError, TypeError, RecursionError) as error:
+            blame = not ok
+        except bsdp.ProtocolError as error:
             log.info("android %s: handshake refused: %s", link.address, error)
-            self._failed(link.address)
-            ok = False
+            blame = True
         except DisplayError as error:
             log.info("android %s: handshake ended: %s", link.address, error)
-            if error.kind == TIMEOUT:
-                self._failed(link.address)
-            ok = False
+            blame = error.kind == TIMEOUT or link.hello is not None
         except Exception:  # noqa: BLE001 - a fault of this computer: the link must still be closed
             log.exception("android %s: handshake failed", link.address)
-            ok = False
         if not ok:
+            if blame and not (stop is not None and stop.is_set()):
+                self._failed(link.address)
             link.close("handshake failed")
             return
+        link.on_end = None
         link.set_handler(None)            # messages wait in the backlog for the session
         dev_id = link.device_id
         old = in_use = victim = None
@@ -460,16 +506,15 @@ class AndroidHub:
 
     def _next(self, link, inbox, timeout, kinds):
         """The next message of ``kinds``; ``timeout`` None waits as long as the link lives."""
-        deadline = self.clock() + (float("inf") if timeout is None else timeout)
+        deadline = None if timeout is None else self.clock() + timeout
         while True:
-            remaining = deadline - self.clock()
-            if remaining <= 0:
-                raise DisplayError(TIMEOUT, f"{link.address}: no answer during the handshake")
             if not link.alive:
                 raise link.error or DisplayError(DISCONNECTED, "link closed")
             try:
-                msg = inbox.get(timeout=min(remaining, 0.5))
+                msg = inbox.get(timeout=None if deadline is None else max(0, deadline - self.clock()))
             except queue.Empty:
+                raise DisplayError(TIMEOUT, f"{link.address}: no answer during the handshake") from None
+            if msg is None:               # the end of the link
                 continue
             if msg.kind in (bsdp.STATS, bsdp.PONG):
                 continue
@@ -507,16 +552,15 @@ class AndroidHub:
             "sas_commit": bsdp.b64e(bsdp.commitment(code_nonce))}))
         msg = self._next(link, inbox, HANDSHAKE_TIMEOUT, {bsdp.AUTH, bsdp.PAIR})
         body = msg.json()
-        previous = self.store.token(hello.device_id)
+        previous = self.store.token(hello.device_id)   # None too when it was removed meanwhile
         token = None
         if msg.kind == bsdp.AUTH:
-            if not known:
+            if previous is None:
                 self.counters["auth_failed"] += 1
                 return self._reject(link, bsdp.R_UNKNOWN, "this device is not paired with the computer")
             expected = bsdp.auth_proof(previous, server_nonce, hello.nonce, hello.device_id)
             if not hmac.compare_digest(expected, bsdp.b64d(body.get("proof"), 64)):
                 self.counters["auth_failed"] += 1
-                self._failed(link.address)
                 return self._reject(link, bsdp.R_AUTH)
         elif body.get("method") == "ticket":
             ticket = body.get("ticket")
@@ -526,7 +570,6 @@ class AndroidHub:
             expected = bsdp.pair_proof(secret, server_nonce, hello.nonce, hello.device_id)
             if not hmac.compare_digest(expected, bsdp.b64d(body.get("proof"), 64)) or \
                     self.pairing.take(ticket) is None:
-                self._failed(link.address)
                 return self._reject(link, bsdp.R_AUTH)
             token = self.store.add(hello)
         elif body.get("method") == "confirm":
@@ -536,10 +579,11 @@ class AndroidHub:
             if len(app_code_nonce) < 16 or bsdp.commitment(app_code_nonce) != hello.commit:
                 raise bsdp.ProtocolError("the code nonce does not match its commitment")
             code = bsdp.sas_code(cert_fp, server_nonce, hello.nonce, hello.device_id, app_code_nonce, code_nonce)
-            request = self.pairing.request(hello, code, link.address, link.transport)
-            if request is None:
-                return self._reject(link, bsdp.R_BUSY, "too many pairing requests")
-            # Revealed only now that the computer already shows its code.
+            try:
+                request = self.pairing.request(hello, code, link.address, link.transport)
+            except PairingRefused as refusal:
+                return self._reject(link, refusal.reason, str(refusal))
+            # Revealed only now that the app's nonce is known and the code cannot change any more.
             link.send(bsdp.json_message(bsdp.PAIR_WAIT, {"code": code, "sas_nonce": bsdp.b64e(code_nonce),
                                                          "timeout": int(request.expires - self.clock())}))
             log.info("android %s: %s asks to pair (code %s)", link.address, hello.name, code)
@@ -551,10 +595,8 @@ class AndroidHub:
                     if stop is not None and stop.is_set():
                         return False
                     if self.clock() >= request.expires:
-                        self._failed(link.address)
                         return self._reject(link, bsdp.R_EXPIRED, "nobody answered on the computer")
                     if not link.alive:
-                        self._failed(link.address)
                         return False
                     self._drain(inbox)
             finally:
@@ -594,7 +636,7 @@ class AndroidHub:
                 msg = inbox.get_nowait()
             except queue.Empty:
                 return
-            if msg.kind not in (bsdp.STATS, bsdp.PONG, bsdp.VIEW):
+            if msg is not None and msg.kind not in (bsdp.STATS, bsdp.PONG, bsdp.VIEW):
                 raise bsdp.ProtocolError("unexpected message while waiting for approval")
 
     # ------------------------------------------------------------ status
