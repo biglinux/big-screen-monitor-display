@@ -147,7 +147,8 @@ class DeepCoolDetail:
         self.display_id = entry.id
         self._conflicts = None
         self._build(page)
-        self._check_conflicts()
+        if page.get_mapped():
+            self.check_conflicts()
         self.values_changed()
 
     # ------------------------------------------------------------ helpers
@@ -172,6 +173,10 @@ class DeepCoolDetail:
             ratio=PREVIEW_SIZE[0] / PREVIEW_SIZE[1])
         self.preview.set_caption(_("A drawing of what the cooler shows, from the values the service sends. "
                                    "The cooler draws its own digits: no image is sent to it."))
+
+        this = weakref.proxy(self)      # the buttons must not keep the page they are in
+        self.banner = Adw.Banner(use_markup=False, button_label=_("Check Again"))
+        self.banner.connect("button-clicked", lambda _b: this.check_conflicts())
 
         # Display: what the field(s) show.
         show = Adw.PreferencesGroup(title=_("Display"))
@@ -299,7 +304,6 @@ class DeepCoolDetail:
                           valign=Gtk.Align.CENTER)
         copy.add_css_class("flat")
         ui.set_label(copy, _("Copy the diagnostics"))
-        this = weakref.proxy(self)      # the button must not keep the page it is in
         copy.connect("clicked", lambda _b: this._copy_diagnostics())
         diagnostics.set_header_suffix(copy)
         self.diag = {}
@@ -314,8 +318,8 @@ class DeepCoolDetail:
         self.lower = (cpu, alerts, performance, diagnostics, hardware, advanced)
 
     # ------------------------------------------------------------ updates
-    def _check_conflicts(self):
-        self.window.worker.submit("deepcool-conflicts", conflicts.find_conflicts,
+    def check_conflicts(self):
+        self.window.worker.submit(f"deepcool-conflicts-{id(self)}", conflicts.find_conflicts,
                                   lambda result, error: self._conflicts_found(result if error is None else None))
 
     def _conflicts_found(self, found):
@@ -333,6 +337,11 @@ class DeepCoolDetail:
         else:
             text = _("None found.")
         self.diag["conflicts"].set_subtitle(text)
+        rivals = [item["name"] for item in self._conflicts if item["kind"] == "process" or item.get("enabled")]
+        if rivals:
+            self.banner.set_title(_("Another program drives DeepCool coolers: {names}. While both run, the numbers "
+                                    "may flicker or be wrong.").format(names=", ".join(rivals)))
+        self.banner.set_revealed(bool(rivals))
 
     def values_changed(self):
         self._update_mode_rows()

@@ -141,7 +141,7 @@ def cooler(display_id):
 def test_deepcool_cooler_pages(tmp_path):
     checks = drive(tmp_path, "deepcool", [simulated("simulated", (480, 320)), cooler("usb-3-2")])
     for name in ("cooler_card", "cooler_card_thumbnail", "cooler_detail", "cooler_override", "cooler_diagnostics",
-                 "cooler_page_freed",
+                 "cooler_page_freed", "rival_told", "rival_gone",
                  "panel_detail_still_raster", "dashboard_face"):
         assert checks[name] is True, name
     assert "Numeric display" in checks["cooler_card_text"] and "CPU Essentials" in checks["cooler_card_text"]

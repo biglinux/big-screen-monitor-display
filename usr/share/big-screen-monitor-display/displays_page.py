@@ -438,8 +438,11 @@ class DisplaysPage:
         ui.open_page(self.nav, self.page, page)
 
     def _page_shown(self, display_id):
-        if display_id in self.details:
+        page = self.details.get(display_id)
+        if page is not None:
             self._update_detail(self._entry(display_id))
+            if page.deepcool is not None:
+                page.deepcool.check_conflicts()
 
     def _drop_closed_pages(self):
         """A page that left the navigation is built again when it is opened: nothing of it stays."""
@@ -484,6 +487,7 @@ class DisplaysPage:
                 page.deepcool = deepcool_page.DeepCoolDetail(self, page, entry, family)
                 page.preview = page.deepcool.preview
                 upper, lower = page.deepcool.upper, page.deepcool.lower
+                box.append(page.deepcool.banner)
             else:
                 page.deepcool = None
                 upper, lower = self._build_detail(page, entry)
