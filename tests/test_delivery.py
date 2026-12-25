@@ -43,7 +43,8 @@ RELEASES = [("v5.6.0", day("2026-11-26")), ("v5.5.2", day("2026-11-26")), ("v5.5
 
 def test_behind_counts_from_the_first_missed_release():
     old = {"version": "26.03.28-1921", "builddate": day("2026-03-28")}
-    report = check.assess(RELEASES, {"biglinux-testing": old, "biglinux-stable": old}, day("2026-12-30"))
+    report = check.assess(RELEASES, {"biglinux-testing": old, "biglinux-stable": old}, day("2026-12-30"),
+                          source_current=True)
     assert report["repos"]["biglinux-testing"]["state"] == "behind"
     assert "since v5.5.1" in report["repos"]["biglinux-stable"]["detail"] and not report["ok"]
 
@@ -51,12 +52,30 @@ def test_behind_counts_from_the_first_missed_release():
 def test_grace_periods_and_up_to_date():
     fresh = {"version": "26.11.27-0900", "builddate": day("2026-11-27")}
     old = {"version": "26.03.28-1921", "builddate": day("2026-03-28")}
-    report = check.assess(RELEASES, {"biglinux-testing": fresh, "biglinux-stable": old}, day("2026-11-28"))
+    report = check.assess(RELEASES, {"biglinux-testing": fresh, "biglinux-stable": old}, day("2026-11-28"),
+                          source_current=True)
     assert report["repos"]["biglinux-testing"]["state"] == "ok"
     assert report["repos"]["biglinux-stable"]["state"] == "waiting"      # promotion to stable takes time
     assert report["ok"]
 
 
 def test_missing_from_testing_is_an_alarm():
-    report = check.assess(RELEASES, {"biglinux-testing": None, "biglinux-stable": None}, day("2026-11-27"))
+    report = check.assess(RELEASES, {"biglinux-testing": None, "biglinux-stable": None}, day("2026-11-27"),
+                          source_current=True)
     assert report["repos"]["biglinux-testing"]["state"] == "missing" and not report["ok"]
+
+
+def test_new_build_of_an_old_source_is_not_a_delivery():
+    """The package is built from another repository, which may not have the release yet."""
+    fresh = {"version": "26.12.10-0900", "builddate": day("2026-12-10")}
+    packages = {"biglinux-testing": fresh, "biglinux-stable": fresh}
+    report = check.assess(RELEASES, packages, day("2026-12-11"), source_current=False)
+    assert report["repos"]["biglinux-testing"]["state"] == "behind" and not report["ok"]
+    assert report["repos"]["biglinux-stable"]["state"] == "waiting"
+
+
+def test_drafts_and_prereleases_are_not_awaited():
+    entries = [("v1", "2026-11-01", {}), ("v4", "2026-11-04", {"draft": True}),
+               ("v3", "2026-11-03", {"prerelease": True}), ("v2", "2026-11-02", {}), ("v5", None, {})]
+    listing = [{"tag_name": tag, "published_at": date and f"{date}T00:00:00Z", **flags} for tag, date, flags in entries]
+    assert check.published(listing) == [("v2", day("2026-11-02")), ("v1", day("2026-11-01"))]

@@ -4,7 +4,8 @@
 Reads the public pacman databases (biglinux-testing and biglinux-stable), finds
 the build date of the package and compares it with the date of the latest
 GitHub release. A build older than the release, past a grace period, means the
-delivery is stuck (it was, unnoticed, from March to November 2026).
+delivery is stuck (it was, unnoticed, from March to November 2026). So does a newer
+build while biglinux/main, which the package is built from, lacks the release.
 
     tools/check_delivery.py                 report; exit 1 when a repository is behind
     tools/check_delivery.py --json          machine-readable report (the workflow uses it)
@@ -26,6 +27,7 @@ PACKAGE = "big-screen-monitor-display"
 MIRROR = "https://packages.biglinux.com.br/{repo}/x86_64/{repo}.db"
 REPOS = ("biglinux-testing", "biglinux-stable")
 RELEASES = "https://api.github.com/repos/{project}/releases?per_page=50"
+SOURCE = "https://api.github.com/repos/{project}/compare/{tag}...biglinux:main?per_page=1"
 TESTING_GRACE = datetime.timedelta(days=2)
 STABLE_GRACE = datetime.timedelta(days=21)
 
@@ -52,10 +54,19 @@ def read_package(db_bytes, package=PACKAGE):
     return None
 
 
-def assess(releases, packages, now):
+def published(listing):
+    """[(tag, published datetime)], newest first, of the releases people can download."""
+    return sorted(((r["tag_name"], datetime.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00")))
+                   for r in listing if not r.get("draft") and not r.get("prerelease") and r.get("published_at")),
+                  key=lambda item: item[1], reverse=True)
+
+
+def assess(releases, packages, now, source_current):
     """Report per repository: ok / waiting / behind / missing.
 
-    ``releases`` is [(tag, published datetime)], newest first. A repository is behind
+    ``releases`` comes from :func:`published`; ``source_current`` tells whether
+    biglinux/main holds the latest one (a rebuild of an old source is newer than the
+    release and does not carry it). A repository is behind
     when the oldest release it does not carry yet (published after its build) is
     older than the grace period: the delay counts from the first missed release.
     """
@@ -67,8 +78,11 @@ def assess(releases, packages, now):
         missed = [] if package is None else [(t, d) for t, d in releases if d > package["builddate"]]
         if package is None:
             state, detail = "missing", "package not in the repository"
+        elif not missed and source_current:
+            state, detail = "ok", f"built after {latest_tag}"
         elif not missed:
-            state, detail = "ok", f"carries {latest_tag}"
+            state = "waiting" if now - latest_date <= grace else "behind"
+            detail = f"built after {latest_tag}, but biglinux/main does not hold it"
         else:
             first_tag, first_date = missed[-1]
             if now - first_date <= grace:
@@ -99,12 +113,12 @@ def main(argv=None):
     parser.add_argument("--project", default=os.environ.get("GITHUB_REPOSITORY", "ruscher/big-screen-monitor-display"))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    listing = json.loads(fetch(RELEASES.format(project=args.project), os.environ.get("GITHUB_TOKEN")))
-    releases = sorted(((r["tag_name"], datetime.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00")))
-                       for r in listing if not r.get("draft") and not r.get("prerelease") and r.get("published_at")),
-                      key=lambda item: item[1], reverse=True)
+    token = os.environ.get("GITHUB_TOKEN")
+    releases = published(json.loads(fetch(RELEASES.format(project=args.project), token)))
+    source = json.loads(fetch(SOURCE.format(project=args.project, tag=releases[0][0]), token))
     packages = {repo: read_package(fetch(MIRROR.format(repo=repo))) for repo in REPOS}
-    report = assess(releases, packages, datetime.datetime.now(datetime.timezone.utc))
+    report = assess(releases, packages, datetime.datetime.now(datetime.timezone.utc),
+                    source_current=source["status"] in ("ahead", "identical"))
     if args.json:
         print(json.dumps(report, indent=2))
     else:
