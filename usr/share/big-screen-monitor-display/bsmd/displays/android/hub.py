@@ -45,8 +45,11 @@ HANDSHAKE_TIMEOUT = 10.0
 MAX_HANDSHAKES = 8
 MAX_HANDSHAKES_PER_ADDRESS = 4
 MAX_LINKS = 16
+# From one network address. A phone on bad Wi-Fi tries about seven times a minute.
+HANDSHAKES_PER_MINUTE = 60
 FAILURES_BEFORE_BAN = 5
 BAN_SECONDS = 60.0
+MAX_ADDRESSES_COUNTED = 256
 DISCOVERY_PER_SECOND = 20
 MAX_ADDRESSES = 8
 # Tailscale, Headscale and NetBird hand out addresses of the shared (CGNAT)
@@ -147,7 +150,10 @@ class AndroidHub:
         self.links = {}                   # device id -> Link (authenticated)
         self.claimed = {}                 # device id -> Link handed to a session
         self.slots = []                   # handshakes in progress over the network, oldest first
-        self.failures = {}                # address -> (count, since)
+        # Of the last minute, address -> (count, since): handshakes that did not authenticate,
+        # whatever the reason, and among them the failures that get the address banned.
+        self.unfinished = {}
+        self.failures = {}
         self.stop_event = threading.Event()   # of the current listener; its links and threads keep it
         self.listener = None
         self.udp = None
@@ -352,7 +358,9 @@ class AndroidHub:
         only connection of an address never makes room for another one."""
         with self.lock:
             held = collections.Counter(slot.address for slot in self.slots)
-            if self._banned(address) or held[address] >= MAX_HANDSHAKES_PER_ADDRESS:
+            if held[address] >= MAX_HANDSHAKES_PER_ADDRESS or \
+                    self._counted(self.failures, address) >= FAILURES_BEFORE_BAN or \
+                    self._counted(self.unfinished, address) >= HANDSHAKES_PER_MINUTE:
                 return None
             if len(self.slots) >= MAX_HANDSHAKES:
                 fullest = max(held, key=held.get)
@@ -394,41 +402,43 @@ class AndroidHub:
         except OSError:
             pass
 
-    def _banned(self, address):
-        """Too many recent failures (``lock`` held)."""
-        entry = self.failures.get(address)
-        if entry is None:
-            return False
-        count, since = entry
-        if self.clock() - since > BAN_SECONDS:
-            self.failures.pop(address, None)
-            return False
-        return count >= FAILURES_BEFORE_BAN
+    def _counted(self, table, address):
+        """What ``table`` counted for ``address`` in the last minute (``lock`` held)."""
+        count, since = table.get(address, (0, 0.0))
+        if count and self.clock() - since > BAN_SECONDS:
+            del table[address]
+            return 0
+        return count
 
-    def _failed(self, address):
+    def _count(self, table, address):
+        """Counts one more for ``address``; returns the new count."""
         with self.lock:
             now = self.clock()
-            count, since = self.failures.get(address, (0, now))
-            if now - since > BAN_SECONDS:
-                count, since = 0, now
-            self.failures[address] = (count + 1, since)
-            if len(self.failures) > 256:
-                self.failures.pop(next(iter(self.failures)))
+            count = self._counted(table, address) + 1
+            if address not in table and len(table) >= MAX_ADDRESSES_COUNTED:
+                # One whose minute is over, or else the lowest count: an address that spent its
+                # share is not forgotten because many others show up once.
+                del table[min(table, key=lambda key: (now - table[key][1] <= BAN_SECONDS, *table[key]))]
+            table[address] = (count, table[address][1] if count > 1 else now)
+            return count
 
     def _serve_tcp(self, slot, stop):
         sock, address = slot.sock, slot.address
         # Every phone over adb, and every program of this computer, comes from there: a ban
         # would hit the wrong one.
-        loopback = ipaddress.ip_address(address).is_loopback
-        failed = False
+        loopback = address == "127.0.0.1"
+        spoke = failed = False
         try:
             sock.settimeout(HANDSHAKE_TIMEOUT)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             try:
                 if not sock.recv(1, socket.MSG_PEEK):
-                    sock.close()          # the app tries all addresses at once and drops the slower ones
+                    # The app tries all addresses at once and drops the slower ones: this is how
+                    # they end, without any cost of TLS, so it is not counted.
+                    sock.close()
                     return
+                spoke = True
                 with self.lock:           # wrapping moves the descriptor to another object
                     slot.sock = sock = self.tls.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
                 sock.do_handshake()
@@ -446,7 +456,12 @@ class AndroidHub:
             failed = self.handshake(slot.link, self.identity.fingerprint, stop)
         finally:
             if failed and not (loopback or slot.evicted or stop.is_set()):
-                self._failed(address)
+                self._count(self.failures, address)
+            authenticated = slot.link is not None and slot.link.device_id is not None
+            if spoke and not (loopback or authenticated) and \
+                    self._count(self.unfinished, address) == HANDSHAKES_PER_MINUTE:
+                log.info("android %s: %d connections without a login in a minute, no more for now", address,
+                         HANDSHAKES_PER_MINUTE)
             self._free_slot(slot)
 
     # ------------------------------------------------------------ handshake

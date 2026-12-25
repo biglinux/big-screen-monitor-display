@@ -24,7 +24,13 @@ from android_client import Client, decode, discover, free_port_pair
 from bsmd import health, settings, touch
 from bsmd.displays.android import protocol as bsdp
 from bsmd.displays.android.driver import AndroidDisplay, render_size
-from bsmd.displays.android.hub import FAILURES_BEFORE_BAN, MAX_HANDSHAKES, MAX_HANDSHAKES_PER_ADDRESS, AndroidHub
+from bsmd.displays.android.hub import (
+    FAILURES_BEFORE_BAN,
+    MAX_ADDRESSES_COUNTED,
+    MAX_HANDSHAKES,
+    MAX_HANDSHAKES_PER_ADDRESS,
+    AndroidHub,
+)
 from bsmd.displays.android.link import Link
 from bsmd.displays.android.security import CODES_PER_MINUTE, MAX_PAIRED, DeviceStore, PairingRefused, PairingWindow
 from bsmd.displays.base import DisplayError
@@ -690,6 +696,58 @@ def test_all_of_loopback_is_one_address(hub):
     for client in asking:
         client.close()
     thread.join(5)
+
+
+@pytest.mark.parametrize("ending", ["left after HELLO", "unknown device", "old ticket"])
+def test_connections_without_a_login_have_a_budget(hub, monkeypatch, caplog, ending):
+    """None of these endings is a failure, but each costs a TLS handshake and lines in the log."""
+    clock = [1000.0]
+    monkeypatch.setattr("bsmd.displays.android.hub.HANDSHAKES_PER_MINUTE", 6)
+    made = hub(lan=True, clock=lambda: clock[0])
+    phone = Client(made.port, source="127.0.0.7")
+    assert phone.login(*open_ticket(made))
+    phone.close()
+
+    def come_and_go():
+        client = Client(made.port, source="127.0.0.66", token=b"y" * 32 if ending == "unknown device" else None)
+        if ending == "left after HELLO":
+            client.connect().hello()
+            client.close()
+        else:
+            client.login("0123456789abcdef", bsdp.b64e(b"s" * 16))
+
+    def login():
+        again = Client(made.port, source="127.0.0.7", device_id=phone.device_id, token=phone.token)
+        ok = again.login()
+        again.close()
+        return ok
+    accepted = made.counters["accepted"]
+    with caplog.at_level("INFO", logger="bsmd"):
+        for _ in range(12):
+            with contextlib.suppress(OSError):
+                come_and_go()
+            assert wait_for(lambda: not handshake_threads())
+    assert made.counters["accepted"] - accepted == 6 and made.failures == {}
+    assert len([r for r in caplog.records if "no more for now" in r.getMessage()]) == 1
+    assert all(login() for _ in range(8))             # logins do not count, and others are not affected
+    clock[0] += 61
+    come_and_go()
+    assert wait_for(lambda: made.counters["accepted"] - accepted == 6 + 8 + 1)
+
+
+def test_an_address_cannot_make_the_hub_forget_what_it_spent(hub):
+    clock = [1000.0]
+    made = hub(clock=lambda: clock[0])
+    for table in (made.failures, made.unfinished):
+        for _ in range(5):
+            made._count(table, "10.0.0.1")
+        for number in range(3 * MAX_ADDRESSES_COUNTED):
+            clock[0] += 0.01
+            assert made._count(table, f"10.1.{number // 256}.{number % 256}") == 1
+        assert len(table) == MAX_ADDRESSES_COUNTED and table["10.0.0.1"][0] == 5
+    clock[0] += 61
+    made._count(made.failures, "10.0.0.2")            # its minute is over: it leaves first
+    assert "10.0.0.2" in made.failures and len(made.failures) == MAX_ADDRESSES_COUNTED
 
 
 @contextlib.contextmanager
