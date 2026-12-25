@@ -48,6 +48,7 @@ class AX206:
         self.native_size = (0, 0)
         self.info = None
         self._prev = None
+        self._leftovers = True           # EP_IN may hold replies of an earlier command or program
         self.capabilities = Capabilities(encoding="rgb565be", transport="usb", brightness_steps=8)
 
     # -- discovery
@@ -110,6 +111,7 @@ class AX206:
                 if getattr(error, "errno", None) != errno.EBUSY:
                     raise
             util.claim_interface(dev, 0)
+            self._leftovers = True
             time.sleep(0.05)
             width, height = 0, 0
             for _attempt in range(3):
@@ -159,9 +161,30 @@ class AX206:
             self.close()
 
     # -- SCSI transport
+    def _drain(self):
+        """Discard the replies nobody read."""
+        self._leftovers = False
+        try:
+            for _attempt in range(8):
+                self.dev.read(self.EP_IN, 512, timeout=50)
+        except self._usb.core.USBError:
+            pass                         # nothing left; a lost device fails in the command
+
+    def _reply(self, size, timeout, tag):
+        """The next reply and whether it is the status of an earlier command, which arrives
+        late when its read timed out: those are skipped."""
+        for _attempt in range(4):
+            reply = bytes(self.dev.read(self.EP_IN, size, timeout=timeout))
+            stale = len(reply) == 13 and reply[:4] == b"USBS" and 0 < int.from_bytes(reply[4:8], "little") < tag
+            if not stale:
+                break
+        return reply, stale
+
     def _scsi(self, cmd, data_out=None, read_len=0):
         if self.dev is None:
             raise DisplayError(DISCONNECTED, "AX206 not open")
+        if self._leftovers:
+            self._drain()
         tag = next(self._tags) & 0xFFFFFFFF
         length = len(data_out) if data_out is not None else read_len
         flags = 0x00 if read_len == 0 else 0x80
@@ -175,18 +198,15 @@ class AX206:
                 timeout = 1500 + len(data_out) // 1500
                 self.dev.write(self.EP_OUT, data_out, timeout=timeout)
             elif read_len:
-                response = bytes(self.dev.read(self.EP_IN, read_len, timeout=2000))
-            for _attempt in range(4):
-                csw = bytes(self.dev.read(self.EP_IN, 13, timeout=3000))
-                # The status of an earlier command whose read timed out is still in the queue.
-                stale = csw[:4] == b"USBS" and 0 < int.from_bytes(csw[4:8], "little") < tag
-                if not stale:
-                    break
+                response, _stale = self._reply(max(read_len, 64), 2000, tag)      # room for a late status
+            csw, stale = self._reply(64, 3000, tag)
         except Exception as error:
             self._prev = None
+            self._leftovers = True
             raise self._classify(error, "transfer") from error
         if len(csw) != 13 or csw[:4] != b"USBS" or stale:
             self._prev = None
+            self._leftovers = True
             raise DisplayError(PROTOCOL, f"AX206 bad CSW {csw[:4]!r} len={len(csw)}")
         status = csw[12]
         if status != 0:

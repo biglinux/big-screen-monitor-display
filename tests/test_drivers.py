@@ -1,3 +1,4 @@
+import itertools
 import threading
 import time
 import types
@@ -122,26 +123,46 @@ def test_ax206_probe_notices_another_panel():
     assert error.value.kind == drivers.PROTOCOL
 
 
-def test_ax206_status_of_an_earlier_command_is_skipped():
+def ax206_with_a_late_status(monkeypatch):
+    """A panel that holds the answer of a command whose wait ran out."""
+    monkeypatch.setattr(drivers.AX206, "_tags", itertools.count(7))
     driver, device = make_ax206()
     driver.open()
-    read, late = device.read, []
-
-    def queued(endpoint, length, timeout=None):
-        status = read(endpoint, length)
-        if length != 13:
-            return status
-        late.append(status)
-        if len(late) == 1:
-            raise fakes.ETIMEDOUT
-        return late.pop(0)
-    device.read = queued
-    with pytest.raises(drivers.DisplayError):
+    device.held = []
+    with pytest.raises(drivers.DisplayError) as error:
         driver.set_brightness(10)
-    device.read = lambda endpoint, length, timeout=None: late.pop(0) if late else read(endpoint, length)
-    late[0] = late[0][:12] + b"\x01"              # the earlier command failed, this one did not
-    driver.set_brightness(50)
-    assert device.brightness == 3
+    assert error.value.kind == drivers.TIMEOUT
+    device.held[0] = device.held[0][:12] + b"\x01"              # that command failed, the next will not
+    return driver, device
+
+
+@pytest.mark.parametrize("arrives", ["before the next command", "after the reopen", "after a restart"])
+def test_ax206_late_status_is_not_an_answer(arrives, monkeypatch):
+    driver, device = ax206_with_a_late_status(monkeypatch)
+    if arrives == "before the next command":
+        device.release()
+        driver.set_brightness(50)
+        assert device.brightness == 3
+    elif arrives == "after a restart":                          # a new process counts its tags from 1
+        monkeypatch.setattr(drivers.AX206, "_tags", itertools.count(1))
+        device.release()
+    driver.close()
+    driver = drivers.AX206(usb_module=fakes.fake_usb(device))
+    if arrives == "after the reopen":
+        drain, driver._drain = driver._drain, lambda: (drain(), device.release())
+    info = driver.open()
+    assert (info.width, info.height) == (480, 320)
+    driver.set_brightness(100)
+    assert device.brightness == 7
+
+
+def test_ax206_only_old_statuses_are_an_error():
+    driver, device = make_ax206()
+    driver.open()
+    device.read = lambda endpoint, length, timeout=None: b"USBS" + (1).to_bytes(4, "little") + bytes(5)
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.set_brightness(10)
+    assert error.value.kind == drivers.PROTOCOL
 
 
 def make_turing():

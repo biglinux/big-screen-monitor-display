@@ -71,7 +71,7 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Coolers DeepCool:** um cooler LS sem nenhum valor disponível mostra 0 e avisa na
   janela, em vez de manter a última temperatura como se fosse atual.
 - **AX206:** depois de um comando sem resposta, o display não fica mais lendo a
-  resposta do comando anterior até ser reaberto.
+  resposta do comando anterior, nem deixa de abrir por causa dela.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 - **Pareamento do celular Android por código:** o código de 6 dígitos passa a
