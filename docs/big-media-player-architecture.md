@@ -15,7 +15,7 @@ Sessão gráfica do usuário (uid do usuário)
 │     bsmd/media/spectrum.py  espectro FFT opcional (parec, só por escolha)
 │     interface D-Bus br.com.biglinux.BigScreenMonitor.Media (janela, atalhos)
 │                │
-│                │  socket Unix, quadros JSON com tamanho prefixado, só agente → serviço
+│                │  socket Unix, quadros JSON com tamanho prefixado; de volta, só os botões do toque
 │                ▼
 Serviço do display (systemd, DynamicUser, sandbox)
       bsmd/media/ipc.py       Server: SO_PEERCRED + usuário ativo do seat0, limites
@@ -43,16 +43,26 @@ mas com IPC próprio porque o fluxo é inverso (sessão → serviço).
   conecta é decidido pelo kernel.
 - Autenticação: `SO_PEERCRED` informa o uid do par. Só é usado o uid do usuário
   ativo no `seat0` (`/run/systemd/seats/seat0`, `ACTIVE_UID`). Em troca rápida
-  de usuário, os dados do usuário inativo deixam de ser exibidos. Sem logind,
-  aceita o próprio uid do serviço e usuários regulares (uid ≥ 1000).
+  de usuário, a música, as capas, os botões e a última faixa da tela de espera do
+  usuário inativo saem na hora e a conexão dele é encerrada; com ninguém na frente do computador, nada é exibido.
+  Só sem logind aceita o próprio uid do serviço e usuários regulares (uid ≥ 1000).
 - Formato: 4 bytes big-endian + JSON UTF-8; máximo 2 MiB por quadro, 8
-  conexões, 60 quadros/s por conexão. Quadro inválido → conexão encerrada.
+  conexões, 60 quadros/s e 8 MiB/s por conexão. Quadro inválido ou limite passado →
+  só aquela conexão é encerrada. Depois de 64 recusas seguidas o serviço para de
+  aceitar por 50 ms, sem deixar de ler os agentes: um programa que conecta sem parar
+  não ocupa o serviço nem deixa de fora o agente, que espera lugar na fila.
+- Capas: o agente envia cada uma uma vez, antes do instantâneo que a cita, e o hub
+  guarda até 24 por usuário sem nunca descartar uma citada no último instantâneo. As
+  de quem saiu são descartadas quando chega a capa de outro usuário.
 - Mensagens (`bsmd/media/model.py`): `snapshot` (players, ativo, volume,
   estado do agente), `art` (pixels **RGB crus** até 320×320 — o serviço nunca
   decodifica um formato de imagem vindo da sessão) e `spectrum` (níveis 0..1).
 - Tudo passa por `clean_*`: textos truncados, números limitados, chaves
   desconhecidas descartadas.
-- Unidirecional: o serviço nunca envia comandos para a sessão.
+- Do serviço para a sessão só vão os botões tocados num display (`command`:
+  tocar/pausar, próxima, anterior, volume e mudo, até 10 por segundo). O agente
+  confere a lista de novo.
+- Os dois lados dormem até haver o que ler ou enviar; nada é consultado por tempo.
 
 ## Ciclo de vida
 
@@ -64,7 +74,9 @@ mas com IPC próprio porque o fluxo é inverso (sessão → serviço).
 | Segunda instância | o nome D-Bus é único; a segunda sai com código 0; um agente dormente que encontra outro ativo também sai |
 | Logout | o barramento de sessão fecha → o agente sai; o serviço marca o agente como ausente após 20 s sem heartbeat |
 | Serviço reinicia | o publicador reconecta (1, 2, 5, 10 s) e reenvia instantâneo e capas |
-| PipeWire/PulseAudio reinicia | `pactl subscribe` termina → relançado com recuo (1…30 s) |
+| Serviço recusa o agente (outro usuário na frente do computador) | mesmo recuo, sem enviar nada: a conexão só conta depois de durar 0,5 s |
+| PipeWire/PulseAudio reinicia | `pactl subscribe` termina → relançado com recuo (1…30 s); se o servidor não volta, o `wpctl` ou o `amixer` responde até ele voltar. O espectro real volta também com recuo (5…60 s) |
+| Nenhuma saída de áudio (tela HDMI desligada) | estado próprio, "sem saída"; o aviso do `pactl` traz o volume de volta |
 | Player encerra / reinicia | `NameOwnerChanged` remove/adiciona; nova escolha conforme a política |
 | Suspensão | a posição é ressincronizada a cada 5 s enquanto toca |
 

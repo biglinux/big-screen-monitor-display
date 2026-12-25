@@ -5,9 +5,12 @@ Backends, first that works wins:
             one long-lived ``pactl subscribe`` reports sink/server changes
             (keyboard keys, Plasma/GNOME sliders, default output switched to a
             headset); only then is the state read again. Restarted with backoff
-            when PipeWire/PulseAudio restarts.
+            when PipeWire/PulseAudio restarts. While its server does not answer
+            the next backend serves, and it takes over again when it does; a
+            server without any output is a state of its own, not a failure.
     wpctl   WirePlumber without pactl. wpctl has no event stream, so it is read
-            every ``POLL`` seconds (documented limitation).
+            every ``POLL`` seconds (documented limitation). When WirePlumber does
+            not answer, amixer serves and wpctl is tried every ``RETRY`` seconds.
     alsa    ``amixer`` Master control, polled.
 Values above 100 % (software amplification) are reported as they are; the
 controls clamp to the configured safe maximum. All processes run
@@ -24,17 +27,25 @@ from gi.repository import Gio, GLib
 log = logging.getLogger("bsmd.media")
 
 POLL = 2
+RETRY = 10          # seconds between the readings of a polled backend that cannot serve
 DEBOUNCE_MS = 60
 RESTART_DELAYS = (1, 2, 5, 10, 30)
+GRACE = 2           # attempts to reach the audio server before another backend serves
 
 
 # ---------------------------------------------------------------- parsers (pure)
 
+class NoOutput(ValueError):
+    """The audio server answers and has no output (yet)."""
+
+
 def parse_pactl_sinks(text, default_sink, wanted=None):
     """State from ``pactl --format=json list sinks``; ``wanted`` sink name wins when present."""
     sinks = json.loads(text)
-    if not isinstance(sinks, list) or not sinks:
-        raise ValueError("no sinks")
+    if sinks == []:
+        raise NoOutput("no audio output")
+    if not isinstance(sinks, list):
+        raise ValueError("not a list")
     by_name = {sink.get("name"): sink for sink in sinks if isinstance(sink, dict)}
     sink = by_name.get(wanted) or by_name.get(default_sink) or next(iter(by_name.values()))
     percents = []
@@ -141,13 +152,17 @@ class Backend:
 
     def _publish(self, state):
         state = dict(self.state, **state, error="")
-        if state != self.state:
+        recovered, self.failed = self.failed, False
+        if recovered or state != self.state:
             self.state = state
             self.on_change()
 
-    def _fail(self, message):
+    def _fail(self, message, unusable=False):
+        """``unusable``: this backend cannot serve, not just nothing to show."""
         state = dict(self.state, available=False, error=message)
-        if state != self.state:
+        changed = self.failed != unusable or state != self.state
+        self.failed = unusable
+        if changed:
             self.state = state
             self.on_change()
 
@@ -155,6 +170,9 @@ class Backend:
         pass
 
     def stop(self):
+        pass
+
+    def refresh(self):
         pass
 
     def set_percent(self, percent, reply=None):
@@ -174,7 +192,6 @@ class PulseBackend(Backend):
         self.cancel = None
         self.pending = None
         self.restarts = 0
-        self.json_ok = True
         self.target = "@DEFAULT_SINK@"
         self.descriptions = {}
         self.stopped = False
@@ -205,7 +222,7 @@ class PulseBackend(Backend):
             self.proc = Gio.Subprocess.new(["pactl", "subscribe"],
                                            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
         except GLib.Error as error:
-            self._fail(f"pactl subscribe: {error.message}")
+            self._fail(f"pactl subscribe: {error.message}", unusable=True)
             return
         self.cancel = Gio.Cancellable()
         self.stream = Gio.DataInputStream.new(self.proc.get_stdout_pipe())
@@ -223,7 +240,7 @@ class PulseBackend(Backend):
             self.proc = None
             delay = RESTART_DELAYS[min(self.restarts, len(RESTART_DELAYS) - 1)]
             self.restarts += 1
-            self._fail("audio server connection lost, retrying")
+            self._fail("audio server connection lost, retrying", unusable=self.restarts > GRACE)
             GLib.timeout_add_seconds(delay, self._restart)
             return
         self.restarts = 0
@@ -250,23 +267,23 @@ class PulseBackend(Backend):
     def refresh(self):
         def got_default(ok, stdout):
             default = stdout.strip() if ok else ""
-            if self.json_ok:
-                run(["pactl", "--format=json", "list", "sinks"], lambda ok2, out: self._got_sinks(ok2, out, default))
-            else:
-                self._refresh_text()
+            run(["pactl", "--format=json", "list", "sinks"], lambda ok2, out: self._got_sinks(ok2, out, default))
         run(["pactl", "get-default-sink"], got_default)
 
     def _got_sinks(self, ok, stdout, default):
-        if not ok:
-            self.json_ok = False
-            self._refresh_text()
-            return
         try:
+            if not ok:
+                raise ValueError("pactl failed")
             state = parse_pactl_sinks(stdout, default, self.wanted)
-        except (ValueError, TypeError, AttributeError):
-            self.json_ok = False
-            self._refresh_text()
+        except NoOutput as error:
+            self.restarts = 0
+            self.outputs = []
+            self._fail(str(error))
             return
+        except (ValueError, TypeError, AttributeError):
+            self._refresh_text()       # an old pactl, or no server: the text command tells
+            return
+        self.restarts = 0
         outputs = state.pop("outputs")
         self.target = state.pop("sink") or "@DEFAULT_SINK@"
         missing = [name for name, description in outputs if not description and name not in self.descriptions]
@@ -291,9 +308,9 @@ class PulseBackend(Backend):
     def _refresh_text(self):
         def got_volume(ok, volume_text):
             if not ok:
-                self.failed = True
-                self._fail("pactl cannot reach the audio server")
+                self._fail("pactl cannot reach the audio server", unusable=self.failed)
                 return
+            self.restarts = 0
             run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], lambda ok2, mute: self._got_text(volume_text, mute))
         run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], got_volume)
 
@@ -318,8 +335,7 @@ class PulseBackend(Backend):
 
 class PolledBackend(Backend):
     def start(self):
-        self.refresh()
-        self.source = GLib.timeout_add_seconds(POLL, self._tick)
+        self._tick()
 
     def stop(self):
         if getattr(self, "source", None):
@@ -328,7 +344,8 @@ class PolledBackend(Backend):
 
     def _tick(self):
         self.refresh()
-        return True
+        self.source = GLib.timeout_add_seconds(RETRY if self.failed else POLL, self._tick)
+        return False
 
     def _done(self, ok, reply):
         self.refresh()
@@ -339,6 +356,7 @@ class PolledBackend(Backend):
 class WpctlBackend(PolledBackend):
     name = "wpctl"
     TARGET = "@DEFAULT_AUDIO_SINK@"
+    failures = 0
 
     @staticmethod
     def available():
@@ -347,8 +365,10 @@ class WpctlBackend(PolledBackend):
     def refresh(self):
         def got(ok, stdout):
             if not ok:
-                self._fail("wpctl cannot read the default output")
+                self.failures += 1
+                self._fail("wpctl cannot read the default output", unusable=self.failures > GRACE)
                 return
+            self.failures = 0
             try:
                 state = parse_wpctl(stdout)
             except ValueError as error:
@@ -400,45 +420,50 @@ BACKENDS = (PulseBackend, WpctlBackend, AlsaBackend)
 
 
 class SystemVolume:
-    """Picks a backend and falls back to the next one when it cannot work."""
+    """The first backend that works. One that lost its server stays started behind
+    the next one, and serves again as soon as it answers."""
 
     def __init__(self, on_change, wanted_sink="", max_percent=100):
         self.on_change = on_change
         self.wanted = wanted_sink
         self.max_percent = max_percent
         self.candidates = [cls for cls in BACKENDS if cls.available()]
-        self.backend = None
-        self._next()
+        self.started = []
+        self._start_next()
 
-    def _next(self):
-        if self.backend:
-            self.backend.stop()
-        self.backend = None
-        while self.candidates:
-            cls = self.candidates.pop(0)
-            self.backend = cls(self._changed, self.wanted)
-            self.backend.start()
-            return
-        self.on_change()
+    @property
+    def backend(self):
+        return self.started[-1] if self.started else None
+
+    def _start_next(self):
+        if self.candidates and (self.backend is None or self.backend.failed):
+            backend = self.candidates.pop(0)(self._changed, self.wanted)
+            self.started.append(backend)
+            backend.start()
 
     def _changed(self):
-        backend = self.backend
-        if backend and backend.failed and not backend.state["available"] and self.candidates:
-            log.info("volume backend %s unusable (%s); trying the next one", backend.name, backend.state["error"])
-            GLib.idle_add(lambda: self._next() and False)
+        working = next((index for index, backend in enumerate(self.started) if not backend.failed), None)
+        if working is None and self.candidates:
+            log.info("volume backend %s unusable (%s); trying the next one", self.backend.name,
+                     self.backend.state["error"])
+            GLib.idle_add(lambda: self._start_next() and False)
+        elif working is not None:
+            for backend in reversed(self.started[working + 1:]):
+                backend.stop()
+                self.candidates.insert(0, type(backend))
+            del self.started[working + 1:]
         self.on_change()
 
     def stop(self):
-        if self.backend:
-            self.backend.stop()
+        for backend in self.started:
+            backend.stop()
 
     def set_wanted(self, sink):
         if sink != self.wanted:
             self.wanted = sink
-            if self.backend:
-                self.backend.wanted = sink
-                if hasattr(self.backend, "refresh"):
-                    self.backend.refresh()
+            for backend in self.started:
+                backend.wanted = sink
+                backend.refresh()
 
     def snapshot(self):
         if self.backend is None:
@@ -463,11 +488,7 @@ class SystemVolume:
             if reply:
                 reply(False, "volume unknown")
             return
-        # Never push an already amplified value further up past the safe maximum.
-        target = current + delta
-        if delta > 0 and current >= self.max_percent:
-            target = current
-        self.set_percent(target, reply)
+        self.set_percent(current + delta, reply)
 
     def set_mute(self, mute=None, reply=None):
         if self.backend:

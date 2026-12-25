@@ -16,6 +16,8 @@ import wave
 
 import numpy as np
 
+from traykit import autostart
+
 from . import runtime, settings
 
 RATE = 22050
@@ -106,8 +108,9 @@ class Player:
             return False
         path = os.path.join(self.cache_dir, f"{kind}.wav")
         if not os.path.exists(path):
-            with open(path, "wb") as handle:
+            with open(path + ".tmp", "wb") as handle:
                 handle.write(to_wav(synth(kind)))
+            os.replace(path + ".tmp", path)
         volume = max(0, min(100, volume_percent)) / 100
         args = [part.format(volume=f"{volume:.2f}", pa_volume=int(volume * 65536)) for part in self.command]
         try:
@@ -129,8 +132,9 @@ def sound_for(event, frequency, rng):
     return None
 
 
-def run_agent(poll=1.0):
-    """Session agent: exits by itself when sound is disabled."""
+def run_agent(poll=2.0):
+    """Session agent: exits by itself when sound is disabled. The service writes its
+    status every 2 s."""
     import random
     rng = random.Random()
     player = Player()
@@ -143,8 +147,11 @@ def run_agent(poll=1.0):
             return 0
         status = runtime.read_status() or {}
         events = status.get("sound_events") or []
+        newest = max((seq for seq, _event in events), default=0)
         if last_seq is None:
-            last_seq = max((seq for seq, _event in events), default=0)
+            last_seq = newest
+        elif events and newest < last_seq:
+            last_seq = 0            # another theme or service: its events count from 1
         for seq, event in events:
             if seq > last_seq:
                 last_seq = seq
@@ -154,21 +161,11 @@ def run_agent(poll=1.0):
         time.sleep(poll)
 
 
-AUTOSTART_NAME = "big-screen-monitor-sound.desktop"
-
-
-def autostart_path():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "autostart", AUTOSTART_NAME)
+AUTOSTART_ID = "big-screen-monitor-sound"
 
 
 def set_autostart(enabled, main_py):
-    path = autostart_path()
     if enabled:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("[Desktop Entry]\nType=Application\nName=Big Screen Monitor sounds\n"
-                         f"Exec=python3 {main_py} --sound-agent\nNoDisplay=true\n"
-                         "X-GNOME-Autostart-enabled=true\n")
-    elif os.path.exists(path):
-        os.unlink(path)
+        autostart.write(AUTOSTART_ID, "Big Screen Monitor sounds", ["python3", main_py, "--sound-agent"])
+    else:
+        autostart.disable(AUTOSTART_ID)

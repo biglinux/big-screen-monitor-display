@@ -20,18 +20,19 @@ from . import ipc, model
 
 STALE_AFTER = 20.0          # the agent sends a heartbeat every 5 s
 SPECTRUM_STALE = 1.0
-ART_CACHE = 16
+ART_CACHE = 2 * model.MAX_PLAYERS      # per user: the covers on screen and those of the next snapshot
 
 
 class MediaState:
     def __init__(self, snapshot=None, arts=None, spectrum=None, connected=False, stale=False, uid=None,
-                 demo=False):
+                 demo=False, owner=None):
         self.snapshot = snapshot
         self._arts = arts or {}
         self.spectrum = spectrum
         self.connected = connected          # an agent has sent fresh data
         self.stale = stale                  # it stopped talking (logout, crash)
-        self.uid = uid
+        self.uid = uid                      # whose snapshot this is
+        self.owner = owner                  # whose music may be shown, with or without an agent; None: unknown
         self.demo = demo
 
     @property
@@ -64,12 +65,11 @@ class MediaHub:
         self.on_change = on_change
         self.clock = clock
         self.lock = threading.Lock()
-        self.states = {}                # uid -> {"snapshot", "received", "spectrum"}
-        self.arts = collections.OrderedDict()   # (uid, id) -> Image
+        self.states = {}                # uid -> see _state
         self.server = None
         self.messages = 0
         self.invalid = 0
-        self._seat = (-1e9, None)
+        self._cmd_window = (clock(), 0)
 
     # ------------------------------------------------------------ service socket
     def start(self):
@@ -84,6 +84,13 @@ class MediaHub:
             self.server = None
 
     # ------------------------------------------------------------ input
+    def _state(self, uid):
+        """What the agent of ``uid``, who is talking, has sent."""
+        state = self.states.setdefault(uid, {"snapshot": None, "received": 0.0, "spectrum": None,
+                                             "arts": collections.OrderedDict()})
+        state["left"] = False           # the agent closed its last connection
+        return state
+
     def on_message(self, uid, message):
         kind = message.get("type")
         now = self.clock()
@@ -93,7 +100,7 @@ class MediaHub:
                 self.invalid += 1
                 return
             with self.lock:
-                state = self.states.setdefault(uid, {"snapshot": None, "received": 0.0, "spectrum": None})
+                state = self._state(uid)
                 old = state["snapshot"]
                 state["snapshot"] = snapshot
                 state["received"] = now
@@ -108,10 +115,7 @@ class MediaHub:
             art_id, width, height, raw = art
             image = Image.frombytes("RGB", (width, height), raw)
             with self.lock:
-                self.arts[(uid, art_id)] = image
-                self.arts.move_to_end((uid, art_id))
-                while len(self.arts) > ART_CACHE:
-                    self.arts.popitem(last=False)
+                self._keep_cover(uid, art_id, image)
             if self.on_change:
                 self.on_change()
         elif kind == "spectrum":
@@ -119,16 +123,30 @@ class MediaHub:
             if spectrum is None:
                 return
             with self.lock:
-                state = self.states.setdefault(uid, {"snapshot": None, "received": 0.0, "spectrum": None})
+                state = self._state(uid)
                 state["spectrum"] = spectrum
                 state["received"] = max(state["received"], now)
         else:
             self.invalid += 1
 
+    def _keep_cover(self, uid, art_id, image):
+        state = self._state(uid)
+        arts = state["arts"]
+        arts[art_id] = image
+        arts.move_to_end(art_id)
+        # The agent sends a cover once while its snapshots name it: that one is never dropped.
+        named = {player["art"] for player in state["snapshot"]["players"]} if state["snapshot"] else set()
+        for old in [other for other in arts if other not in named][:max(0, len(arts) - ART_CACHE)]:
+            del arts[old]
+        for other in self.states.values():
+            if other["left"]:                # sends everything again when it returns
+                other["arts"].clear()
+
     def _disconnected(self, uid):
         with self.lock:
             state = self.states.get(uid)
             if state:
+                state["left"] = True
                 state["received"] = min(state["received"], self.clock() - STALE_AFTER - 1)
         if self.on_change:
             self.on_change()
@@ -139,46 +157,44 @@ class MediaHub:
         if action not in ipc.REMOTE_ACTIONS or self.server is None:
             return False
         now = self.clock()
-        window = getattr(self, "_cmd_window", (now, 0))
+        window = self._cmd_window
         if now - window[0] >= 1.0:
             window = (now, 0)
         if window[1] >= ipc.REMOTE_PER_SECOND:
             return False
         self._cmd_window = (window[0], window[1] + 1)
         with self.lock:
-            uid = self._pick_uid()
-        if uid is None:
-            return False
+            uid = self._owner()
+            if uid not in self.states:
+                return False
         return self.server.send(uid, {"type": "command", "v": 1, "action": action})
 
     # ------------------------------------------------------------ output
-    def _pick_uid(self):
-        now = self.clock()
-        if now - self._seat[0] > 2.0:        # one small sysfs-like read every 2 s, not per frame
-            self._seat = (now, ipc.active_seat_uid())
-        active = self._seat[1]
-        if active is not None and active in self.states:
+    def _owner(self):
+        """The user to show: whoever is in front of the computer (or ipc.NOBODY), and
+        nobody else. The in-process hub holds only its own user, and without logind the
+        seat is unknown: there the newest state is used."""
+        active = ipc.active_seat_uid()       # a small file on tmpfs, read at every view
+        if active in self.states or (active is not None and self.socket_path):
             return active
-        if not self.states:
-            return None
-        return max(self.states, key=lambda uid: self.states[uid]["received"])
+        return max(self.states, key=lambda uid: self.states[uid]["received"], default=None)
 
     def view(self):
         with self.lock:
-            uid = self._pick_uid()
-            if uid is None:
-                return MediaState()
-            state = self.states[uid]
+            uid = self._owner()
+            state = self.states.get(uid)
+            if state is None:
+                return MediaState(owner=uid)
             stale = self.clock() - state["received"] > STALE_AFTER
-            arts = {art_id: image for (owner, art_id), image in self.arts.items() if owner == uid}
-            return MediaState(state["snapshot"], arts, state["spectrum"], connected=not stale, stale=stale, uid=uid)
+            return MediaState(state["snapshot"], dict(state["arts"]), state["spectrum"], connected=not stale,
+                              stale=stale, uid=uid, owner=uid)
 
     def status(self):
         view = self.view()
         server = self.server
         return {
             "socket": self.socket_path,
-            "listening": bool(server and server.listener),
+            "listening": bool(server and server.listening),
             "socket_error": server.error if server else None,
             "agents": len(server.clients) if server else 0,
             "rejected": server.rejected if server else 0,

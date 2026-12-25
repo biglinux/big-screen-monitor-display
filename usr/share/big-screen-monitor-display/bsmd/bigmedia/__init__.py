@@ -140,7 +140,7 @@ class BigMediaPlayerTheme:
         self.marquees = {}
         self.animating = False
         self.last_player = None          # (bus, title, artist, art id) for the "last art" idle mode
-        self.last_art = None
+        self.media_owner = None          # user whose music was shown last
         self.inactive_since = None
         self.track_key = None
         self.track_changed = -1e9
@@ -221,6 +221,10 @@ class BigMediaPlayerTheme:
         wall = time.time()
         self._marquee_speed = settings.get("bmp_marquee_speed", "normal")
         state, snapshot, demo = self._media(ctx, settings)
+        if state is not None and state.owner is not None and state.owner != self.media_owner:
+            # Another person at the computer: nothing of the previous one stays on the display.
+            self.media_owner = state.owner
+            self.last_player = self.art_shown = self.art_tile = self.previous_tile = None
         player = self._choose(snapshot, settings, now)
         has_media = player is not None and bool(player["title"] or player["status"] != "Stopped")
         if has_media and player["status"] == "Playing":
