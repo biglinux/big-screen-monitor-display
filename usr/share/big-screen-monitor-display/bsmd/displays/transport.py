@@ -9,6 +9,7 @@ import errno
 import os
 import select
 import socket
+import time
 
 from .base import BUSY, DISCONNECTED, IO, NOT_FOUND, PERMISSION, TIMEOUT, DisplayError
 
@@ -34,6 +35,7 @@ def classify_serial_error(error, port, what):
 
 class SerialTransport:
     CHUNK = 32 * 1024
+    CLOSE_WAIT = 1.0                  # seconds for the last bytes (a goodbye) to leave
 
     def __init__(self, port, baudrate=115200, rtscts=True, write_timeout=5.0, read_timeout=1.0,
                  serial_module=None):
@@ -58,6 +60,14 @@ class SerialTransport:
     def close(self):
         ser, self.ser = self.ser, None
         if ser is not None:
+            try:
+                # The kernel's own close() waits up to 30 s for a panel that stopped reading.
+                deadline = time.monotonic() + self.CLOSE_WAIT
+                while ser.out_waiting and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                ser.reset_output_buffer()
+            except Exception:  # noqa: BLE001 - a vanished port has nothing left to send
+                pass
             try:
                 ser.close()
             except Exception:  # noqa: BLE001 - closing a vanished port may fail
@@ -184,18 +194,9 @@ class TcpTransport:
     def read(self, size):
         return self._recv(size, self._read_timeout)
 
-    def reset_input(self):
-        self.drain_input()
-
     def drain_input(self):
-        """Whatever the device already sent (non-blocking)."""
-        out = b""
-        while self.sock is not None:
-            data = self._recv(self.CHUNK, 0)
-            if not data:
-                break
-            out += data
-        return out
+        """What the device already sent, at most CHUNK bytes (non-blocking)."""
+        return self._recv(self.CHUNK, 0) if self.sock is not None else b""
 
     def alive(self):
         self._check()
