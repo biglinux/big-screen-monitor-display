@@ -438,6 +438,21 @@ def test_options_reach_the_open_window(tmp_path):
 
 
 @needs_gui
+def test_player_page_follows_the_player(tmp_path):
+    checks = drive(tmp_path, "player", [simulated("simulated", (480, 320))])
+    assert checks["without_a_bus"] == [False, False]
+    assert checks["fits_wide"] is True and checks["minimum_width"] <= 360
+    assert checks["whole_name_in_tooltip"] is True and checks["player_listed"] is True
+    assert checks["enabled"] == checks["offered_again"] == [True, "Next"]
+    assert checks["not_offered"] == [False, "Not available for this media"]
+    assert checks["problem"] == [True, "This control is not available for the current media."]
+    assert checks["problem_gone"] is False
+    assert checks["shortcuts"] == ["play_pause", "previous", "next", "volume_up", "volume_down", "mute"]
+    assert checks["wrong_colour"] == ["", True, True] and checks["colour"] == ["#aabbcc", False]
+    assert checks["text_limit"] is True
+
+
+@needs_gui
 def test_home_keeps_the_choice_and_tells_states_apart(tmp_path):
     checks = drive(tmp_path, "home", [turing("usb-1-2"), turing("usb-1-3")])
     assert checks["choice_kept"] == [["Panel usb-1-3", ""], 2]

@@ -536,6 +536,86 @@ def run_second_start(window):
     check("help", start("--help"))
 
 
+def run_player(window):
+    """The player page with a real MPRIS player on the bus, whose name is long and has markup in it."""
+    from gi.repository import Gdk, Gio
+    from mpris_fake import FakePlayer
+    get_bus = Gio.bus_get_sync
+
+    def no_bus(*_args):
+        raise GLib.Error("no bus in this test")
+    Gio.bus_get_sync = no_bus
+    window.show_section("big_media_player")
+    pump(1.5)
+    media = window.media_page
+    controls = [*media.buttons.values(), media.seek, media.volume, media.mute_button, media.player_row]
+    check("without_a_bus", (any(control.get_sensitive() for control in controls), media.volume.get_draw_value()))
+
+    Gio.bus_get_sync = get_bus
+    connection = Gio.DBusConnection.new_for_address_sync(
+        os.environ["DBUS_SESSION_BUS_ADDRESS"], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+        Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    player = FakePlayer(connection, "bsmdtest", identity="R&D <b>Player</b> " + "with a long name " * 4)
+    player.set_status("Playing")
+    media.open_options()
+    pump(0.5)
+    window.sections["big_media_player"].pop()
+    window.show_section("home")
+    window.show_section("big_media_player")
+    pump_until(lambda: "R&D" in media.np_state.get_label())
+    pump(1.5)
+    check("fits_wide", media.page.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 1100 - 280)
+    config_gui.ui.ADAPTIVE.set_narrow(True)
+    check("minimum_width", media.page.measure(Gtk.Orientation.HORIZONTAL, -1)[0])
+    config_gui.ui.ADAPTIVE.set_narrow(False)
+    check("whole_name_in_tooltip", media.np_state.get_tooltip_text() == media.np_state.get_label())
+    check("player_listed", "R&D <b>Player" in media.diag["dbus"].get_subtitle()
+          and not media.diag["dbus"].get_use_markup())
+    following = media.buttons["next"]
+    check("enabled", (following.get_sensitive(), following.get_tooltip_text()))
+    player.set_caps(CanGoNext=False)
+    pump(1.5)
+    check("not_offered", (following.get_sensitive(), following.get_tooltip_text()))
+    media.command("next")
+    pump(0.5)
+    check("problem", (media.problem.get_mapped(), media.problem.get_label()))
+    player.set_caps(CanGoNext=True)
+    pump(1.5)
+    check("offered_again", (following.get_sensitive(), following.get_tooltip_text()))
+    media.command("next")
+    pump(0.5)
+    check("problem_gone", media.problem.get_mapped())
+
+    sent = []
+    media.command = lambda action, *_rest: sent.append(action)
+    keys = [c for c in window.observe_controllers() if isinstance(c, Gtk.EventControllerKey)
+            and c.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE]
+
+    def press_all():
+        for key in (Gdk.KEY_space, Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_m):
+            for controller in keys:
+                controller.emit("key-pressed", key, 0, Gdk.ModifierType.CONTROL_MASK)
+    media.volume.grab_focus()
+    press_all()
+    window.show_section("themes")
+    window.theme_gallery.search_button.set_active(True)
+    press_all()
+    check("shortcuts", sent)
+
+    window.show_section("big_media_player")
+    media.open_options()
+    pump(0.5)
+    accent, fixed = row(media.options_page, "Accent colour (#RRGGBB)"), row(media.options_page, "Fixed player")
+    accent.set_text("banana")
+    check("wrong_colour", (window.values["bmp_accent_color"], accent.has_css_class("error"),
+                           "Not a colour" in accent.get_title()))
+    accent.set_text("#aabbcc")
+    check("colour", (window.values["bmp_accent_color"], accent.has_css_class("error")))
+    fixed.set_text("x" * 500)
+    check("text_limit", fixed.get_text() == window.values["bmp_player_fixed"] != "")
+    window.close()
+
+
 def run_pairing(window):
     """Adding a phone: nothing is asked without a click, and what happens is seen in the dialog."""
     import displays_page
