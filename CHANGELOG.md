@@ -73,6 +73,9 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   dorme com a cabeça à sombra da palmeira e dentro da tela; os números continuam
   legíveis sobre nuvens e areia; sol, lua e estrelas somem com a chuva e a neblina; e
   caranguejos e cocos não se acumulam mais com os dias.
+- **Tema Padrão:** sem placa de vídeo ou sem swap, o texto da rede não sai mais do
+  painel nem cobre o ícone; com duas placas, o gráfico é o da placa cujo número
+  aparece; e antes da primeira medição aparece um traço no lugar de zero.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 
