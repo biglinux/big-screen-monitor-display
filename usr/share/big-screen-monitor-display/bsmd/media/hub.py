@@ -69,7 +69,7 @@ class MediaHub:
         self.server = None
         self.messages = 0
         self.invalid = 0
-        self._seat = (-1e9, None)
+        self._cmd_window = (clock(), 0)
 
     # ------------------------------------------------------------ service socket
     def start(self):
@@ -139,7 +139,7 @@ class MediaHub:
         if action not in ipc.REMOTE_ACTIONS or self.server is None:
             return False
         now = self.clock()
-        window = getattr(self, "_cmd_window", (now, 0))
+        window = self._cmd_window
         if now - window[0] >= 1.0:
             window = (now, 0)
         if window[1] >= ipc.REMOTE_PER_SECOND:
@@ -153,15 +153,15 @@ class MediaHub:
 
     # ------------------------------------------------------------ output
     def _pick_uid(self):
-        now = self.clock()
-        if now - self._seat[0] > 2.0:        # one small sysfs-like read every 2 s, not per frame
-            self._seat = (now, ipc.active_seat_uid())
-        active = self._seat[1]
-        if active is not None and active in self.states:
+        """The user to show: whoever is in front of the computer, and nobody else.
+        The in-process hub holds only its own user, and without logind the seat is
+        unknown: there the newest state is used."""
+        active = ipc.active_seat_uid()       # a small file on tmpfs, read at every view
+        if active in self.states:
             return active
-        if not self.states:
+        if active is not None and self.socket_path:
             return None
-        return max(self.states, key=lambda uid: self.states[uid]["received"])
+        return max(self.states, key=lambda uid: self.states[uid]["received"], default=None)
 
     def view(self):
         with self.lock:
@@ -178,7 +178,7 @@ class MediaHub:
         server = self.server
         return {
             "socket": self.socket_path,
-            "listening": bool(server and server.listener),
+            "listening": bool(server and server.listening),
             "socket_error": server.error if server else None,
             "agents": len(server.clients) if server else 0,
             "rejected": server.rejected if server else 0,
