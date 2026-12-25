@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from ..base import (DISCONNECTED, NEEDS_REPLUG, NOT_FOUND, PROTOCOL, TIMEOUT, DeviceInfo, DisplayError, TelemetryDriver,
                     Transfer)
 from ..deepcool.hid import Hidraw
-from . import layout, protocol
+from . import fields, layout, protocol
 
 log = logging.getLogger("bsmd.smartmonitor")
 
@@ -48,6 +48,9 @@ DATA_WAIT = 15.0              # the first picture waits this long for data being
 PRECAPTURE_IDLE = 45.0        # quiet this long: the other themes are adapted ahead of a switch
 FLASH_SETTLE = 4.0            # a new picture waits until the settings stop changing (editing a theme)
 STUCK_REPROBE = 60.0          # a stuck panel on the same USB address is tried again this often
+# A value that comes or goes (a video card asleep) is another picture: only once it stays so.
+MEASURED_SETTLE = 120.0
+MISSING_SETTLE = 600.0
 
 # Measured on hardware: after any USB reset of a panel the host has configured
 # (a PC restart or resume, ``usbreset``), the firmware stops taking reports: every
@@ -152,7 +155,8 @@ class SmartMonitorHid(TelemetryDriver):
         self.brightness = 70
         safe = (usb_path or "default").replace("/", "_")
         self.state_path = state_path or os.path.join(state_dir(), f"smartmonitor-{safe}.json")
-        self.flashed = self._load_state()
+        self.flashed, self.missing = self._load_state()
+        self._missing_change = None    # (missing values seen now, since) when not the ones in the picture
         self.on_progress = None        # set by the runtime: called per block, returns True to abort
         self.picture = None            # layout.Compiled being shown
         self.last_flash = -1e9
@@ -170,18 +174,22 @@ class SmartMonitorHid(TelemetryDriver):
 
     # ------------------------------------------------------------ state
     def _load_state(self):
+        """``(picture key, values it was drawn without)``, None for what is not known."""
         try:
             with open(self.state_path, encoding="utf-8") as handle:
-                return json.load(handle).get("layout")
+                state = json.load(handle)
+            missing = state.get("missing")
+            return state.get("layout"), missing if isinstance(missing, list) else None
         except (OSError, ValueError, AttributeError):
-            return None
+            return None, None
 
     def _save_state(self, key, size):
         try:
             os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
             tmp = self.state_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as handle:
-                json.dump({"layout": key, "bytes": size, "flashed": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, handle)
+                json.dump({"layout": key, "bytes": size, "missing": self.missing,
+                           "flashed": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, handle)
             os.replace(tmp, self.state_path)
         except OSError as error:
             log.warning("could not remember the flashed SmartMonitor layout: %s", error)
@@ -213,8 +221,25 @@ class SmartMonitorHid(TelemetryDriver):
                                 "protocol": "SmartMonitor HID (img.dat + channels)"})
         return self.info
 
+    def _settled_missing(self, stats):
+        """The values the picture is drawn without: what this computer does not measure,
+        steady enough to be worth a flash."""
+        measured = fields.missing(stats)
+        if self.missing is None:
+            self.missing = measured
+        if measured == self.missing:
+            self._missing_change = None
+            return self.missing
+        now = time.monotonic()
+        if self._missing_change is None or self._missing_change[0] != measured:
+            self._missing_change = (measured, now)
+        settle = MISSING_SETTLE if set(measured) - set(self.missing) else MEASURED_SETTLE
+        if now - self._missing_change[1] >= settle:
+            self.missing, self._missing_change = measured, None
+        return self.missing
+
     def build_frame(self, settings, stats, now=None):
-        theme_spec = layout.spec(settings, stats)
+        theme_spec = layout.spec(settings, stats, missing=self._settled_missing(stats))
         frame = Frame(layout.key(theme_spec), theme_spec, dict(settings), dict(stats),
                       brightness=int(settings.get("brightness", 70)))
         picture = self.picture
@@ -351,7 +376,7 @@ class SmartMonitorHid(TelemetryDriver):
                 if _lacks_data(wanted, stats):
                     continue            # adapted on the switch, once the collector samples it
                 try:
-                    theme_spec = layout.spec(wanted, stats)
+                    theme_spec = layout.spec(wanted, stats, missing=self.missing)
                     if not layout.is_cached(theme_spec):
                         layout.compiled(theme_spec, wanted, stats)
                 except Exception:  # noqa: BLE001 - only a head start; the switch captures it anyway

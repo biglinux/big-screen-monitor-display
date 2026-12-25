@@ -27,7 +27,9 @@ import math
 import os
 import random
 import re
+import shutil
 import sys
+import tempfile
 import time
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
@@ -40,8 +42,9 @@ DRAW_METHODS = ("text", "rectangle", "rounded_rectangle", "line", "ellipse", "pi
 RECTS = ("rectangle", "rounded_rectangle")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")      # "Quarta-feira" is one word
-NICE_SCALES = (1.0, 1e3, 1e-3, 1024.0, 1 / 1024, 1 / 1048576, 8.0, 0.125, 125.0, 1 / 125, 1e6 / 8 / 1024, 100.0,
-               0.01, 1 / 60, 1 / 3600, 1 / 86400, 1e-6, 1e6)
+UNIT = re.compile(r"\s?([kKM][^\s\d]*)")        # of a rate: "Mb/s", "KB/s", "M"
+NICE_SCALES = (1.0, 1e3, 1e-3, 1024.0, 1 / 1024, 1 / 1048576, 8.0, 0.125, 125.0, 1 / 125, 1e6 / 8 / 1024,
+               1e6 / 8 / 1048576, 100.0, 0.01, 1 / 60, 1 / 3600, 1 / 86400, 1e-6, 1e6)
 MAX_NUMBERS = imgdat.MAX_NUMBERS        # the largest values measured working on the panel
 MAX_WIDGETS = imgdat.MAX_WIDGETS
 MAX_CHANNELS = imgdat.MAX_CHANNELS
@@ -52,7 +55,8 @@ THEME_OPTIONS = {
     # cannot be live: left out, or (sm_std_processes) a snapshot renewed every N minutes.
     "standard": {"settings": {}, "adjust": "_standard_settings"},
     "gkrellm": {"settings": {}},
-    "planet": {"settings": {}},
+    # Every rate in "K": the fastest one that takes four digits.
+    "planet": {"settings": {}, "rate_top": 79.9},
     "old_computer": {"settings": {}},
     # The scene keeps its art; what moves (the castaway, the palm) becomes looping
     # sprites of 24 frames, 4 per second. Speech is text: no bubbles on the panel.
@@ -65,7 +69,7 @@ THEME_OPTIONS = {
                      "bars": False,         # the castaway reacts to the load: that is art, not a gauge
                      "calm": "_castaway_home",
                      "sprites": {"frames": 24, "dt": 0.25, "max_area": 36000, "budget": 1_300_000}},
-    "kojiro": {"settings": {}},
+    "kojiro": {"settings": {}, "rate_top": 838.0},     # its rates shrink to fit their widget
     # Without media (the panel cannot show titles or covers live) the player's own
     # full-screen telemetry mode, in the chosen skin.
     # The player itself, with or without a song (see _player_settings).
@@ -276,7 +280,7 @@ class Recorder:
                 try:
                     for piece, x, y in action[1]:
                         piece_args = list(args)
-                        piece_args[1], piece_args[2] = (x, y), piece
+                        piece_args[1], piece_args[2], piece_args[4] = (x, y), piece, action[2]
                         piece_kwargs = dict(kwargs)
                         if "anchor" in piece_kwargs or len(piece_args) <= 5:
                             piece_kwargs["anchor"] = "la"
@@ -426,10 +430,14 @@ class Recorder:
                 pass
             if action == "skip":
                 return None
-            # ("pieces", [(text, x, y)]): draw only the static parts of a text.
+            # ("pieces", [(text, x, y)], fill): draw only the static parts of a text.
+            piece_args, piece_kwargs = args[2:], dict(kwargs, anchor="la")
+            if piece_args:
+                piece_args = (action[2], *piece_args[1:])
+            else:
+                piece_kwargs["fill"] = action[2]
             for text, x, y in action[1]:
-                piece_kwargs = dict(kwargs, anchor="la")
-                method(draw, (x, y), text, *args[2:], **piece_kwargs)
+                method(draw, (x, y), text, *piece_args, **piece_kwargs)
             return None
         return wrapper
 
@@ -487,8 +495,9 @@ class _Frozen:
 # ---------------------------------------------------------------- rendering
 
 def _calm(theme_id, settings):
-    """Settings with alert colours off: a bar photographed full must keep its normal colour."""
-    calm = dict(settings, std_alert_colors=False, bmp_tele_alert_cpu=100, bmp_tele_alert_temp=110)
+    """Settings with alert colours off: values are captured at their largest and bars
+    full, and both must keep their normal colour."""
+    calm = dict(settings, std_alert_colors=False, bmp_tele_alert_cpu=999, bmp_tele_alert_temp=999)
     kojiro = settings.get("kojiro")
     if isinstance(kojiro, dict):
         kojiro = json.loads(json.dumps(kojiro))
@@ -501,14 +510,17 @@ def _calm(theme_id, settings):
 
 
 class Scene:
-    def __init__(self, theme_id, settings, stats):
+    def __init__(self, theme_id, settings, stats, absent=None):
         from ... import runtime, telemetry, themes
         self.theme_id = theme_id
         options = THEME_OPTIONS.get(theme_id, {})
         self.settings = dict(settings, theme=theme_id, **options.get("settings", {}))
         if options.get("adjust"):
             self.settings = globals()[options["adjust"]](self.settings)
-        self.base = fields.base_stats(stats)
+        self.settings = _calm(theme_id, self.settings)
+        self.absent = fields.missing(stats) if absent is None else absent
+        fields.set_rate_top(options.get("rate_top"))
+        self.base = fields.base_stats(stats, self.absent)
         if theme_id in HISTORY_THEMES:
             # Per-GPU and per-interface histories empty too, like the global ones (see render).
             for key, names in fields.NESTED_HISTORIES:
@@ -529,8 +541,6 @@ class Scene:
     def _state_copy(self):
         """A private copy of the themes' saved progress (Brother Away's story), fresh for
         every render: the capture shows the user's story but never changes it."""
-        import shutil
-        import tempfile
         if getattr(self, "_state_tmp", None) is None:
             self._state_tmp = tempfile.mkdtemp(prefix="bsmd-capture-")
         source = self.runtime.state_dir()
@@ -645,17 +655,25 @@ def _color(fill):
     return tuple(int(v) for v in fill[:3])
 
 
-def _fill_of(call):
-    if call.paint is not None:
-        return _color(call.paint)
+def _raw_fill(call):
     fill = call.kwargs.get("fill")
     if fill is None and call.method == "text" and len(call.args) > 2:
         fill = call.args[2]
-    return _color(fill)
+    return fill
+
+
+def _fill_of(call):
+    return _color(call.paint if call.paint is not None else _raw_fill(call))
 
 
 def _as_float(token):
     return float(token.replace(",", "."))
+
+
+def _scale(value, token):
+    """The scale that turns ``value`` into the number a theme printed, or None."""
+    tolerance = 0.51 * 10 ** -_decimals(token) + 1e-9
+    return next((scale for scale in NICE_SCALES if value and abs(value * scale - _as_float(token)) <= tolerance), None)
 
 
 def _decimals(token):
@@ -666,13 +684,21 @@ def _decimals(token):
 # ---------------------------------------------------------------- analysis
 
 class Capture:
-    def __init__(self, theme_id, settings, stats):
-        self.scene = Scene(theme_id, settings, stats)
+    def __init__(self, theme_id, settings, stats, absent=None):
+        self.scene = Scene(theme_id, settings, stats, absent)
         self.recorder = Recorder()
         self.deps = {}            # base call index -> {source: other call}
         self._without_decimals = {}   # call index -> plan when its decimals are left out
         self.base_image = None
         self.base_calls = []
+        self.everyday = {}        # base call index -> the same call with every field at its sample B
+
+    def _everyday_stats(self, sources):
+        stats = dict(self.scene.base)
+        for name in sources:
+            if name in fields.FIELDS:
+                stats.update(fields.FIELDS[name][1][1](stats))
+        return stats
 
     def run(self):
         with self.recorder:
@@ -682,7 +708,7 @@ class Capture:
             media = self.scene.base.get("media") or {}
             no_length = media.get("present") and not media.get("length_us")
             sources = {name: (spec[1][1](self.scene.base), None) for name, spec in fields.FIELDS.items()
-                       if (media.get("present") or not name.startswith("media_"))
+                       if name not in self.scene.absent and (media.get("present") or not name.startswith("media_"))
                        and not (no_length and name == "media_length")}
             sources["clock"] = ({"boot_time": fields.T1.timestamp() - fields.BOOT0}, fields.T1)
             noise = fields.noise(self.scene.base)
@@ -725,6 +751,9 @@ class Capture:
                 for i in unmatched:
                     self.deps.setdefault(i, {})[name] = None
                 self.variants[name] = (stats_b, when or fields.T0)
+            self.usual = self._everyday_stats(sources)
+            _image, calls = self.scene.render(self.recorder, self.usual)
+            self.everyday = {i: calls[j] for i, j in _match(self.base_calls, calls)[0]}
             candidates, plan = self._widgets()
             candidates.extend(self._photo_bars(plan))
             kept, bindings, dropped = self._select(candidates)
@@ -799,10 +828,17 @@ class Capture:
             for token, token_b in zip(tokens, other_tokens, strict=False):
                 if token.group() == token_b.group():
                     continue
-                binding = self._bind_number(source, token.group(), token_b.group())
+                unit = self._bind_rate(source, text, token, other_text, token_b) \
+                    if source in fields.RATE_SOURCES and not isinstance(font, SegmentFont) else None
+                binding = unit[0] if unit else self._bind_number(source, token.group(), token_b.group())
                 if binding is None:
                     return "skip", []
                 found.append((source, token, binding, other, token_b))
+                if unit:
+                    found.append((source, unit[1], unit[2], other, None))
+                    cut.append((token.start(), unit[1].end()))
+                    full_cut.append(cut[-1])
+                    continue
                 full_cut.append(token.span())
                 separator = re.search(r"[.,]", token.group())
                 if separator:
@@ -829,6 +865,8 @@ class Capture:
         if layout is None:
             return "skip", []
         la_x, la_y, _tf = layout
+        everyday = self.everyday.get(call.index, call)
+        fill = _raw_fill(everyday)
 
         def pieces_for(spans):
             pieces, start = [], 0
@@ -842,11 +880,12 @@ class Capture:
         pieces = pieces_for(cut)
         if sorted(set(cut)) != sorted(set(full_cut)):
             # Without room for its decimals the number takes the whole token: no lone separator.
-            self._without_decimals[call.index] = ("pieces", pieces_for(full_cut))
+            self._without_decimals[call.index] = ("pieces", pieces_for(full_cut), fill)
         widgets = []
         for source, token, binding, other, token_b in found:
-            widgets.extend(self._number_widgets(call, layout, token, binding, other, token_b, source))
-        return ("pieces", pieces), widgets
+            widgets.extend(self._number_widgets(call, layout, token, binding, other, token_b, source,
+                                                _fill_of(everyday)))
+        return ("pieces", pieces, fill), widgets
 
     def _layout(self, call):
         """Left/ascender origin of a text call, in its canvas coordinates."""
@@ -908,10 +947,32 @@ class Capture:
                     integer_a = token_a.split(".")[0].split(",")[0]
                     padded = len(integer_a) > len(str(int(cand_a * scale))) or \
                         len(token_b.split(".")[0].split(",")[0]) > len(str(int(cand_b * scale)))
-                    # Minutes and seconds in two digits are always zero-padded ("09:05").
-                    padded = padded or (name in ("minute", "second", "uptime_minutes", "media_sec", "media_left_sec",
-                                                 "media_len_sec") and len(integer_a) == 2)
+                    padded = padded or (name in TWO_DIGITS and len(integer_a) == 2)
                     return {"cand": name, "scale": scale, "decimals": decimals, "padded": padded}
+        return None
+
+    def _bind_rate(self, source, text_a, token_a, text_b, token_b):
+        """``(number binding, unit in text_a, unit binding)`` of a rate whose unit follows
+        its value ("940 Mb/s", "870 kb/s"); None when the theme keeps one large unit."""
+        unit_a, unit_b = UNIT.match(text_a, token_a.end()), UNIT.match(text_b, token_b.end())
+        if unit_a is None or unit_b is None or unit_b.group(1)[0] not in "kK":
+            return None
+        small, large = unit_b.group(1), unit_a.group(1)
+        stats_b, _when = self.variants_for(source)
+        for name in fields.FIELDS[source][2]:
+            low = _scale(fields.candidate_value(name, stats_b), token_b.group())
+            if low is None:
+                continue
+            if small == large:
+                # A theme that writes every rate in the small unit: the large one in its letters.
+                large = "M" + small[1:]
+                high = low / (1000 if low in (1000.0, 125.0) else 1024)
+            else:
+                high = _scale(fields.candidate_value(name, self.scene.base), token_a.group())
+            if high is None:
+                return None
+            binding = {"cand": name, "scales": [low, high]}
+            return dict(binding, part="rate"), unit_a, dict(binding, part="unit", words=[small, large])
         return None
 
     def variants_for(self, source):
@@ -949,19 +1010,24 @@ class Capture:
             names.append(words[position])
         return names
 
-    def _number_widgets(self, call, layout, token, binding, other, token_b, source):
+    def _number_widgets(self, call, layout, token, binding, other, token_b, source, color):
         la_x, la_y, tf = layout
         font = call.font
         sx, sy = tf[0], tf[1]
         size = max(6, round(font.size * sy))
-        color = _fill_of(call)
         priority = fields.CLOCK_PRIORITY if source == "clock" else fields.FIELDS[source][0]
         start = la_x + font.getlength(call.text[:token.start()])
         x0, y0 = self._frame_point(tf, start, la_y)
+        if binding.get("part") == "unit":
+            words = binding.pop("words")
+            x0 += font.getlength(token.group()[:token.start(1) - token.start()]) * sx
+            atlas = _word_atlas(font, size, words)
+            box = (round(x0), round(y0), min(atlas.widths[0], SIZE[0] - round(x0)), atlas.height)
+            return [(priority, imgdat.Number(0, box, color, atlas, 0), dict(binding))]
         if binding.get("part") == "word":
             words = binding["words"]
             if len(words) <= 10:
-                atlas = _word_atlas(font.path, size, words)
+                atlas = _word_atlas(font, size, words)
                 box = (round(x0), round(y0), atlas.widths[0], atlas.height)
                 return [(priority, imgdat.Number(0, box, color, atlas, 0), dict(binding))]
             # A number widget reaches cells 0..9 only: split the list in chunks of
@@ -971,7 +1037,7 @@ class Capture:
             width = max(math.ceil(font.getlength(w)) for w in words) + 1
             for first in range(0, len(words), 9):
                 chunk = words[first:first + 9] + [""] * (10 - len(words[first:first + 9]))
-                atlas = _word_atlas(font.path, size, chunk, width=round(width * sx) + 1)
+                atlas = _word_atlas(font, size, chunk, width=round(width * sx) + 1)
                 box = (round(x0), round(y0), atlas.widths[0], atlas.height)
                 result.append((priority, imgdat.Number(0, box, color, atlas, 0),
                                dict(binding, part="word_chunk", first=first, words=None)))
@@ -981,7 +1047,6 @@ class Capture:
         text = token.group()
         decimals = binding.get("decimals", 0)
         integer = re.split(r"[.,]", text)[0]
-        longest = max(len(integer), len(re.split(r"[.,]", token_b.group())[0]))
         end_int = x0 + font.getlength(integer) * sx
         result = []
         if binding.get("padded") and len(integer) == 2:
@@ -994,26 +1059,26 @@ class Capture:
                     number.compact = (round(x0), round(y0), digit_w * 2, atlas.height) if part == "tens" else None
                 result.append((priority, number, dict(binding, part=part)))
         else:
-            align = self._alignment(call, other, token, token_b) if not decimals else 2
-            if align == 1:
-                # A centred text keeps its words where they were (static pieces): the number
-                # leans on the word after it ("8 %") or, at the end, on the one before.
-                align = 2 if call.text[token.end():].strip() else 0
-            digits = max(longest, len(integer)) + (1 if align != 0 else 0)
+            rate = binding.get("part") == "rate"
+            # The text is laid out for its largest value: a number followed by a sign or a
+            # unit leans on it, one alone keeps the side the theme aligns.
+            align = 2 if decimals or rate or call.text[token.end():].strip() else \
+                self._alignment(call, other, token, token_b)
+            if align == 1 and call.text[:token.start()].strip():
+                align = 0
+            digits = fields.RATE_DIGITS if source in fields.RATE_SOURCES else \
+                2 if binding["cand"] in COMPACT_LEADING else len(integer)
+            end = x0 + font.getlength(text) * sx if rate else end_int
             width = digit_w * digits
-            if align == 2:
-                left = end_int - width
-            elif align == 1:
-                left = (x0 + end_int) / 2 - width / 2
-            else:
-                left = x0
+            left = {0: x0, 1: (x0 + end) / 2 - width / 2, 2: end - width}[align]
             left = max(0, left)
             box = (round(left), round(y0), min(round(width), SIZE[0] - round(left)), atlas.height)
             number = imgdat.Number(0, box, color, atlas, align)
             if decimals:
                 # Where the integer ends if its decimals are left out (the whole token).
                 number.shift = round((x0 + font.getlength(text) * sx) - end_int)
-            result.append((priority, number, dict(binding, part="int" if decimals else "whole")))
+            part = binding.get("part") or ("int" if decimals else "whole")
+            result.append((priority, number, dict(binding, part=part, max=10 ** digits - 1)))
         if decimals:
             separator = text[len(integer)]
             sep_x = end_int
@@ -1031,6 +1096,7 @@ class Capture:
                                    dict(binding, part="frac_digit", digit=digit)))
         return result
 
+    # ------------------------------------------------------------ frames
     def _bar(self, call, dynamic):
         """A rectangle whose width follows a field: a panel bar on its track."""
         found = []
@@ -1256,7 +1322,14 @@ class Capture:
         if linear or w * h * 10 > 420_000:
             return None
         setter = fields.PERCENT[name][0]
-        base = self._empty_shot()[y0:y1, x0:x1]      # no fill, no needle: no ghost of the 0 % needle
+        # Without this field's shapes (no ghost of the 0 % needle), but with the other
+        # gauges as they are in every shot: their glow is not part of this one.
+        own = "noise_spectrum" if name.startswith("band") else name
+        sources = {own, own.replace("_percent", "_used")}
+        bare = dict(plan)
+        bare.update({i: "skip" for i, deps in self.deps.items()
+                     if sources & set(deps) and self.base_calls[i].method != "text"})
+        base = np.asarray(self._render_planned(bare, settings=calm), dtype=np.int16)[y0:y1, x0:x1]
         cells, colours, lit_counts = bytearray(), [], []
         for level in self.LEVELS:
             shot = shots.get(level)
@@ -1419,6 +1492,9 @@ class Capture:
                 if key not in channels:
                     channels[key] = len(channels) + 1
                     bindings[channels[key]] = binding
+                elif "max" in binding:            # one value in two texts: what the shorter one can show
+                    shared = bindings[channels[key]]
+                    shared["max"] = min(binding["max"], shared.get("max", binding["max"]))
                 widget.channel = channels[key]
                 counts["numbers" if isinstance(widget, imgdat.Number) else "bars"] += 1
                 kept.append(item)
@@ -1426,9 +1502,15 @@ class Capture:
         # Decimals of large values come last: every value first, then those decimals while
         # room is left ("200M" and the GPU load beat "200.0M" without it). Small values
         # keep theirs: "0.3 Mb/s" must never become "0 Mb/s".
+        usual = getattr(self, "usual", None) or self.scene.base
+
         def magnitude(item):
             try:
-                return abs(fields.candidate_value(item[2]["cand"], self.scene.base) * item[2].get("scale", 1.0))
+                name = item[2]["cand"]
+                value = fields.TYPICAL.get(name)
+                if value is None:
+                    value = fields.candidate_value(name, usual)
+                return abs(value * item[2].get("scale", 1.0))
             except (KeyError, TypeError, ValueError):
                 return None
 
@@ -1500,7 +1582,7 @@ def _channel_key(binding):
     if binding.get("cand") in PERCENT_CANDIDATES and binding.get("part", "whole") in ("whole", "pct") and \
             abs(binding.get("scale", 1.0) - 1.0) < 0.02 and not binding.get("decimals"):
         return ("percent", binding["cand"])
-    return repr(sorted((k, repr(v)) for k, v in binding.items()))
+    return repr(sorted((k, repr(v)) for k, v in binding.items() if k != "max"))
 
 
 def _boxes(mask, join=6):
@@ -1535,7 +1617,10 @@ def _boxes(mask, join=6):
     return boxes
 
 
-COMPACT_LEADING = ("hour", "hour12", "media_min", "media_len_min", "media_left_min")
+# Zero-padded wherever a theme writes them in two digits ("09:05").
+TWO_DIGITS = ("minute", "second", "uptime_hours_mod", "uptime_minutes", "media_sec", "media_left_sec", "media_len_sec")
+# Two digits before a ":".
+COMPACT_LEADING = ("hour", "hour12", "media_min", "media_len_min", "media_left_min", "uptime_hours_mod")
 
 
 def _compacted(candidates):
@@ -1649,6 +1734,9 @@ def _clear_theme_caches():
                 value.cache_clear()
 
 
+_ATLASES = {}
+
+
 def _rect(xy):
     try:
         if len(xy) == 4 and not isinstance(xy[0], (list, tuple)):
@@ -1658,9 +1746,6 @@ def _rect(xy):
         return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
     except (TypeError, ValueError):
         return None
-
-
-_ATLASES = {}
 
 
 def _digit_atlas(path, size):
@@ -1682,10 +1767,11 @@ def _digit_atlas(path, size):
     return _ATLASES[key]
 
 
-def _word_atlas(path, size, words, width=None):
-    key = ("words", path, size, tuple(words), width)
+def _word_atlas(font, size, words, width=None):
+    """Cells 0..n-1 hold ``words`` in the theme's font; the rest are blank."""
+    key = ("words", font.path, size, tuple(words), width)
     if key not in _ATLASES:
-        font = ImageFont.truetype(path, size)
+        font = ImageFont.truetype(font.path, size)
         ascent, descent = font.getmetrics()
         height = ascent + descent
         width = width or max(math.ceil(font.getlength(w)) for w in words if w) + 1
@@ -1727,10 +1813,11 @@ def story_moments(story, settings, parts=3, limit=90.0):
     return moments
 
 
-def capture(theme_id, settings, stats, art=None, scene=None, spectrum=None):
+def capture(theme_id, settings, stats, art=None, scene=None, spectrum=None, absent=None):
     """``(imgdat.Theme, bindings, dropped)`` for ``theme_id`` with ``settings``
     (``art``: the current cover, when the panel is flashed on every song;
-    ``scene``: {"story", "part"} of a Brother Away story)."""
+    ``scene``: {"story", "part"} of a Brother Away story; ``absent``: fields left as
+    not measured, see fields.missing)."""
     if theme_id not in THEME_OPTIONS:
         raise CaptureError(f"no adaptation for theme {theme_id}")
     story = None
@@ -1746,7 +1833,7 @@ def capture(theme_id, settings, stats, art=None, scene=None, spectrum=None):
                                                                              count)))
         # No room for a spectrum at all: the player without its visualizer, not "NO SIGNAL".
         job = Capture(theme_id, dict(settings, bmp_visualizer="off") if count == 0 and spectrum_on else settings,
-                      scene_stats)
+                      scene_stats, absent)
         job.scene.art = art
         job.scene.story = story
         return job.run()

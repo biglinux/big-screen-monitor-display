@@ -11,7 +11,6 @@ current telemetry into the integer the panel draws: see :func:`binding_value`.
 """
 
 import datetime
-import math
 import time
 
 # The clock is frozen at T0 for every capture render and moved to T1 to find
@@ -19,8 +18,8 @@ import time
 # Sunday), so a number found on screen tells which component it is.
 T0 = datetime.datetime(2026, 11, 8, 14, 29, 35)
 T1 = datetime.datetime(2027, 3, 17, 9, 47, 57)     # odd seconds like T0: a blinking colon stays the same
-BOOT0 = 4380.0          # seconds of uptime at T0 -> 01:13
-BOOT1 = 49320.0         # -> 13:42: the same day, so "up 01:13" keeps its format ("1d 13:42" would not)
+BOOT0 = 999 * 86400 + 23 * 3600 + 59 * 60.0      # uptime at T0: "999d 23:59"
+BOOT1 = 86400 + 13 * 3600 + 42 * 60.0            # "1d 13:42": the days stay on screen, "0d" on the first one
 
 
 def set_date(day):
@@ -65,6 +64,10 @@ def _elapsed(stats, t):
 def _length(stats):
     length = _media(stats).get("length_us")
     return length / 1e6 if length else 0.0
+
+
+def _threads(stats):
+    return (stats.get("cpu_cores") or (None, None))[1] or 0
 
 
 def _load(stats, index):
@@ -114,15 +117,18 @@ CANDIDATES = {
     "uptime_hours_mod": lambda s, t, d: (_uptime(s, t) // 3600) % 24,
     "uptime_minutes": lambda s, t, d: (_uptime(s, t) // 60) % 60,
     "uptime_days": lambda s, t, d: _uptime(s, t) // 86400,
-    "media_min": lambda s, t, d: _elapsed(s, t) // 60,
+    "media_hours": lambda s, t, d: _elapsed(s, t) // 3600,
+    "media_min": lambda s, t, d: (_elapsed(s, t) // 60) % 60,
     "media_sec": lambda s, t, d: _elapsed(s, t) % 60,
-    "media_left_min": lambda s, t, d: max(0.0, _length(s) - _elapsed(s, t)) // 60,
+    "media_left_hours": lambda s, t, d: max(0.0, _length(s) - _elapsed(s, t)) // 3600,
+    "media_left_min": lambda s, t, d: (max(0.0, _length(s) - _elapsed(s, t)) // 60) % 60,
     "media_left_sec": lambda s, t, d: max(0.0, _length(s) - _elapsed(s, t)) % 60,
     "media_pct": lambda s, t, d: 100.0 * _elapsed(s, t) / _length(s) if _length(s) else 0.0,
     "media_volume": lambda s, t, d: _media(s).get("volume") or 0.0,
     "media_muted": lambda s, t, d: 1.0 if _media(s).get("muted") else 0.0,
     "media_paused": lambda s, t, d: 0.0 if _media(s).get("status") == "Playing" else 1.0,
-    "media_len_min": lambda s, t, d: _length(s) // 60,
+    "media_len_hours": lambda s, t, d: _length(s) // 3600,
+    "media_len_min": lambda s, t, d: (_length(s) // 60) % 60,
     "media_len_sec": lambda s, t, d: _length(s) % 60,
     "hour": lambda s, t, d: d.hour,
     "hour12": lambda s, t, d: (d.hour % 12) or 12,
@@ -151,56 +157,156 @@ def _temp_text(value):
     return f"{value:.0f}°C"
 
 
+def _memory(total_mb, percent):
+    """Used memory in the two samples: ``percent`` of ``total_mb`` and a smaller part, both
+    on the same side of the size where themes change from MB to GB."""
+    total = total_mb or 47513
+    top = total * percent / 100
+    if total < GIGABYTES_FROM:
+        return min(top, GIGABYTES_FROM - 1), round(total * 0.31)
+    top = max(top, GIGABYTES_FROM * 1.2)
+    return top, round(GIGABYTES_FROM + (top - GIGABYTES_FROM) * 0.37)
+
+
+GIGABYTES_FROM = 10240          # MB: "9216 MB" below, "10.0 GB" from here on (Kojiro)
+
+# Rates change unit with their value ("870 kb/s", "2.9 Mb/s"): sample A is drawn in the
+# largest unit and sample B in the smallest, so the capture sees both names.
+RATE_TOP, RATE_LOW = 9999.0, 0.29                # Mb/s
+RATE_SOURCES = ("net_rx", "net_tx", "iface", "disk_io")
+RATE_DIGITS = 4
+_rate_top = RATE_TOP
+
+
+def set_rate_top(mbps):
+    """Fastest rate drawn by the next capture: a theme that writes every rate in one small
+    unit needs less than RATE_TOP to stay within RATE_DIGITS."""
+    global _rate_top
+    _rate_top = mbps or RATE_TOP
+
+
 # field -> (priority, (delta A, delta B), candidates). A delta is a function of
 # the base stats returning the keys to change. Lower priority numbers are kept
 # first when a theme has more live values than the panel can serve.
+#
+# Sample A has the most digits the value can reach: the theme lays its text out for
+# them and each number gets that room. No two fields share a sample A: a theme that
+# caches its texts draws equal ones once. Sample B is an everyday value: its colours
+# are the ones kept (A may be drawn in an alert colour).
 FIELDS = {
-    # Two digits in both variants: the "%" after it is drawn into the picture, so the
-    # value captured sets where it sits (with "7%" a later "13%" covered the sign).
-    "cpu_percent": (10, (lambda s: {"cpu_percent": 17.0}, lambda s: {"cpu_percent": 36.0}), ("cpu_percent",)),
-    "cpu_temp": (12, (lambda s: {"cpu_temp_value": 53.0, "cpu_temp": _temp_text(53)},
-                      lambda s: {"cpu_temp_value": 61.0, "cpu_temp": _temp_text(61)}), ("cpu_temp", "cpu_temp_f")),
-    "ram_percent": (14, (lambda s: {"ram_percent": 24.0}, lambda s: {"ram_percent": 47.0}), ("ram_percent",)),
-    "ram_used": (15, (lambda s: {"ram_used_mb": 11571}, lambda s: {"ram_used_mb": 20700}),
+    "cpu_percent": (10, (lambda s: {"cpu_percent": 108.0}, lambda s: {"cpu_percent": 36.0}), ("cpu_percent",)),
+    "cpu_temp": (12, (lambda s: {"cpu_temp_value": 104.0, "cpu_temp": _temp_text(104)},
+                      lambda s: {"cpu_temp_value": 53.0, "cpu_temp": _temp_text(53)}), ("cpu_temp", "cpu_temp_f")),
+    "ram_percent": (14, (lambda s: {"ram_percent": 101.0}, lambda s: {"ram_percent": 47.0}), ("ram_percent",)),
+    "ram_used": (15, (lambda s: {"ram_used_mb": _memory(s.get("ram_total_mb"), 100)[0]},
+                      lambda s: {"ram_used_mb": _memory(s.get("ram_total_mb"), 100)[1]}),
                  ("ram_used_mb", "ram_used_pct")),
-    "gpu_percent": (20, (lambda s: _with_gpu(s, percent=12.0), lambda s: _with_gpu(s, percent=41.0)),
+    "gpu_percent": (20, (lambda s: _with_gpu(s, percent=102.0), lambda s: _with_gpu(s, percent=41.0)),
                     ("gpu_percent",)),
-    "gpu_temp": (21, (lambda s: _with_gpu(s, temp_value=54.0, temp=_temp_text(54)),
-                      lambda s: _with_gpu(s, temp_value=63.0, temp=_temp_text(63))), ("gpu_temp", "gpu_temp_f")),
-    "gpu_mem": (24, (lambda s: _with_gpu(s, mem_used_mb=1741), lambda s: _with_gpu(s, mem_used_mb=9216)),
+    "gpu_temp": (21, (lambda s: _with_gpu(s, temp_value=107.0, temp=_temp_text(107)),
+                      lambda s: _with_gpu(s, temp_value=54.0, temp=_temp_text(54))), ("gpu_temp", "gpu_temp_f")),
+    "gpu_mem": (24, (lambda s: _with_gpu(s, mem_used_mb=_memory(_gpu(s).get("mem_total_mb"), 104)[0]),
+                     lambda s: _with_gpu(s, mem_used_mb=_memory(_gpu(s).get("mem_total_mb"), 104)[1])),
                 ("gpu_mem_used_mb", "gpu_mem_percent")),
-    "disk_percent": (30, (lambda s: {"disk_percent": 59.0}, lambda s: {"disk_percent": 71.0}), ("disk_percent",)),
-    "disk_used": (32, (lambda s: _disk(s, 262.4), lambda s: _disk(s, 371.8)), ("disk_used_gb", "disk_used_pct")),
-    "net_rx": (34, (lambda s: {"net_rx_mbps": 2.9}, lambda s: {"net_rx_mbps": 6.3}), ("net_rx_mbps",)),
-    "net_tx": (35, (lambda s: {"net_tx_mbps": 0.87}, lambda s: {"net_tx_mbps": 0.31}), ("net_tx_mbps",)),
-    "cpu_split": (41, (lambda s: {"cpu_user": 15.0, "cpu_system": 12.0},
+    "disk_percent": (30, (lambda s: {"disk_percent": 103.0}, lambda s: {"disk_percent": 59.0}), ("disk_percent",)),
+    "disk_used": (32, (lambda s: _disk(s, s.get("disk_total_gb") or 447.0),
+                       lambda s: _disk(s, 0.59 * (s.get("disk_total_gb") or 447.0))),
+                  ("disk_used_gb", "disk_used_pct")),
+    "net_rx": (34, (lambda s: {"net_rx_mbps": _rate_top}, lambda s: {"net_rx_mbps": RATE_LOW}), ("net_rx_mbps",)),
+    "net_tx": (35, (lambda s: {"net_tx_mbps": _rate_top * 0.98}, lambda s: {"net_tx_mbps": RATE_LOW}),
+               ("net_tx_mbps",)),
+    "cpu_split": (41, (lambda s: {"cpu_user": 106.0, "cpu_system": 109.0},
                        lambda s: {"cpu_user": 31.0, "cpu_system": 19.0}),
                   ("cpu_user", "cpu_system")),
-    "cpu_freq": (40, (lambda s: {"cpu_freq_mhz": 3774.0}, lambda s: {"cpu_freq_mhz": 2210.0}), ("cpu_mhz",)),
-    "swap_percent": (42, (lambda s: {"swap_percent": 3.0}, lambda s: {"swap_percent": 27.0}), ("swap_percent",)),
-    "swap_used": (43, (lambda s: {"swap_used_mb": 612}, lambda s: {"swap_used_mb": 9420}),
+    "cpu_freq": (40, (lambda s: {"cpu_freq_mhz": 9876.0}, lambda s: {"cpu_freq_mhz": 2210.0}), ("cpu_mhz",)),
+    "swap_percent": (42, (lambda s: {"swap_percent": 110.0}, lambda s: {"swap_percent": 27.0}), ("swap_percent",)),
+    "swap_used": (43, (lambda s: {"swap_used_mb": _memory(s.get("swap_total_mb"), 105)[0]},
+                       lambda s: {"swap_used_mb": _memory(s.get("swap_total_mb"), 105)[1]}),
                   ("swap_used_mb", "swap_used_pct")),
-    "gpu_enc": (45, (lambda s: _with_gpu(s, enc_percent=9.0), lambda s: _with_gpu(s, enc_percent=33.0)),
+    "gpu_enc": (45, (lambda s: _with_gpu(s, enc_percent=111.0), lambda s: _with_gpu(s, enc_percent=33.0)),
                 ("gpu_enc",)),
-    "gpu_clock": (46, (lambda s: _with_gpu(s, clock_mhz=1768.0), lambda s: _with_gpu(s, clock_mhz=914.0)),
+    "gpu_clock": (46, (lambda s: _with_gpu(s, clock_mhz=9785), lambda s: _with_gpu(s, clock_mhz=914)),
                   ("gpu_clock",)),
-    "gpu_power": (47, (lambda s: _with_gpu(s, power_w=27.0), lambda s: _with_gpu(s, power_w=64.0)), ("gpu_power",)),
-    "disk_io": (50, (lambda s: {"disk_io_kbs": 2048.0}, lambda s: {"disk_io_kbs": 9300.0}), ("disk_io_kbs",)),
-    "cpu_power": (52, (lambda s: {"cpu_power_w": 26.0}, lambda s: {"cpu_power_w": 61.0}), ("cpu_power",)),
-    "media_position": (5, (lambda s: _with_media(s, position_us=83_000_000),
-                           lambda s: _with_media(s, position_us=197_000_000)),
-                       ("media_min", "media_sec", "media_left_min", "media_left_sec", "media_pct")),
-    "media_volume": (6, (lambda s: _with_media(s, volume=35), lambda s: _with_media(s, volume=72)),
+    "gpu_power": (47, (lambda s: _with_gpu(s, power_w=976.0), lambda s: _with_gpu(s, power_w=64.0)), ("gpu_power",)),
+    "disk_io": (50, (lambda s: {"disk_io_kbs": 9999 * 1024.0}, lambda s: {"disk_io_kbs": 290.0}), ("disk_io_kbs",)),
+    "cpu_power": (52, (lambda s: {"cpu_power_w": 987.0}, lambda s: {"cpu_power_w": 61.0}), ("cpu_power",)),
+    "media_position": (5, (lambda s: _with_media(s, position_us=_track(s)["position"][0] * 10 ** 6),
+                           lambda s: _with_media(s, position_us=_track(s)["position"][1] * 10 ** 6)),
+                       ("media_hours", "media_min", "media_sec", "media_left_hours", "media_left_min",
+                        "media_left_sec", "media_pct")),
+    "media_volume": (6, (lambda s: _with_media(s, volume=112), lambda s: _with_media(s, volume=72)),
                      ("media_volume",)),
-    "media_length": (7, (lambda s: _with_media(s, length_us=236_000_000),
-                         lambda s: _with_media(s, length_us=312_000_000)),
-                     ("media_len_min", "media_len_sec", "media_left_min", "media_left_sec")),
+    "media_length": (7, (lambda s: _with_media(s, length_us=_track(s)["length"][0] * 10 ** 6),
+                         lambda s: _with_media(s, length_us=_track(s)["length"][1] * 10 ** 6)),
+                     ("media_len_hours", "media_len_min", "media_len_sec", "media_left_hours", "media_left_min",
+                      "media_left_sec")),
     "uptime": (60, (lambda s: {"boot_time": T0.timestamp() - BOOT0}, lambda s: {"boot_time": T0.timestamp() - BOOT1}),
-               ("uptime_hours", "uptime_hours_mod", "uptime_minutes", "uptime_days")),
-    "load": (70, (lambda s: {"load_avg": (3.78, 3.96, 3.79)}, lambda s: {"load_avg": (1.21, 2.54, 6.07)}),
+               ("uptime_days", "uptime_hours_mod", "uptime_minutes", "uptime_hours")),
+    "load": (70, (lambda s: {"load_avg": (987.65, 876.54, 765.43) if _threads(s) > 64 else (98.76, 87.65, 76.54)},
+                  lambda s: {"load_avg": (1.21, 2.54, 6.07)}),
              ("load1", "load5", "load15")),
-    "procs": (80, (lambda s: {"proc_count": 497}, lambda s: {"proc_count": 1208}), ("procs",)),
+    "procs": (80, (lambda s: {"proc_count": 9694}, lambda s: {"proc_count": 497}), ("procs",)),
 }
+# Everyday values (MB) of what sample B shows larger: decides which decimals matter.
+TYPICAL = {"swap_used_mb": 612, "gpu_mem_used_mb": 1741}
+
+# Position and length (seconds, samples A and B) by the digits the hours of the track take.
+TRACKS = ({"position": (83, 197), "length": (236, 312)},
+          {"position": (2 * 3600 + 2855, 1 * 3600 + 199), "length": (9 * 3600 + 2306, 7 * 3600 + 3374)},
+          {"position": (12 * 3600 + 2855, 10 * 3600 + 199), "length": (23 * 3600 + 2306, 21 * 3600 + 3374)})
+
+
+def track_hours(stats):
+    """Digits the hours of the current track take (0: shorter than an hour)."""
+    media = _media(stats)
+    hours = int((media.get("length_us") or media.get("position_us") or 0) // 3_600_000_000)
+    return min(2, len(str(hours))) if hours else 0
+
+
+def _track(stats):
+    return TRACKS[track_hours(stats)]
+
+
+def missing(stats):
+    """Fields this computer does not measure now, sorted: no sensor, a card asleep or
+    without a driver, no swap, no disk. The theme draws its own dash for them."""
+    gpu = _gpu(stats)
+    absent = {
+        "cpu_temp": stats.get("cpu_temp_value") is None,
+        "cpu_freq": not stats.get("cpu_freq_mhz"),
+        "cpu_power": stats.get("cpu_power_w") is None,
+        "disk_percent": not stats.get("disk_total_gb"), "disk_used": not stats.get("disk_total_gb"),
+        "swap_percent": not stats.get("swap_total_mb"), "swap_used": not stats.get("swap_total_mb"),
+        "gpu_percent": not gpu.get("usage_known", bool(gpu)),
+        "gpu_temp": gpu.get("temp_value") is None,
+        "gpu_mem": not gpu.get("mem_total_mb"),
+        "gpu_clock": not gpu.get("clock_mhz"),
+        "gpu_power": gpu.get("power_w") is None,
+        "gpu_enc": gpu.get("enc_percent") is None,
+        "uptime": not stats.get("boot_time"),
+    }
+    return sorted(name for name, gone in absent.items() if gone)
+
+
+# What the telemetry holds for a field that is not measured.
+UNMEASURED = {
+    "cpu_temp": lambda s: {"cpu_temp_value": None, "cpu_temp": "?°C"},
+    "cpu_freq": lambda s: {"cpu_freq_mhz": None},
+    "cpu_power": lambda s: {"cpu_power_w": None},
+    "disk_percent": lambda s: {"disk_percent": 0.0},
+    "disk_used": lambda s: {"disk_used_gb": None, "disk_total_gb": None},
+    "swap_percent": lambda s: {"swap_percent": 0.0},
+    "swap_used": lambda s: {"swap_used_mb": 0, "swap_total_mb": 0},
+    "gpu_percent": lambda s: _with_gpu(s, percent=0.0, usage_known=False),
+    "gpu_temp": lambda s: _with_gpu(s, temp_value=None, temp="?°C"),
+    "gpu_mem": lambda s: _with_gpu(s, mem_used_mb=0, mem_total_mb=0),
+    "gpu_clock": lambda s: _with_gpu(s, clock_mhz=None),
+    "gpu_power": lambda s: _with_gpu(s, power_w=None),
+    "gpu_enc": lambda s: _with_gpu(s, enc_percent=None),
+    "uptime": lambda s: {"boot_time": None},
+}
+
+
 CLOCK_PRIORITY = 0
 
 # Key of a capture variant setting the level of every history graph (see capture.render).
@@ -220,9 +326,9 @@ def _fan_changes(stats, variant):
     for index, fan in enumerate(stats.get("fans") or []):
         fan = dict(fan)
         if fan.get("rpm"):
-            fan["rpm"] = (1137 if variant == 0 else 2351) + 97 * index
+            fan["rpm"] = 9603 - 97 * index if variant == 0 else 2351 + 97 * index
         if fan.get("percent") is not None or fan.get("rpm"):
-            fan["percent"] = float((23 if variant == 0 else 58) + 3 * index)
+            fan["percent"] = 113.0 + index if variant == 0 else float(58 + 3 * index)
         fans.append(fan)
     return {"fans": fans}
 
@@ -248,8 +354,8 @@ def _iface_changes(stats, variant):
     ifaces = {}
     for index, (name, data) in enumerate(sorted((stats.get("net_ifaces") or {}).items())):
         data = dict(data)
-        data["rx"] = (2.9 if variant == 0 else 6.3) + 0.4 * index      # Mb/s, above 1: "2.9M"
-        data["tx"] = (1.3 if variant == 0 else 4.7) + 0.4 * index
+        data["rx"] = _rate_top * (1 - 0.01 * index) if variant == 0 else RATE_LOW + 0.04 * index
+        data["tx"] = _rate_top * (0.98 - 0.01 * index) if variant == 0 else RATE_LOW + 0.04 * index + 0.02
         ifaces[name] = data
     return {"net_ifaces": ifaces}
 
@@ -303,7 +409,7 @@ PERCENT = {
                 "gpu_mem_percent"),
     "cpu_temp": (lambda s, p: {"cpu_temp_value": float(p), "cpu_temp": _temp_text(p)}, "cpu_temp"),
     "gpu_temp": (lambda s, p: _with_gpu(s, temp_value=float(p), temp=_temp_text(p)), "gpu_temp"),
-    "media_position": (lambda s, p: _with_media(s, position_us=int(236_000_000 * p / 100)), "media_pct"),
+    "media_position": (lambda s, p: _with_media(s, position_us=int(_length(s) * 1e6 * p / 100)), "media_pct"),
     "media_volume": (lambda s, p: _with_media(s, volume=float(p)), "media_volume"),
 }
 # Things with a few states drawn as icons (mute, play/pause): photographed in each
@@ -438,34 +544,42 @@ def _disk(stats, used):
             "disk_text": f"{used:.0f}/{total:.0f} GB", "disk_total_gb": total}
 
 
-def base_stats(stats):
-    """The telemetry every capture render starts from (realistic, fixed)."""
+def base_stats(stats, absent=None):
+    """The telemetry every capture render starts from (fixed: sample A of each field).
+    ``absent``: fields left as not measured (default: what ``stats`` lacks)."""
     base = dict(stats)
+    absent = missing(stats) if absent is None else absent
     set_fans(stats.get("fans"))
     set_ifaces(stats.get("net_ifaces"))
-    base.update({"valid": True, "boot_time": T0.timestamp() - BOOT0, "proc_count": 497,
-                 "load_avg": (3.78, 3.96, 3.79), "cpu_freq_mhz": 3774.0, "cpu_power_w": 26.0,
-                 "cpu_power_status": "ok", "disk_io_kbs": 2048.0, "cpu_temp_at": T0.timestamp()})
+    base.update({"valid": True, "cpu_power_status": "ok", "cpu_temp_at": T0.timestamp()})
+    if not base.get("ram_total_mb"):
+        base["ram_total_mb"] = 47513
     media = stats.get("media") if isinstance(stats.get("media"), dict) else {}
+    known = bool(media.get("length_us"))
     if media.get("present"):
         # The real track as the player shows it, frozen (rate 0) for the capture.
         track = dict(MEDIA_SAMPLE)
         track.update({k: v for k, v in media.items() if k != "art_image"})
         # A player that reports no length (some browsers, streams) keeps none: the
         # theme shows what it shows then, instead of a total of 0:00.
-        known = bool(media.get("length_us"))
-        track.update(rate=0.0, position_mono=None, position_us=83_000_000,
-                     length_us=236_000_000 if known else None,
-                     status="Playing", volume=35, muted=False, bands=[0.3] * SPECTRUM)
+        times = _track(stats)
+        track.update(rate=0.0, position_mono=None, position_us=times["position"][0] * 10 ** 6,
+                     length_us=times["length"][0] * 10 ** 6 if known else None,
+                     status="Playing", muted=False, bands=[0.3] * SPECTRUM)
         base["media"] = track
     else:
         base["media"] = {"present": False}
+    if stats.get("gpus"):
+        base.update(_with_gpu(base, usage_known=True))
     for name, field in FIELDS.items():
-        if name.startswith("media_") and not media.get("present"):
+        if (name.startswith("media_") and not media.get("present")) or (name == "media_length" and not known):
             continue
-        base.update(field[1][0](base))
-    if not base.get("ram_total_mb"):
-        base["ram_total_mb"] = 47513
+        if name not in absent and not (name.startswith("gpu_") and not stats.get("gpus")):
+            base.update(field[1][0](base))
+    for name in absent:
+        if name.startswith("gpu_") and not stats.get("gpus"):
+            continue
+        base.update(UNMEASURED[name](base))
     return base
 
 
@@ -478,9 +592,22 @@ def candidate_value(name, stats, now=None):
     return float(CANDIDATES[name](stats, now, datetime.datetime.fromtimestamp(now)))
 
 
+def _digits(value, decimals):
+    """``(integer, decimals)`` of ``value`` as the themes print it, both as integers."""
+    integer, _point, fraction = f"{abs(value):.{decimals}f}".partition(".")
+    return int(integer), int(fraction or 0)
+
+
+def _rate(value, scales):
+    """``(number, unit index)``: the small unit while it takes RATE_DIGITS digits."""
+    small = round(max(0.0, value) * scales[0])
+    return (small, 0) if small < 10 ** RATE_DIGITS else (round(value * scales[1]), 1)
+
+
 def binding_value(binding, stats, now=None):
     """Integer for one channel. ``binding`` keys: cand, scale, part ("int", "frac",
-    "tens", "ones", "word", "pct", "whole"), decimals, digits."""
+    "frac_digit", "tens", "ones", "word", "pct", "whole", "rate", "unit"), decimals,
+    max (the largest number its digits can show)."""
     if binding["cand"].startswith("band") and binding.get("of"):
         # A visualizer captured with fewer bands: regroup the live spectrum the same way.
         bands = regroup((_media(stats).get("bands") or []), binding["of"])
@@ -501,14 +628,15 @@ def binding_value(binding, stats, now=None):
         result = value - first if first <= value < first + 9 else 9
     elif part in ("word", "pct"):
         result = value
+    elif part in ("rate", "unit"):
+        number, unit = _rate(value, binding["scales"])
+        result = number if part == "rate" else unit
     elif part == "frac":
-        scaled = round(abs(value) * 10 ** decimals)
-        result = scaled % (10 ** decimals)
+        result = _digits(value, decimals)[1]
     elif part == "frac_digit":
-        scaled = round(abs(value) * 10 ** decimals) % (10 ** decimals)
-        result = (scaled // 10 ** (decimals - 1 - binding.get("digit", 0))) % 10
+        result = (_digits(value, decimals)[1] // 10 ** (decimals - 1 - binding.get("digit", 0))) % 10
     elif part == "int":
-        result = math.floor(round(abs(value), decimals))
+        result = _digits(value, decimals)[0]
     elif part == "tens":
         result = (round(abs(value)) // 10) % 10
     elif part == "ones":
@@ -523,4 +651,5 @@ def binding_value(binding, stats, now=None):
             step = min(3, int(result // 25))
             low, high = curve[step], curve[step + 1]
             result = low + (high - low) * (result - step * 25) / 25
-    return max(0, min(0xFFFF, round(result)))
+    # A number longer than its box would lose digits and read as another one.
+    return max(0, min(binding.get("max", 0xFFFF), 0xFFFF, round(result)))

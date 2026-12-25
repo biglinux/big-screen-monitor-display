@@ -42,6 +42,11 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   de arquivos `__pycache__` já existentes em
   `/usr/share/big-screen-monitor-display`, são sobras de uma execução como root:
   apague essas pastas e atualize de novo.
+- **SmartMonitor, números certos em todos os temas:** 100 % não aparece mais como
+  10 %, nem 104 °C como 10 °C; as velocidades de rede trocam de unidade no painel
+  como no tema (1,5 MB/s, 940 Mb/s); e o que o computador não mede (sensor que não
+  existe, placa suspensa, sem swap) fica com o traço do tema, não com 0. O painel é
+  gravado de novo uma vez depois da atualização.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 

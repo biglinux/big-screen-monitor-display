@@ -5,6 +5,9 @@ that answers YMODEM like the firmware."""
 import datetime
 import json
 import os
+import re
+import subprocess
+import sys
 import time
 
 import pytest
@@ -12,7 +15,7 @@ from bsmd import runtime, settings, telemetry
 from bsmd.displays import discovery, registry
 from bsmd.displays.base import TELEMETRY, DisplayError
 from bsmd.displays.smartmonitor import driver as sm_driver
-from bsmd.displays.smartmonitor import imgdat, layout, protocol
+from bsmd.displays.smartmonitor import fields, imgdat, layout, protocol
 
 # ---------------------------------------------------------------- protocol
 
@@ -402,6 +405,36 @@ def test_themes_are_captured_into_live_widgets(theme_id, stats, tmp_path, monkey
     assert imgdat.render(picture.data, live).size == (480, 320)
 
 
+def _amounts(text):
+    """The readings of a printed number ("1.2M": thousands of 1000 or 1024) as (value, rounding)."""
+    number, letter = re.fullmatch(r"([\d.]*)([kKMG]?)", text).groups()
+    if not number:
+        return []
+    step = 0.5 * 10 ** -len(number.partition(".")[2])
+    return [(float(number) * unit, step * unit) for unit in
+            ({"": 1, "k": 1, "K": 1, "M": thousand, "G": thousand ** 2}[letter] for thousand in (1000, 1024))]
+
+
+def _same_number(theme, panel):
+    return theme == panel or any(abs(a - b) <= (round_a + round_b) * 1.001 for (a, round_a), (b, round_b) in
+                                 zip(_amounts(theme), _amounts(panel), strict=False))
+
+
+@pytest.mark.parametrize(("theme_id", "track"), [
+    ("standard", 0), ("kojiro", 0), ("gkrellm", 0), ("planet", 0), ("old_computer", 0), ("brother_away", 0),
+    ("big_media_player", 236), ("big_media_player", 3 * 3600 + 754)])
+def test_panel_prints_what_the_theme_prints(theme_id, track):
+    helper = os.path.join(os.path.dirname(__file__), "smartmonitor_readouts.py")
+    done = subprocess.run([sys.executable, helper, theme_id, str(track)], capture_output=True, text=True, timeout=120,
+                          check=False)
+    assert done.returncode == 0, done.stderr
+    readouts = json.loads(done.stdout)
+    assert [r for r in readouts if not _same_number(r["theme"], r["panel"])] == []
+    seen = {(r["cand"], r["theme"]) for r in readouts}
+    assert {("gpu_percent", "100"), ("gpu_percent", "0"), ("hour", "09"), ("hour", "23")} <= seen
+    assert not track or ("media_volume", "100") in seen
+
+
 def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatch):
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     layout._MEMORY.clear()
@@ -427,6 +460,76 @@ def test_bindings_turn_telemetry_into_panel_integers():
 
 
 # ---------------------------------------------------------------- Big Media Player on the panel
+
+def test_a_number_is_rounded_once():
+    for value in (0.95, 1.95, 8.95, 17.95, 9.999, 0.04, 64.09):
+        for decimals in (1, 2):
+            printed = f"{value:.{decimals}f}".split(".")
+            binding = {"cand": "load1", "decimals": decimals}
+            integer = fields.binding_value(dict(binding, part="int"), {"load_avg": (value,)})
+            digits = [fields.binding_value(dict(binding, part="frac_digit", digit=d), {"load_avg": (value,)})
+                      for d in range(decimals)]
+            assert [str(integer), "".join(map(str, digits))] == printed
+
+
+UNMEASURED = {"cpu_temp", "cpu_temp_f", "cpu_power", "cpu_mhz", "gpu_percent", "gpu_temp", "gpu_temp_f", "gpu_clock",
+              "gpu_power", "gpu_enc", "gpu_mem_used_mb", "gpu_mem_percent", "swap_percent", "swap_used_mb",
+              "swap_used_pct"}
+
+
+@pytest.fixture
+def bare(stats):
+    """A computer without sensors, swap or a video driver that reports anything."""
+    return dict(stats, cpu_temp_value=None, cpu_temp="?°C", cpu_power_w=None, cpu_freq_mhz=None, swap_total_mb=0,
+                swap_used_mb=0, swap_percent=0.0,
+                gpus=[dict(telemetry._empty_gpu("/x", "GPU"), clock_mhz=None, power_w=None, enc_percent=None)])
+
+
+@pytest.mark.parametrize("theme_id", ["standard", "gkrellm"])
+def test_unmeasured_values_are_not_shown_as_zero(theme_id, stats, bare, tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    layout._MEMORY.clear()
+    values = dict(settings.defaults(), theme=theme_id)
+    theme_spec = layout.spec(values, bare)
+    picture = layout.compiled(theme_spec, values, bare)
+    shown = {b["cand"] for b in picture.bindings.values()}
+    assert shown & {"cpu_percent", "cpu_user"} and not shown & UNMEASURED
+    # A sensor that appears is another picture, not a live zero.
+    assert layout.key(layout.spec(values, dict(bare, cpu_temp_value=50.0))) != layout.key(theme_spec)
+
+
+def test_dashboard_leaves_out_what_is_not_measured(bare):
+    spec = layout.dashboard_spec(settings.defaults(), bare)
+    _key, data = layout.dashboard_compiled(spec)
+    channels = {r["channel"] for r in imgdat.parse(data) if r["type"] in (imgdat.NUMBER, imgdat.PROGRESS)}
+    absent = {layout.CPU_TEMP, layout.CPU_MHZ, layout.GPU, layout.GPU_TEMP, layout.GPU_MEM, layout.SWAP}
+    assert not channels & absent and set(layout.dashboard_values(spec, bare)) == channels
+
+
+def test_dashboard_memory_of_a_thousand_gigabytes(stats):
+    snap = dict(stats, ram_total_mb=1024 * 1024, ram_used_mb=1007 * 1024)
+    spec = layout.dashboard_spec(settings.defaults(), snap)
+    _key, data = layout.dashboard_compiled(spec)
+    box = next(r for r in imgdat.parse(data) if r.get("channel") == layout.RAM_GB)
+    assert layout.dashboard_values(spec, snap)[layout.RAM_GB] == 1007
+    assert box["widths"][0] * 4 <= box["box"][2]
+
+
+def test_a_value_that_comes_and_goes_waits_for_its_picture(make_driver, bare, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
+    drv = make_driver(FakePanel())
+    values = dict(settings.defaults(), theme="standard")
+    awake = dict(bare, cpu_temp_value=50.0)
+    first = drv.build_frame(values, awake)
+    drv.present(first)
+    assert drv.build_frame(values, bare).key == first.key            # a card asleep for a moment
+    clock[0] += sm_driver.MISSING_SETTLE + 1
+    without = drv.build_frame(values, bare)
+    assert without.key != first.key and "cpu_temp" in without.spec["missing"]
+    # The next service start expects the values the panel's picture was drawn for.
+    assert "cpu_temp" not in make_driver(FakePanel()).missing
+
 
 def test_media_values_follow_the_playing_track():
     from bsmd.displays.smartmonitor import fields
