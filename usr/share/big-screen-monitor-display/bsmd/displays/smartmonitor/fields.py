@@ -119,17 +119,17 @@ CANDIDATES = {
     "uptime_days": lambda s, t, d: _uptime(s, t) // 86400,
     "media_hours": lambda s, t, d: _elapsed(s, t) // 3600,
     "media_min": lambda s, t, d: (_elapsed(s, t) // 60) % 60,
-    "media_sec": lambda s, t, d: _elapsed(s, t) % 60,
+    "media_sec": lambda s, t, d: _elapsed(s, t) // 1 % 60,
     "media_left_hours": lambda s, t, d: max(0.0, _length(s) - _elapsed(s, t)) // 3600,
     "media_left_min": lambda s, t, d: (max(0.0, _length(s) - _elapsed(s, t)) // 60) % 60,
-    "media_left_sec": lambda s, t, d: max(0.0, _length(s) - _elapsed(s, t)) % 60,
+    "media_left_sec": lambda s, t, d: max(0.0, _length(s) - _elapsed(s, t)) // 1 % 60,
     "media_pct": lambda s, t, d: 100.0 * _elapsed(s, t) / _length(s) if _length(s) else 0.0,
     "media_volume": lambda s, t, d: _media(s).get("volume") or 0.0,
     "media_muted": lambda s, t, d: 1.0 if _media(s).get("muted") else 0.0,
     "media_paused": lambda s, t, d: 0.0 if _media(s).get("status") == "Playing" else 1.0,
     "media_len_hours": lambda s, t, d: _length(s) // 3600,
     "media_len_min": lambda s, t, d: (_length(s) // 60) % 60,
-    "media_len_sec": lambda s, t, d: _length(s) % 60,
+    "media_len_sec": lambda s, t, d: _length(s) // 1 % 60,
     "hour": lambda s, t, d: d.hour,
     "hour12": lambda s, t, d: (d.hour % 12) or 12,
     "minute": lambda s, t, d: d.minute,
@@ -413,10 +413,11 @@ PERCENT = {
     "media_volume": (lambda s, p: _with_media(s, volume=float(p)), "media_volume"),
 }
 # Things with a few states drawn as icons (mute, play/pause): photographed in each
-# state and shown by one widget whose glyph cell k is state k.
+# state and shown by one widget whose glyph cell k is state k, in at most so many places
+# (the play button and the sign beside the time).
 STATES = {
-    "media_mute": (lambda s, k: _with_media(s, muted=bool(k)), 2, "media_muted"),
-    "media_play": (lambda s, k: _with_media(s, status="Paused" if k else "Playing"), 2, "media_paused"),
+    "media_mute": (lambda s, k: _with_media(s, muted=bool(k)), 2, "media_muted", 1),
+    "media_play": (lambda s, k: _with_media(s, status="Paused" if k else "Playing"), 2, "media_paused", 2),
 }
 
 # The player's spectrum visualizer: the capture draws it with SPECTRUM bands, each a

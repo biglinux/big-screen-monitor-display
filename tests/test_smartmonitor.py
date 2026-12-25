@@ -13,6 +13,7 @@ import threading
 import time
 
 import pytest
+from PIL import ImageChops
 from bsmd import runtime, settings, telemetry
 from bsmd.displays import discovery, registry
 from bsmd.displays.base import TELEMETRY, DisplayError
@@ -556,6 +557,39 @@ def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatc
     picture = layout.compiled(theme_spec, values, stats)
     assert picture.bindings is None and "fallback" in picture.report
     assert imgdat.parse(picture.data)[0]["type"] == imgdat.BACKGROUND
+
+
+@pytest.mark.parametrize("skin", ["bigamp", "bigmediaplayer", "bigx", "big_ember", "big_groove", "big_wave"])
+def test_song_and_volume_move_in_every_skin(skin, stats, tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    values = dict(settings.defaults(), theme="big_media_player", bmp_skin=skin)
+    media = {"present": True, "status": "Playing", "title": "Song", "artist": "Band", "album": "Record", "volume": 35,
+             "muted": False, "length_us": 200_000_000, "position_us": 70_000_000}
+    snap = dict(stats, media=media)
+    picture = layout.compiled(layout.spec(values, snap), values, snap)
+    assert picture.bindings, picture.report
+    records = {}
+    for record in imgdat.parse(picture.data):
+        if "channel" in record:
+            binding = picture.bindings[str(record["channel"])]
+            records.setdefault((binding["cand"], binding.get("part")), []).append((record, binding))
+
+    def lit(changes, box):
+        """Columns of ``box`` that differ from the empty player's."""
+        shots = [imgdat.render(picture.data, layout.values(picture, dict(snap, media=dict(media, **change))))
+                 .crop((box[0], box[1], box[0] + box[2], box[1] + box[3])) for change in ({}, changes)]
+        difference = ImageChops.difference(*shots).getbbox()
+        return (difference[0], difference[2]) if difference else None
+    (song, binding), = records["media_pct", "pct"]
+    assert song["box"][2] > 200 and "curve" not in binding
+    third, half = round(0.35 * song["box"][2]), round(0.5 * song["box"][2])
+    left, right = lit({"position_us": 100_000_000}, song["box"])       # 35 % -> 50 %: only what is between
+    assert abs(left - third) <= 3 and abs(right - half) <= 3
+    volume = records["media_volume", "pct"][0][0]["box"]
+    assert lit({"volume": 100}, volume) and not lit({"muted": True}, volume)
+    assert records["media_volume", "whole"]                            # "35%", live
+    button = max((record["box"] for record, _binding in records["media_paused", "state"]), key=lambda box: box[2])
+    assert lit({"status": "Paused"}, button)
 
 
 def test_a_ready_picture_does_not_wait_for_a_capture(stats):

@@ -730,7 +730,7 @@ class Capture:
                 noise.pop("procs_mem", None)
             sources["noise"] = (noise, None)
             if media.get("present"):
-                for name, (setter, _count, _cand) in fields.STATES.items():
+                for name, (setter, *_rest) in fields.STATES.items():
                     sources["state_" + name] = (setter(self.scene.base, 1), None)
             if media.get("present") and self.scene.settings.get("bmp_visualizer") == "spectrum" and fields.SPECTRUM:
                 # The visualizer's bars: out of the background, each drawn by a gauge widget.
@@ -754,7 +754,10 @@ class Capture:
             _image, calls = self.scene.render(self.recorder, self.usual)
             self.everyday = {i: calls[j] for i, j in _match(self.base_calls, calls)[0]}
             candidates, plan = self._widgets()
+            volume = [c[1].box for c in candidates if c[2]["cand"] == "media_volume"]
             candidates.extend(self._photo_bars(plan))
+            if media.get("present"):
+                candidates.extend(self._state_icons(volume, [c[1].box for c in candidates if c[3] == -1]))
             kept, bindings, dropped = self._select(candidates)
             self._close_gaps(kept, bindings)
             # A text whose every value was left out goes away whole (no "ENC  %").
@@ -792,6 +795,8 @@ class Capture:
             animated = options.get("frames", 1) > 1 or bool(options.get("sprites"))
             if call.method != "text" and animated:
                 continue                  # an animated scene's art (moves with time, reacts to load): keep it
+            if call.method == "text" and "media_volume" in dynamic:
+                dynamic.pop("state_media_mute", None)      # muted: the icon says so, the level stays
             if any(name.startswith(("noise", "state_")) for name in dynamic):
                 plan[index] = "skip"      # shows data no field covers: never frozen, left out
                 continue
@@ -1130,18 +1135,9 @@ class Capture:
             return []
         media_present = (self.scene.base.get("media") or {}).get("present")
         spectrum = media_present and self.scene.settings.get("bmp_visualizer") == "spectrum"
-        # Nothing that moves at all (no text, no dynamic shape): what a gauge is drawn on.
-        empty_plan = dict(plan)
-        empty_plan.update({i: "skip" for i in self.deps if self.base_calls[i].method != "text"})
-        self._empty = None
-
-        def empty():
-            if self._empty is None:
-                self._empty = np.asarray(self._render_planned(empty_plan, settings=calm), dtype=np.int16)
-            return self._empty
-        self._empty_shot = empty
         for name, (setter, cand) in fields.PERCENT.items():
-            if (name.startswith("media_") and not media_present) or (name.startswith("band") and not spectrum):
+            if (name.startswith("media_") and not media_present) or (name.startswith("band") and not spectrum) or \
+                    name in self.scene.absent:
                 continue
             if name == "media_position" and not (self.scene.base.get("media") or {}).get("length_us"):
                 continue                # a stream without a length has no progress bar
@@ -1153,8 +1149,11 @@ class Capture:
                                                  o[3] >= b[3] for o in boxes)]
             for x0, y0, x1, y1 in boxes:
                 w, h = x1 - x0, y1 - y0
-                if w < 3 or h < 3:
-                    continue
+                if h < 3 and any(b[3] - b[1] > h and b[0] < x1 and x0 < b[2] and b[1] - 3 <= y1 and y0 <= b[3] + 3
+                                 for b in boxes):
+                    continue                # the rim of the bar beside it
+                if min(w, h) < 3 and w < 24:
+                    continue                # a line of one or two pixels is a bar when it is long
                 # Bars, and semicircle gauges: revealed left to right, an arc fills almost
                 # exactly like the theme draws it (the test below keeps only those).
                 # How far the fill reaches (fraction of the width) at 25/50/75 %: a straight
@@ -1168,8 +1167,9 @@ class Capture:
                 if gauge is not None:
                     found.append(gauge)
                     continue
-                if w < 12 or reach[1] > 0.6 or any(b < a - 0.02 for a, b in zip(reach, reach[1:], strict=False)):
-                    continue                # too narrow, grows upwards, or does not grow left to right
+                if w < 12 or reach[1] > 0.6 or not reach[3] or \
+                        any(b < a - 0.02 for a, b in zip(reach, reach[1:], strict=False)):
+                    continue                # too narrow, grows upwards, only jumps at the end, or goes back
                 # At 50 % the theme must look like "full up to the reach, empty after it".
                 cut = max(1, round(reach[2] * w))
                 composite = shots[0][y0:y1, x0:x1].copy()
@@ -1183,8 +1183,9 @@ class Capture:
                 wrong_px = wrong.sum()
                 if not changed_px or wrong_px > 0.25 * changed_px:
                     continue                # not something that fills from the left
-                # Full picture at 98 %: some themes still turn a bar red at 100 %.
-                full = Image.fromarray(shots[98][y0:y1, x0:x1].astype("uint8"), "RGB")
+                # Some themes still turn a bar red at 100 %: full is then the picture at 98 %.
+                turned = np.abs(shots[100] - shots[98])[y0:y1, x0:x0 + round(0.9 * w)].sum(axis=2).max() > 24
+                full = Image.fromarray(shots[98 if turned else 100][y0:y1, x0:x1].astype("uint8"), "RGB")
                 empty = Image.fromarray(shots[0][y0:y1, x0:x1].astype("uint8"), "RGB")
                 fg = tuple(int(v) for v in np.asarray(full).reshape(-1, 3).mean(axis=0))
                 bg = tuple(int(v) for v in np.asarray(empty).reshape(-1, 3).mean(axis=0))
@@ -1193,58 +1194,52 @@ class Capture:
                 binding = {"cand": cand, "scale": 1.0, "part": "pct"}
                 if any(abs(r - i / 4) > 0.05 for i, r in enumerate(reach)):
                     binding["curve"] = [round(r * 100, 1) for r in reach]      # value 0/25/50/75/100 -> reveal %
-                found.append((fields.FIELDS.get(name, (8,))[0] + 0.5, bar, binding, -1))
-        if media_present:
-            found.extend(self._state_icons(plan, calm, self._empty_shot))
+                found.append((_gauge_priority(name, h), bar, binding, -1))
         return found
 
-    def _state_icons(self, plan, calm, empty):
-        """Icons with a few states (mute, play/pause): one widget, glyph cell k = state k."""
+    def _state_icons(self, numbers, gauges):
+        """Icons with a few states (mute, play/pause): one widget per colour, glyph cell
+        k = the part of the icon in state k drawn in it. The boxes of the volume's
+        ``numbers`` and of the ``gauges`` belong to other widgets, although a muted
+        volume changes them too."""
         import numpy as np
         found = []
-        base_shot = empty()
-        for setter, count, cand in fields.STATES.values():
+        calm = _calm(self.scene.theme_id, self.scene.settings)
+        plan = {call.index: "skip" for call in self.base_calls if call.method == "text"}
+        # Nothing that moves at all (no text, no dynamic shape): what an icon is drawn on.
+        empty_plan = plan | {i: "skip" for i in self.deps}
+        base_shot = np.asarray(self._render_planned(empty_plan, settings=calm), dtype=np.int16)
+        for setter, count, cand, places in fields.STATES.values():
             shots = [np.asarray(self._render_planned(plan, changes=setter(self.scene.base, k), settings=calm),
                                 dtype=np.int16) for k in range(count)]
-            lits = [np.abs(shot - base_shot).sum(axis=2) > 24 for shot in shots]
+            for shot in shots:
+                for x, y, w, h in gauges:
+                    shot[y:y + h, x:x + w] = base_shot[y:y + h, x:x + w]
             moving = np.abs(shots[1] - shots[0]).sum(axis=2) > 24
             # Every place the state shows (a button icon, a speaker), largest first.
             boxes = sorted(_boxes(moving, join=4), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
-            for rank, (x0, y0, x1, y1) in enumerate(boxes[:2]):
+            boxes = [b for b in boxes if not any(b[0] < x + w and x < b[2] and b[1] < y + h and y < b[3]
+                                                 for x, y, w, h in numbers)]
+            for x0, y0, x1, y1 in boxes[:places]:
                 x0, y0 = max(0, int(x0) - 1), max(0, int(y0) - 1)
                 x1, y1 = min(SIZE[0], int(x1) + 1), min(SIZE[1], int(y1) + 1)
                 w, h = x1 - x0, y1 - y0
-                if w < 3 or h < 3 or w * h > 20000:
+                if min(w, h) < 6 or w * h > 20000:
                     continue
-                # A widget has one colour: one widget per colour of the icon (light / dark,
-                # e.g. a blue button with white pause bars) whose glyph cell k is that
-                # colour's part of the icon in state k.
+                layers = []                      # [colour, {state: coverage}, depth]
+                for state, shot in enumerate(shots):
+                    ink = _ink(shot[y0:y1, x0:x1], base_shot[y0:y1, x0:x1])
+                    for depth, (colour, coverage) in enumerate(ink):
+                        same = next((layer for layer in layers if state not in layer[1] and
+                                     sum(abs(a - b) for a, b in zip(layer[0], colour, strict=True)) <= 90), None)
+                        if same is None:
+                            layers.append([colour, {state: coverage}, depth])
+                        else:
+                            same[1][state] = coverage
+                            same[2] = max(same[2], depth)
                 blank = bytes(w * h)
-                per_state = []
-                for shot, lit in zip(shots, lits, strict=False):
-                    region = lit[y0:y1, x0:x1]
-                    if not region.any():
-                        per_state.append([])
-                        continue
-                    pixels = shot[y0:y1, x0:x1]
-                    luma = pixels @ np.array([0.299, 0.587, 0.114])
-                    groups = [region]
-                    if rank == 0 and region.sum() > 20:      # colours split only for the main icon
-                        middle = np.median(luma[region])
-                        light, dark = region & (luma > middle + 40), region & (luma <= middle + 40)
-                        light2, dark2 = region & (luma >= middle), region & (luma < middle - 40)
-                        for a, b in ((light, dark), (light2, dark2)):
-                            if a.sum() > 0.12 * region.sum() and b.sum() > 0.12 * region.sum():
-                                groups = [a, b]
-                                break
-                    per_state.append([(group, pixels[group].reshape(-1, 3)) for group in groups])
-                for index in range(max((len(g) for g in per_state), default=0)):
-                    used = [(k, g[index]) for k, g in enumerate(per_state) if len(g) > index]
-                    colour = tuple(int(v) for v in np.median(np.concatenate([px for _k, (_g, px) in used]),
-                                                             axis=0))
-                    masks = dict((k, group) for k, (group, _px) in used)
-                    cells = b"".join((masks[k].astype(np.uint8) * 255).tobytes() if k in masks else blank
-                                     for k in range(10))
+                for colour, coverages, _depth in sorted(layers, key=lambda layer: layer[2]):
+                    cells = b"".join(coverages.get(k, blank) for k in range(10))
                     atlas = imgdat.Atlas((w,) * 10 + (1, 1), h, cells + bytes(2 * h))
                     number = imgdat.Number(0, (x0, y0, w, h), colour, atlas, 0)
                     found.append((6.5, number, {"cand": cand, "scale": 1.0, "part": "state"}, -1))
@@ -1296,7 +1291,7 @@ class Capture:
         atlas = imgdat.Atlas((w,) * 10 + (1, 1), h, bytes(cells) + bytes(2 * h))
         number = imgdat.Number(0, (int(x0), int(y0), int(w), int(h)), colour, atlas, 0)
         binding = {"cand": cand, "scale": 1.0, "part": "level"}
-        priority = fields.FIELDS.get(name, (8,))[0] + 0.5
+        priority = _gauge_priority(name, h)
         if name.startswith("band"):
             binding["of"] = fields.SPECTRUM
             priority = 80 + int(name[4:]) * 0.01       # after every value and the telemetry strip
@@ -1526,6 +1521,32 @@ def _channel_key(binding):
     return repr(sorted((k, repr(v)) for k, v in binding.items() if k != "max"))
 
 
+def _gauge_priority(name, height):
+    """Right after its number; a thin line under a graph matters less than any number."""
+    return fields.FIELDS.get(name, (8,))[0] + (50.5 if height < 3 else 0.5)
+
+
+def _ink(shot, base):
+    """``shot`` as one or two flat colours laid over ``base``: ``(colour, 8-bit coverage)`` of each, so
+    that an antialiased icon keeps its edges in a widget of one colour."""
+    import numpy as np
+    canvas, first, result = base.astype(np.float32), 0, []
+    for layer in range(2):
+        missing = shot - canvas
+        distance = np.abs(missing).sum(axis=2)
+        lit = distance > (120 if layer else 24)       # what is left of soft edges is not a colour
+        if lit.sum() <= 0.02 * first or not lit.any():
+            break
+        first = first or lit.sum()
+        solid = distance >= np.percentile(distance[lit], 75)
+        colour = np.median(shot[solid], axis=0)
+        span = colour - canvas
+        coverage = np.clip((missing * span).sum(axis=2) / np.maximum((span ** 2).sum(axis=2), 1.0), 0.0, 1.0) * lit
+        canvas = canvas + span * coverage[..., None]
+        result.append((tuple(int(v) for v in colour), (coverage * 255).round().astype(np.uint8).tobytes()))
+    return result
+
+
 def _boxes(mask, join=6):
     """Bounding boxes of the regions of a boolean mask (gaps up to ``join`` px bridged,
     so a segmented bar is one region)."""
@@ -1586,7 +1607,7 @@ def _player_settings(settings):
         adjusted["bmp_tele_mode"] = "always"
     if adjusted.get("bmp_idle_mode") == "theme":
         adjusted["bmp_idle_mode"] = "screen"
-    adjusted["bmp_vis_blocks"] = True
+    adjusted["bmp_panel"] = True
     return adjusted
 
 

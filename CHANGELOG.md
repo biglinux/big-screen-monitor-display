@@ -52,6 +52,9 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar; e
   "Reconectar" envia o tema de novo. O serviço só adapta os outros temas depois que
   você troca de tema (cerca de 23 s de CPU a menos a cada início).
+- **SmartMonitor, player de música:** a posição da música, o volume, o mudo e o botão
+  de tocar ou pausar se movem no painel nas 15 aparências; antes algumas ficavam
+  paradas no momento em que o tema foi gravado.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 

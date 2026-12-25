@@ -81,7 +81,8 @@ def sample(base, step):
         # Below an hour a theme may write minutes and seconds: the panel keeps "0:52".
         start = 3600 if length > 3600 else 0
         position = start + int((length - start) * step / STEPS)
-        stats["media"] = dict(base["media"], volume=at(PERCENT, 9), position_us=position * 10 ** 6)
+        # Between two seconds, where rounding would run ahead of the player.
+        stats["media"] = dict(base["media"], volume=at(PERCENT, 9), position_us=position * 10 ** 6 + 700_000)
     return stats
 
 
