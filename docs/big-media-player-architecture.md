@@ -43,12 +43,17 @@ mas com IPC próprio porque o fluxo é inverso (sessão → serviço).
   conecta é decidido pelo kernel.
 - Autenticação: `SO_PEERCRED` informa o uid do par. Só é usado o uid do usuário
   ativo no `seat0` (`/run/systemd/seats/seat0`, `ACTIVE_UID`). Em troca rápida
-  de usuário, a música, as capas e os botões do usuário inativo param na hora e a
-  conexão dele é encerrada; com ninguém na frente do computador, nada é exibido.
+  de usuário, a música, as capas, os botões e a última faixa da tela de espera do
+  usuário inativo saem na hora e a conexão dele é encerrada; com ninguém na frente do computador, nada é exibido.
   Só sem logind aceita o próprio uid do serviço e usuários regulares (uid ≥ 1000).
 - Formato: 4 bytes big-endian + JSON UTF-8; máximo 2 MiB por quadro, 8
   conexões, 60 quadros/s e 8 MiB/s por conexão. Quadro inválido ou limite passado →
-  só aquela conexão é encerrada.
+  só aquela conexão é encerrada. Depois de 64 recusas seguidas o serviço para de
+  aceitar por 50 ms, sem deixar de ler os agentes: um programa que conecta sem parar
+  não ocupa o serviço nem deixa de fora o agente, que espera lugar na fila.
+- Capas: o agente envia cada uma uma vez, antes do instantâneo que a cita, e o hub
+  guarda até 24 por usuário sem nunca descartar uma citada no último instantâneo. As
+  de quem saiu são descartadas quando chega a capa de outro usuário.
 - Mensagens (`bsmd/media/model.py`): `snapshot` (players, ativo, volume,
   estado do agente), `art` (pixels **RGB crus** até 320×320 — o serviço nunca
   decodifica um formato de imagem vindo da sessão) e `spectrum` (níveis 0..1).

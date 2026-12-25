@@ -66,13 +66,15 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Big Media Player:** a transição e o fundo usam a capa certa ao trocar de música,
   e as cores da capa não se perdem depois de muitas músicas.
 - **Big Media Player, capas:** voltam a aparecer numa lista com mais de 16 álbuns; a
-  capa certa aparece quando o player grava todas no mesmo arquivo; e uma que falhou
-  com a rede fora do ar é tentada de novo.
+  capa certa aparece quando o player grava todas no mesmo arquivo; uma que falhou
+  com a rede fora do ar é tentada de novo; e a de um player pausado continua lá
+  depois de muitas de outro. Capas com defeito não acumulam mais memória no agente.
 - **Big Media Player, som:** o volume volta com o nome da saída quando o PipeWire
   demora a iniciar ou a tela com som é desligada, e o espectro real volta depois que
-  o som reinicia.
+  o som reinicia. Com o WirePlumber parado, o volume vem do ALSA.
 - **Troca de usuário:** a música, a capa e os botões do outro usuário saem do painel
-  na hora, em vez de até 20 s depois.
+  na hora, em vez de até 20 s depois, também na tela de espera que mostra a última
+  faixa.
 - **Agente de mídia:** acorda o processador cerca de quatro vezes menos quando nada
   muda, usa menos de um quarto da memória ao abrir capas enormes e não é mais derrubado por valores
   estranhos de um player; um programa da sessão não consegue mais parar a recepção
