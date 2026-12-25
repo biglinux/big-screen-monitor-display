@@ -1,17 +1,19 @@
-"""What the picture on the SmartMonitor is drawn for: the video card it shows, the values
-this computer does not measure and the sizes printed as fixed text.
+"""The computer the picture on the SmartMonitor is drawn for: its video card, its names
+and sizes, printed as fixed text, and the values it lacks, drawn as dashes.
 
-A change in any of them is another picture, which stops the panel for about a minute and
-wears its flash, so the picture follows the telemetry only once a change has lasted.
+Another picture stops the panel for about a minute and wears its flash. The picture is
+drawn from what :class:`Settled` holds and not from the telemetry, so what the telemetry
+does reaches it in one place, :meth:`Settled.view`, at most once in ``EVERY`` seconds.
 """
 
+import time
+
+from ... import telemetry
 from . import fields
 
-# Seconds for a change, less those against it, before the picture has it. A card that wakes
-# for less than the first is not worth the two minutes both pictures stop the panel for.
-MEASURED_SETTLE = 300.0
-MISSING_SETTLE = 600.0
-CARD = "card"
+SETTLE = 300.0                  # seconds for a change, less those against it, before the picture has it
+EVERY = 24 * 3600.0
+FIXED = ("hostname", "kernel", "cpu_model", "cpu_cores", "ram_total_mb", "swap_total_mb", "disk_total_gb")
 
 
 def _identity(card):
@@ -19,78 +21,88 @@ def _identity(card):
 
 
 class Settled:
-    def __init__(self, state=None):
-        """``state``: what :meth:`state` returned for the picture on the panel."""
-        state = state or {}
-        missing, totals = state.get("missing"), state.get("totals")
-        self.missing = sorted(set(missing) & set(fields.UNMEASURED)) if isinstance(missing, list) else None
-        self.totals = totals if isinstance(totals, dict) else {}
-        self.card = state.get(CARD)
-        self._since = {}              # name -> seconds it is the other way, less those it was not
+    def __init__(self, state, theme):
+        """``state``: what :meth:`state` returned for the picture on the panel. Another
+        ``theme`` is a new start: only then a value can be found missing again."""
+        held, changed = state.get("held"), state.get("changed")
+        self.theme = theme
+        self.held = held if isinstance(held, dict) and held.get("theme") == theme else None
+        self.changed = changed if isinstance(changed, (int, float)) else 0.0
+        self._target = None           # the card the picture should show
+        self._seen = set()            # values it had since the last picture
+        self._stood = 0.0
         self._at = None
 
     def state(self):
-        return {"missing": self.missing, "totals": self.totals, CARD: self.card}
+        return {"held": self.held, "changed": self.changed}
 
-    def view(self, stats, now, card=None):
-        """``stats`` as the picture shows them, at ``now`` seconds. ``card``: index of the
+    def view(self, stats, named, now):
+        """``stats`` as the picture shows them, at ``now`` seconds. ``named``: index of the
         video card the theme's settings name."""
         elapsed, self._at = 0.0 if self._at is None else now - self._at, now
-        stats, another = self._one_card(stats, elapsed, card)
-        absent = set(fields.missing(stats))
-        if self.missing is None:
-            if stats.get("cpu_power_status") == "warming":
-                return stats          # power is a difference between two samples
-            self.missing = sorted(absent)
-        missing = set(self.missing)
-        for name in fields.UNMEASURED:
-            if another and name.startswith("gpu_"):
-                gone = name in absent
-            else:
-                gone = self._settle(name, name in absent, name in missing, elapsed)
-            (missing.add if gone else missing.discard)(name)
-        self.missing = sorted(missing)
-        gpus = list(stats.get("gpus") or [])
-        index = stats.get("active_gpu_idx", 0)
-        if index < len(gpus):
-            gpus[index] = dict(gpus[index], mem_total_mb=self._total("gpu_mem", gpus[index].get("mem_total_mb")))
-        return dict(stats, gpus=gpus, swap_total_mb=self._total("swap_used", stats.get("swap_total_mb")),
-                    disk_total_gb=self._total("disk_used", stats.get("disk_total_gb")))
-
-    def _one_card(self, stats, elapsed, wanted):
-        """``stats`` with only the card of the picture, and whether it is another one."""
+        held = self.held
         gpus = stats.get("gpus") or []
-        cards = [gpu for gpu in gpus if gpu.get("path")]
-        if not cards:
-            return stats, False
-        shown = next((gpu for gpu in cards if _identity(gpu) == self.card), None)
-        if wanted is not None and wanted < len(gpus) and gpus[wanted].get("path"):
-            best = gpus[wanted]
-            another = best is not shown
-        else:
-            best = max(cards, key=lambda gpu: (bool(gpu.get("usage_known")), gpu.get("mem_total_mb") or 0))
-            another = shown is None or self._settle(
-                CARD, bool(best.get("usage_known") and not shown.get("usage_known")), False, elapsed)
-        if another:
-            shown, self.card = best, _identity(best)
-            self.totals = {name: total for name, total in self.totals.items() if name != "gpu_mem"}
-            self._since = {name: seconds for name, seconds in self._since.items()
-                           if name != CARD and not name.startswith("gpu_")}
-        return dict(stats, active_gpu_idx=gpus.index(shown),
-                    gpus=[gpu if gpu is shown else dict(gpu, path=None) for gpu in gpus]), another
+        card = self._card(gpus, named)
+        found = self._found(stats, card, named)
+        if held is None or held["named"] != named:           # the person's change, uploaded anyway
+            self.held = found
+            return self._drawn(stats, found, card)
+        target = found["card"] and found["card"]["id"]
+        if target != self._target:
+            self._target, self._seen = target, set()
+        self._seen |= fields.UNMEASURED.keys() - set(found["missing"])
+        changed = (target != (held["card"] and held["card"]["id"]) or found["missing"] != held["missing"] or
+                   fields.hardware(self._drawn(stats, found, card)) != fields.hardware(self._drawn(stats, held, None)))
+        self._stood = min(SETTLE, max(0.0, self._stood + (elapsed if changed else -elapsed)))
+        wall = time.time()
+        self.changed = min(self.changed, wall)               # a clock set back does not hold it for ever
+        if changed and self._stood >= SETTLE and wall - self.changed >= EVERY:
+            self.held = dict(found, missing=sorted(set(found["missing"]) - self._seen))
+            self.changed, self._stood, self._seen = wall, 0.0, set()
+        shown = self.held["card"] and self.held["card"]["id"]
+        return self._drawn(stats, self.held,
+                           next((gpu for gpu in gpus if gpu.get("path") and _identity(gpu) == shown), None))
 
-    def _settle(self, name, absent, gone, elapsed):
-        """Whether ``name`` counts as missing, ``gone`` being the answer until now."""
-        seconds = max(0.0, self._since.get(name, 0.0) + (elapsed if absent != gone else -elapsed))
-        if seconds >= (MEASURED_SETTLE if gone else MISSING_SETTLE):
-            seconds, gone = 0.0, absent
-        self._since[name] = seconds
-        return gone
+    def _card(self, gpus, named):
+        """The card the picture should show, of ``gpus``: the one it shows while that one
+        answers. None when it is gone and no other takes its place."""
+        if named is not None and named < len(gpus) and gpus[named].get("path"):
+            return gpus[named]
+        held = self.held or {"card": None, "left": ()}
+        cards = {_identity(gpu): gpu for gpu in gpus if gpu.get("path")}
+        shown = cards.pop(held["card"] and held["card"]["id"], None)
+        best = max((gpu for name, gpu in cards.items() if name not in held["left"]), default=None,
+                   key=lambda gpu: (bool(gpu.get("usage_known")), gpu.get("mem_total_mb") or 0))
+        if best is None or (shown and (shown.get("usage_known") or not best.get("usage_known"))):
+            return shown
+        return best
 
-    def _total(self, name, total):
-        """The size the picture prints: the last one read while its value is only away for a while."""
-        if name in self.missing:
-            return 0
-        if total:
-            self.totals = {**self.totals, name: total}
-        return total or self.totals.get(name, total)
+    def _found(self, stats, card, named):
+        """What a picture drawn now would hold. A value the held one has stays, and so does
+        a size or a name the telemetry lost."""
+        held = self.held or {"card": None, "left": [], "missing": sorted(fields.UNMEASURED)}
+        old = held["card"]
+        other = card is not None and (old is None or _identity(card) != old["id"])
+        absent = set(fields.missing(dict(stats, gpus=[card or telemetry._empty_gpu()], active_gpu_idx=0)))
+        missing = {name for name in absent if name in held["missing"] or (other and name.startswith("gpu_"))}
+        found = {"theme": self.theme, "named": named, "missing": sorted(missing), "card": old, "left": held["left"],
+                 **{name: stats.get(name) or held.get(name) for name in FIXED}}
+        if card is not None:
+            found["card"] = {"id": _identity(card), "name": card.get("name", ""),
+                             "mem_total_mb": card.get("mem_total_mb") or (0 if other else old["mem_total_mb"])}
+        if other and named is None and any(gpu.get("path") and old and _identity(gpu) == old["id"]
+                                           for gpu in stats.get("gpus") or []):
+            found["left"] = [*held["left"], old["id"]]       # it slept: not taken again, or the two take turns
+        return found
+
+    @staticmethod
+    def _drawn(stats, held, card):
+        """``stats`` with what ``held`` has: only its card, where the settings name it.
+        ``card``: that card in the telemetry, None when it is gone."""
+        shown = telemetry._empty_gpu()
+        if held["card"]:
+            shown = {**shown, "path": held["card"]["id"], **(card or {}), "name": held["card"]["name"],
+                     "mem_total_mb": held["card"]["mem_total_mb"]}
+        index = held["named"] or 0
+        return dict(stats, **{name: held[name] for name in FIXED}, active_gpu_idx=index,
+                    gpus=[telemetry._empty_gpu() for _ in range(index)] + [shown])

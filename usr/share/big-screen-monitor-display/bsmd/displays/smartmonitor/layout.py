@@ -458,16 +458,6 @@ def brother_away_scene(settings, now):
     return {"story": stories[(slot // BA_PARTS) % len(stories)], "part": slot % BA_PARTS}
 
 
-def _hardware(stats):
-    """What themes print as fixed text (names, totals): a change means a new picture."""
-    gpus = [(g.get("name", ""), round((g.get("mem_total_mb") or 0) / 256))
-            for g in stats.get("gpus") or [] if g.get("path")]
-    return {"host": stats.get("hostname", ""), "kernel": stats.get("kernel", ""), "cpu": stats.get("cpu_model", ""),
-            "ram": round((stats.get("ram_total_mb") or 0) / 512),
-            "swap": round((stats.get("swap_total_mb") or 0) / 512),
-            "disk": round(stats.get("disk_total_gb") or 0), "gpus": gpus, "cores": list(stats.get("cpu_cores") or ())}
-
-
 def spec(settings, stats, now=None, missing=None):
     """Inputs of the picture for a display (a JSON-able dict): its key changes only
     when what the panel must show changes (theme, its options, hardware names,
@@ -485,7 +475,7 @@ def spec(settings, stats, now=None, missing=None):
     # The date is drawn into the picture (it needs up to six number widgets live): a new
     # picture once a day, at midnight.
     result = {"v": CAPTURE_VERSION, "kind": "capture", "theme": theme_id, "settings": subset,
-              "hw": _hardware(stats), "hour": _epoch(theme_id, settings, now), "rotation": rotation,
+              "hw": fields.hardware(stats), "hour": _epoch(theme_id, settings, now), "rotation": rotation,
               "date": now.date().isoformat(), "missing": fields.missing(stats) if missing is None else missing}
     if theme_id == "planet":
         # The globe at the real time, renewed every N minutes (a new picture each time).
@@ -519,11 +509,8 @@ class Compiled:
     def __init__(self, key_, data, bindings, theme_spec, report=None):
         self.key, self.data, self.bindings, self.spec = key_, data, bindings, theme_spec
         self.report = report or {}
-        missing = theme_spec.get("missing")
-        if missing and "shows" in self.report:
-            theme_spec = dict(theme_spec, missing=sorted(set(missing) & set(self.report["shows"])))
-        # What it looks like: the same for two pictures that differ in values the theme does not draw.
-        self.look = key(theme_spec) if bindings is not None else key_
+        # What it looks like: a change of ``key`` that no theme pixel shows is the same picture.
+        self.look = hashlib.sha256(data).hexdigest()[:16]
         self.source_key = None        # key of the spec it was made for (a fallback has another key)
         self.source_spec = None
 
@@ -724,7 +711,8 @@ def preview(settings, metrics=None, stats=None, now=None):
     """What the panel shows, for the configuration window, decoded from the same
     compiled picture the service flashes (sample values without the service)."""
     from ... import telemetry
-    stats = settled.Settled().view(stats or telemetry.snapshot(), 0.0, fields.chosen_card(settings))
+    stats = settled.Settled({}, settings.get("theme")).view(stats or telemetry.snapshot(),
+                                                            fields.chosen_card(settings), 0.0)
     theme_spec = spec(settings, stats, now)
     picture = compiled(theme_spec, settings, stats)
     metrics = metrics or {}

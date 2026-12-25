@@ -257,9 +257,9 @@ def _fan_metric(widget, opts, stats, now):
 
 def _encdec(widget, opts, stats, now):
     gpu = _gpu(stats, opts.get("index", 0))
-    if gpu is None or not gpu.get("video_engine"):
+    value = gpu and gpu.get("enc_percent")
+    if value is None or not gpu.get("video_engine"):
         return Metric(available=False, big="—")
-    value = gpu.get("enc_percent") or 0.0
     return Metric(fraction=value / 100, big=f"{value:.0f}%", lines=[("engine", f"{gpu['video_engine']} enc+dec")],
                   extra={"engine": gpu["video_engine"]})
 

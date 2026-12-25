@@ -39,9 +39,10 @@ def _gpu(stats):
 
 
 def chosen_card(settings):
-    """Index of the video card a Kojiro layout names; None where it is chosen automatically."""
+    """Index of the video card Kojiro's layout names (the panel lies down, so the landscape
+    one); None where it is chosen automatically."""
     layouts = (settings.get("kojiro") or {}).get("layouts") if settings.get("theme") == "kojiro" else None
-    return next((widget["index"] for widgets in (layouts or {}).values() for widget in widgets or []
+    return next((widget["index"] for widget in (layouts or {}).get("landscape") or []
                  if widget.get("type") in ("gpu", "vram", "encdec") and widget.get("index", -1) >= 0), None)
 
 
@@ -284,19 +285,29 @@ def missing(stats):
     gpu = _gpu(stats)
     absent = {
         "cpu_temp": stats.get("cpu_temp_value") is None,
-        "cpu_freq": not stats.get("cpu_freq_mhz"),
+        "cpu_freq": stats.get("cpu_freq_mhz") is None,
         "cpu_power": stats.get("cpu_power_w") is None,
         "disk_percent": not stats.get("disk_total_gb"), "disk_used": not stats.get("disk_total_gb"),
         "swap_percent": not stats.get("swap_total_mb"), "swap_used": not stats.get("swap_total_mb"),
         "gpu_percent": not gpu.get("usage_known", bool(gpu)),
         "gpu_temp": gpu.get("temp_value") is None,
         "gpu_mem": not gpu.get("mem_total_mb"),
-        "gpu_clock": not gpu.get("clock_mhz"),
+        "gpu_clock": gpu.get("clock_mhz") is None,
         "gpu_power": gpu.get("power_w") is None,
         "gpu_enc": gpu.get("enc_percent") is None,
         "uptime": not stats.get("boot_time"),
     }
     return sorted(name for name, gone in absent.items() if gone)
+
+
+def hardware(stats):
+    """What themes print as fixed text (names, totals), as they print it."""
+    gpus = [(g.get("name", ""), round((g.get("mem_total_mb") or 0) / 256))
+            for g in stats.get("gpus") or [] if g.get("path")]
+    return {"host": stats.get("hostname", ""), "kernel": stats.get("kernel", ""), "cpu": stats.get("cpu_model", ""),
+            "ram": round((stats.get("ram_total_mb") or 0) / 512),
+            "swap": round((stats.get("swap_total_mb") or 0) / 512),
+            "disk": round(stats.get("disk_total_gb") or 0), "gpus": gpus, "cores": list(stats.get("cpu_cores") or ())}
 
 
 # What the telemetry holds for a field that is not measured.
@@ -316,17 +327,6 @@ UNMEASURED = {
     "gpu_enc": lambda s: _with_gpu(s, enc_percent=None),
     "uptime": lambda s: {"boot_time": None},
 }
-
-# The size a value is a part of, which goes with it.
-_SIZES = {"swap_percent": lambda s: {"swap_total_mb": 8192}, "swap_used": lambda s: {"swap_total_mb": 8192},
-          "gpu_mem": lambda s: _with_gpu(s, mem_total_mb=8192), "gpu_percent": lambda s: _with_gpu(s, usage_known=True)}
-
-
-def measured(name, stats):
-    """The telemetry changes that give ``name``, a field ``stats`` lacks, a value."""
-    changes = _SIZES[name](stats) if name in _SIZES else {}
-    return {**changes, **FIELDS[name][1][1]({**stats, **changes})}
-
 
 CLOCK_PRIORITY = 0
 

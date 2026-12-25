@@ -2,9 +2,13 @@
 dashboard layout and the driver's flash + live-values flow against a fake panel
 that answers YMODEM like the firmware."""
 
+import contextlib
+import copy
 import datetime
+import itertools
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -288,7 +292,7 @@ def test_driver_flashes_once_then_pushes_values(make_driver, stats):
     assert any(s.startswith("block ") for s in steps)
     with open(drv.state_path, encoding="utf-8") as handle:
         saved = json.load(handle)
-    assert saved["layout"] == drv.picture.look and saved["bytes"] == len(data)
+    assert saved["layout"] == drv.picture.look
     sensors = [w for w in panel.writes if w[0] == protocol.SENSOR]
     stamp = [w for w in panel.writes if w[0] == protocol.DATETIME][-1]
     assert sensors and stamp[10] == 40
@@ -442,17 +446,19 @@ def test_failed_uploads_wait_longer_each_time(make_driver, stats, clock):
         with pytest.raises(DisplayError, match="waits"):
             frame()
         uploads.append(panel.uploads)
-        failed = sm_driver._FAILED_UPLOADS["1-1"].when
-        clock[0] = failed + wait - 5
+        until = sm_driver._FAILED_UPLOADS["1-1"].until
+        assert wait - 1 < until - clock[0] <= wait
+        clock[0] = until - 5
         panel.writes.clear()
         frame()                                                       # waiting: no error, the clock goes on
         assert panel.uploads == uploads[-1]
         assert {w[0] for w in panel.writes} == {protocol.DATETIME}
-        clock[0] = failed + wait + 1
+        clock[0] = until + 1
     assert uploads == sorted(set(uploads))                            # each wait ended in another try
     sm_driver._FAILED_UPLOADS["1-1"].failures = 30
-    sm_driver._FAILED_UPLOADS["1-1"].when = clock[0]
-    clock[0] += 3601                                                  # never more than an hour
+    with pytest.raises(DisplayError, match="waits 60 min"):           # never more than an hour
+        frame()
+    clock[0] += 3601
     panel = FakePanel()
     assert frame().uploads == 1 and "1-1" not in sm_driver._FAILED_UPLOADS
 
@@ -498,6 +504,26 @@ def test_a_failed_upload_does_not_hold_back(change, make_driver, stats, clock, m
     assert drv.uploads == 1 and drv.retry_in() is None
 
 
+def test_a_panel_that_keeps_dropping_off_usb_is_not_flashed_each_time(make_driver, stats, clock, monkeypatch):
+    address = [0]
+    monkeypatch.setattr(sm_driver, "usb_address", lambda _path: f"1:{address[0]}")
+    base, panel = dict(settings.defaults()), DyingPanel()
+    end = clock[0] + 3 * 3600
+    while clock[0] < end:
+        address[0] += 1
+        drv = make_driver(panel)
+        for _ in range(2):                                            # seen again before it goes
+            with contextlib.suppress(DisplayError):
+                drv.present(drv.build_frame(base, stats))
+            clock[0] += 10
+    failures = sm_driver._FAILED_UPLOADS["1-1"].failures              # no replug forgives them
+    assert 3 <= failures <= 4 + 3 * 6 and panel.uploads == failures * sm_driver.UPLOAD_ATTEMPTS
+    drv.forget_picture()                                              # Reconnect
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    assert drv.uploads == 1
+
+
 def test_forgetting_the_picture_sends_it_again(make_driver, stats):
     drv = make_driver(FakePanel())
     drv.present(drv.build_frame(dict(settings.defaults()), stats))
@@ -511,7 +537,7 @@ def test_state_written_by_an_older_version_is_understood(make_driver, stats, tmp
     state = tmp_path / "state.json"
     state.write_text('{"layout": "0123456789abcdef", "bytes": 400000, "flashed": "2026-01-01T10:00:00-0300"}')
     drv = make_driver(FakePanel())
-    assert drv.flashed == "0123456789abcdef" and drv.settled.missing is None
+    assert drv.flashed == "0123456789abcdef" and drv.settled.held is None
     drv.present(drv.build_frame(dict(settings.defaults()), stats))
     assert drv.uploads == 1
     state.write_text("[1]")
@@ -756,22 +782,6 @@ def test_dashboard_memory_of_a_thousand_gigabytes(stats):
     assert box["widths"][0] * 4 <= box["box"][2]
 
 
-def test_a_value_that_comes_and_goes_waits_for_its_picture(make_driver, bare, monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
-    drv = make_driver(FakePanel())
-    values = dict(settings.defaults(), theme="standard")
-    awake = dict(bare, cpu_temp_value=50.0)
-    first = drv.build_frame(values, awake)
-    drv.present(first)
-    assert drv.build_frame(values, bare).key == first.key            # a card asleep for a moment
-    clock[0] += settled.MISSING_SETTLE + 1
-    without = drv.build_frame(values, bare)
-    assert without.key != first.key and "cpu_temp" in without.spec["missing"]
-    # The next service start expects the values the panel's picture was drawn for.
-    assert "cpu_temp" not in make_driver(FakePanel()).settled.missing
-
-
 CAPTURED = layout.compiled
 
 
@@ -805,84 +815,205 @@ def _warming(then):
     return lambda t: dict(then(t), **({"cpu_power_w": None, "cpu_power_status": "warming"} if t < 1 else {}))
 
 
-def _watch(drv, stats, clock, pattern, hours=2.0):
+@pytest.fixture
+def day(monkeypatch):
+    """The driver's two clocks, [seconds], moved together by hand."""
+    now = [1_000_000.0]
+    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sm_driver.time, "time", lambda: now[0])
+    return now
+
+
+def _watch(drv, stats, day, pattern, hours=2.0):
     """Runs ``drv`` for ``hours`` of ``pattern``. Returns (pictures sent, seconds the card's
-    temperature was drawn as a live 0, seconds it was a dash while a card had it)."""
-    zero = dash = 0
+    temperature was a dash while the panel's card had it)."""
+    dash = 0
     for t in range(int(hours * 3600)):
-        clock[0] += 1.0
+        day[0] += 1.0
         frame = drv.build_frame(dict(settings.defaults()), {**stats, "cpu_power_w": 20.0, **pattern(t)})
         drv.present(frame)
-        if drv.picture is None:
-            continue
-        drawn = "gpu_temp" not in drv.picture.source_spec["missing"]
-        shown = fields._gpu(frame.stats).get("temp_value")
-        zero += drawn and shown is None
-        dash += not drawn and any(gpu["temp_value"] is not None for gpu in pattern(t)["gpus"])
-    return drv.uploads, zero, dash
+        if drv.picture is not None:
+            dash += "gpu_temp" in drv.picture.source_spec["missing"] and \
+                fields._gpu(frame.stats).get("temp_value") is not None
+    return drv.uploads, dash
 
 
-@pytest.mark.parametrize("pattern, uploads, zero, dash", [
-    (_asleep, 1, 0, 0),
-    (_warming(_awake), 1, 0, 0),
-    (_two(True, False), 1, 0, 0),
-    (_two(False, True), 1, 0, 0),
-    # A picture at the start of the first wake, another once the card proved to sleep.
-    (_wakes(5, 540), 2, 1200, 200),
-    (_wakes(60, 300), 2, 1200, 1500),
-    (_wakes(180, 900), 2, 1200, 1500),
-    # A sensor that disappears for good.
-    (lambda t: {"gpus": [_card("/a", t < 1800)]}, 2, 601, 0),
-    # A card that wakes up for good.
-    (lambda t: {"gpus": [_card("/a", t >= 1800)]}, 2, 0, 301),
-], ids=["asleep", "service start", "first of two", "second of two", "short wakes", "longer wakes", "long wakes",
-        "gone", "woken"])
-def test_the_picture_settles(make_driver, stats, monkeypatch, pattern, uploads, zero, dash):
-    clock = [1000.0]
-    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
-    sent, false_zero, false_dash = _watch(make_driver(FakePanel()), stats, clock, pattern)
-    assert sent == uploads and false_zero <= zero and false_dash <= dash
+def _drops(share):
+    """A card whose readings are lost in ``share`` of the samples."""
+    return lambda t: {"gpus": [_card("/a", (t * 7919 + 500) % 1000 >= share * 1000)]}
 
 
-def test_a_restart_with_the_card_asleep_keeps_the_picture(make_driver, stats, monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
-    assert _watch(make_driver(FakePanel()), stats, clock, _awake, 0.1)[0] == 1
+@pytest.mark.parametrize("pattern, uploads, dash", [
+    (_asleep, 1, 0),
+    (_warming(_awake), 1, 0),
+    (_two(True, False), 1, 0),
+    (_two(False, True), 1, 0),
+    (_wakes(5, 540), 1, 0),                           # awake at the start: its values stay, as zeros
+    (_drops(0.05), 1, 0),
+    (lambda t: {"gpus": [_card("/a", True, clock_mhz=1500 * (t // 700 % 2))]}, 1, 0),
+    (lambda t: {"gpus": [_card("/a", True)], "ram_total_mb": 65536 - t * 4}, 2, 0),
+    (lambda t: {"gpus": [_card("/a", t < 1800)]}, 1, 0),
+    (lambda t: {"gpus": [_card("/a", t >= 1800)]}, 2, 299),
+    (lambda t: {"gpus": [_card("/a", 1800 <= t < 3000)]}, 2, 299),
+], ids=["asleep", "service start", "first of two", "second of two", "wakes", "dropouts", "idle clock", "moving total",
+        "gone", "woken", "woken for a while"])
+def test_the_picture_settles(make_driver, stats, day, pattern, uploads, dash):
+    assert _watch(make_driver(FakePanel()), stats, day, pattern) == (uploads, dash)
+
+
+def test_a_restart_with_the_card_asleep_keeps_the_picture(make_driver, stats, day):
+    assert _watch(make_driver(FakePanel()), stats, day, _awake, 0.1)[0] == 1
     # The service starts again and the card only wakes after a while.
     again = make_driver(FakePanel())
-    assert _watch(again, stats, clock, _warming(lambda t: {"gpus": [_card("/a", t > 500)]}), 0.5) == (0, 500, 0)
+    assert _watch(again, stats, day, _warming(lambda t: {"gpus": [_card("/a", t > 500)]}), 0.5) == (0, 0)
 
 
-def test_the_card_of_the_picture_changes_only_for_a_measured_one(make_driver, stats, monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
+def test_the_next_change_of_the_day_waits_through_a_restart(make_driver, stats, day):
+    assert _watch(make_driver(FakePanel()), stats, day, lambda t: {"gpus": [_card("/a", t > 60)]}, 0.2)[0] == 2
+    larger = {"gpus": [_card("/a", True)], "ram_total_mb": 2 * stats["ram_total_mb"]}
     drv = make_driver(FakePanel())
-    _watch(drv, stats, clock, _two(True, False), 0.1)
-    assert fields._gpu(drv.last_frame.stats)["path"] == "/a"
-    _watch(drv, stats, clock, _two(False, True), 0.1)
-    assert fields._gpu(drv.last_frame.stats)["path"] == "/a"
-    _watch(drv, stats, clock, _two(False, True), 0.2)
-    assert fields._gpu(drv.last_frame.stats)["path"] == "/b" and drv.settled.missing == []
+    assert _watch(drv, stats, day, lambda t: larger)[0] == 0
+    day[0] += 22 * 3600
+    assert _watch(drv, stats, day, lambda t: larger, 0.5)[0] == 1
+    with open(drv.state_path, "rb") as handle:
+        assert _watch(drv, stats, day, lambda t: larger, 0.1)[0] == 1 and b'"changed"' in handle.read()
+
+
+@pytest.mark.parametrize("asks", ["reconnect", "theme"])
+def test_only_the_person_makes_a_value_missing_again(asks, make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _awake, 0.1)
+    _watch(drv, stats, day, _asleep, 1.0)
+    assert "gpu_temp" not in drv.settled.held["missing"] and drv.uploads == 1
+    values, now = dict(settings.defaults()), {**stats, **_asleep(0)}
+    if asks == "reconnect":
+        drv.forget_picture()
+    else:
+        values["theme"] = "gkrellm"
+        # A theme only looked at leaves what the panel's picture is drawn for as it was.
+        drv.build_frame(values, now)
+        assert "gpu_temp" not in drv.build_frame(dict(settings.defaults()), now).spec["missing"]
+    drv.present(drv.build_frame(values, now))
+    assert "gpu_temp" in drv.settled.held["missing"] and drv.uploads == 2
+    assert "gpu_temp" in make_driver(FakePanel())._saved["held"]["missing"]
+
+
+def test_the_card_of_the_picture_changes_only_for_a_measured_one(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _two(True, False), 0.1)
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU a"
+    _watch(drv, stats, day, _two(False, True), 0.07)
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU a"
+    _watch(drv, stats, day, _two(False, True), 0.1)
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU b" and "gpu_temp" not in drv.settled.held["missing"]
+    day[0] += settled.EVERY
+    _watch(drv, stats, day, _two(True, False), 0.3)                    # never back to the one that slept
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU b"
+
+
+def test_the_card_kojiro_names_is_the_one_of_the_layout_drawn():
+    def widgets(index):
+        return [{"type": "clock"}, {"type": "gpu", "index": index}]
+    values = {"theme": "kojiro", "kojiro": {"layouts": {"landscape": widgets(1), "portrait": widgets(0)}}}
+    assert fields.chosen_card(values) == 1
+    values["kojiro"]["layouts"]["landscape"] = widgets(-1)
+    assert fields.chosen_card(values) is None
+    held = settled.Settled({}, "kojiro")
+    cards = {"gpus": [_card("/a", True), _card("/b", False)]}
+    assert fields._gpu(held.view(cards, 0, 0.0))["name"] == "GPU a"
+    drawn = held.view(cards, 1, 1.0)
+    assert drawn["gpus"][1]["name"] == "GPU b" and not drawn["gpus"][0]["path"]
+
+
+class Computer:
+    """Telemetry that changes at random: values that drop out, cards that sleep, wake, leave
+    and trade places, totals that move. ``steady``: nothing changes any more."""
+
+    OFTEN = {"value": 0.05, "card": 0.02, "present": 0.002, "order": 0.001, "total": 0.05}
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.steady = False
+        self.total, self.order = 900.0, ["/a", "/b"]
+        self.awake, self.present = {"/a": True, "/b": False}, {"/a": True, "/b": True}
+
+    def sample(self, stats):
+        rng, often = self.rng, dict.fromkeys(self.OFTEN, 0.0) if self.steady else self.OFTEN
+        for path in self.awake:
+            self.awake[path] ^= rng.random() < often["card"]
+            self.present[path] ^= rng.random() < often["present"]
+        if rng.random() < often["order"]:
+            self.order.reverse()
+        if rng.random() < often["total"]:
+            self.total += rng.choice((-3, 0.1, 2))
+        cards = [_card(path, self.awake[path]) for path in self.order if self.present[path]]
+        for card in cards:
+            for name in ("temp_value", "power_w", "clock_mhz"):
+                if rng.random() < often["value"]:
+                    card[name] = None
+        changes = {"gpus": cards or [telemetry._empty_gpu()], "disk_total_gb": self.total, "cpu_power_w": 0.0}
+        changes.update((name, None) for name in ("cpu_temp_value", "cpu_power_w", "cpu_freq_mhz", "swap_total_mb")
+                       if rng.random() < often["value"])
+        return {**stats, "cpu_temp_value": 50.0, "cpu_freq_mhz": 0.0, "swap_total_mb": 4096, **changes}
+
+
+@pytest.mark.parametrize("seed, named", [(1, None), (2, None), (3, 0), (4, 1)])
+def test_no_telemetry_sends_two_pictures_in_a_day(stats, day, seed, named):
+    """Guards: flash wear: whatever the computer does, a picture nobody asked for a day at most."""
+    rng, step, changes = random.Random(seed), 60, []
+    computer = Computer(rng)
+    values, now = dict(settings.defaults()), datetime.datetime(2026, 5, 4, 12)
+
+    def key():
+        shown = held.view(sample, named, day[0])
+        return layout.key(layout.spec(values, shown, now, held.held["missing"]))
+    held = settled.Settled({}, "standard")
+    sample = computer.sample(stats)
+    last = key()
+    for minute in range(16 * 1440):
+        day[0] += step
+        computer.steady = minute > 14 * 1440
+        if rng.random() < 0.003:                                       # the service starts again
+            held = settled.Settled(json.loads(json.dumps(held.state())), "standard")
+        sample = computer.sample(stats)
+        if key() != last:
+            last = key()
+            changes.append(day[0])
+    assert len(changes) > 5
+    assert min(b - a for a, b in itertools.pairwise(changes)) >= settled.EVERY
+    # At rest the picture has everything that is measured.
+    shown = held.view(sample, named, day[0])
+    assert not set(held.held["missing"]) - set(fields.missing(shown))
+    assert fields.hardware(shown)["disk"] == round(computer.total)
+    others = [gpu for gpu in sample["gpus"] if gpu["usage_known"] and gpu["path"] not in held.held["left"]]
+    assert fields._gpu(shown).get("usage_known") or not others or named is not None
+
+
+def test_a_clock_set_back_does_not_hold_the_picture(stats, day):
+    held = settled.Settled({"changed": day[0] + 400 * settled.EVERY}, "standard")
+    asleep, awake = ({**stats, **pattern(0)} for pattern in (_asleep, _awake))
+    held.view(asleep, None, day[0])
+    for _hour in range(26):
+        day[0] += 3600
+        held.view(awake, None, day[0])
+    assert "gpu_temp" not in held.held["missing"]
 
 
 @pytest.mark.parametrize("theme_id", ["gkrellm", "brother_away"])
-def test_only_values_the_theme_draws_send_a_picture(theme_id, make_driver, stats, tmp_path, monkeypatch):
-    clock = [1000.0]
+def test_only_values_the_theme_draws_send_a_picture(theme_id, make_driver, stats, day, tmp_path, monkeypatch):
     drv = make_driver(FakePanel())
-    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(layout, "compiled", CAPTURED)
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
-    now = dict(stats, cpu_temp_value=50.0)
     keys, uploads = [], []
-    for power, temperature in ((None, 50.0), (20.0, 50.0), (None, 50.0), (None, None)):
+    for power, temperature in ((None, None), (20.0, None), (20.0, 50.0)):
         for _settled in range(2):
             frame = drv.build_frame(dict(settings.defaults(), theme=theme_id),
-                                    dict(now, cpu_power_w=power, cpu_temp_value=temperature))
-            clock[0] += settled.MISSING_SETTLE + 1
+                                    dict(stats, cpu_power_w=power, cpu_temp_value=temperature))
+            day[0] += settled.EVERY + 1
         drv.present(frame)
         keys.append(drv.picture.key)
         uploads.append(drv.uploads)
-    assert len(set(keys)) == 3 and uploads == [1, 1, 1, 2]
+    assert len(set(keys)) == 3 and uploads == [1, 1, 2]
 
 
 @pytest.mark.parametrize("celsius, fahrenheit", [(None, 0), (0.0, 32), (50.0, 122), (-20.0, 0)])

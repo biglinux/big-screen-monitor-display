@@ -692,7 +692,6 @@ class Capture:
         self.recorder = Recorder()
         self.deps = {}            # base call index -> {source: other call}
         self._without_decimals = {}   # call index -> plan when its decimals are left out
-        self.base_image = None
         self.base_calls = []
         self.everyday = {}        # base call index -> the same call with every field at its sample B
 
@@ -707,7 +706,7 @@ class Capture:
         with tempfile.TemporaryDirectory(prefix="bsmd-capture-") as self.scene.state_copy, self.recorder:
             self.scene.render(self.recorder)          # warm up: themes fill caches on their first frame
             self.scene.choose_seed(self.recorder)
-            self.base_image, self.base_calls = self.scene.render(self.recorder)
+            _image, self.base_calls = self.scene.render(self.recorder)
             media = self.scene.base.get("media") or {}
             no_length = media.get("present") and not media.get("length_us")
             sources = {name: (spec[1][1](self.scene.base), None) for name, spec in fields.FIELDS.items()
@@ -742,14 +741,12 @@ class Capture:
             if media.get("present") and not self.scene.settings.get("sm_bmp_track_refresh"):
                 # Title, artist and cover cannot follow the songs live: left out.
                 sources["noise_track"] = (fields.track_noise(self.scene.base), None)
-            self.variants = {}
-            shows = set()
+            self.variants, self.texts = {}, {}
             for name, (changes, when) in sources.items():
                 stats_b = dict(self.scene.base)
                 stats_b.update(changes)
-                image, calls = self.scene.render(self.recorder, changes, when)
-                if image != self.base_image:
-                    shows.add(name)
+                _image, calls = self.scene.render(self.recorder, changes, when)
+                self.texts[name] = {call.text for call in calls if call.method == "text"}
                 pairs, unmatched = _match(self.base_calls, calls)
                 for i, j in pairs:
                     if self.base_calls[i].content() != calls[j].content():
@@ -757,9 +754,6 @@ class Capture:
                 for i in unmatched:
                     self.deps.setdefault(i, {})[name] = None
                 self.variants[name] = (stats_b, when or fields.T0)
-            for name in self.scene.absent:
-                if self.scene.render(self.recorder, fields.measured(name, self.scene.base))[0] != self.base_image:
-                    shows.add(name)
             self.usual = self._everyday_stats(sources)
             _image, calls = self.scene.render(self.recorder, self.usual)
             self.everyday = {i: calls[j] for i, j in _match(self.base_calls, calls)[0]}
@@ -787,7 +781,7 @@ class Capture:
         problems = theme[0].check()
         if problems:
             raise CaptureError("; ".join(problems))
-        return *theme, sorted(shows & fields.UNMEASURED.keys())
+        return theme
 
     # ------------------------------------------------------------ widgets
     @staticmethod
@@ -1775,11 +1769,10 @@ def story_moments(story, settings, parts=3, limit=90.0):
 
 
 def capture(theme_id, settings, stats, art=None, scene=None, spectrum=None, absent=None):
-    """``(imgdat.Theme, bindings, dropped, shows)`` for ``theme_id`` with ``settings``
+    """``(imgdat.Theme, bindings, dropped)`` for ``theme_id`` with ``settings``
     (``art``: the current cover, when the panel is flashed on every song;
     ``scene``: {"story", "part"} of a Brother Away story; ``absent``: fields left as
-    not measured, see fields.missing). ``shows``: the fields of fields.UNMEASURED this theme
-    draws, measured or not."""
+    not measured, see fields.missing)."""
     if theme_id not in THEME_OPTIONS:
         raise CaptureError(f"no adaptation for theme {theme_id}")
     story = None
