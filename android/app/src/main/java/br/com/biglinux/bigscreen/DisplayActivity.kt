@@ -307,17 +307,20 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         if (data != null) return linkRoute(intent, data)
         val known = intent.getStringExtra(EXTRA_SERVER)?.let { store.computer(it) }
         if (known != null) {
-            val addresses = (listOfNotNull(intent.getStringExtra(EXTRA_ADDRESS)) + known.addresses).distinct()
+            val given = intent.getStringExtra(EXTRA_ADDRESS)
+            val addresses = (listOfNotNull(given) + known.addresses).distinct()
             return Route(intent, known.serverId, known.name, networkTarget(known, addresses), pairingFor(known),
-                fromOutside = false)
+                fromOutside = given != null && !chosen(intent))
         }
         val addresses = Net.usable(intent.getStringArrayExtra(EXTRA_ADDRESSES)?.filterNotNull().orEmpty())
         if (addresses.isEmpty()) return null
         val hint = intent.getStringExtra(EXTRA_SERVER_HINT)
         return Route(intent, hint, addresses.first(), Target.Network(addresses,
             intent.getIntExtra(EXTRA_PORT, DEFAULT_PORT), hint, intent.getStringExtra(EXTRA_FP)), Pairing.Confirm,
-            fromOutside = intent.getStringExtra(EXTRA_CHOSEN) != chosenHere)
+            fromOutside = !chosen(intent))
     }
+
+    private fun chosen(intent: Intent) = intent.getStringExtra(EXTRA_CHOSEN) == chosenHere
 
     /** A bsmd://pair link, usually from the QR code; null when something is missing in it. */
     private fun linkRoute(intent: Intent, data: Uri): Route? {
@@ -778,7 +781,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
         const val EXTRA_PORT = "port"
         const val EXTRA_FP = "fingerprint"
 
-        /** Marks the intents of [forAddress], which other apps cannot know: the person chose that computer here. */
+        /** Marks the addresses the person chose here, with a value that other apps cannot know. */
         private const val EXTRA_CHOSEN = "chosen"
         private const val STATE_REACHED = "reached"
         private const val STATE_CABLE = "cable"
@@ -803,7 +806,7 @@ class DisplayActivity : Activity(), SessionListener, DisplayView.Listener {
 
         fun forComputer(context: Context, serverId: String, address: String? = null): Intent =
             Intent(context, DisplayActivity::class.java).putExtra(EXTRA_SERVER, serverId).also {
-                if (address != null) it.putExtra(EXTRA_ADDRESS, address)
+                if (address != null) it.putExtra(EXTRA_ADDRESS, address).putExtra(EXTRA_CHOSEN, chosenHere)
             }
 
         fun forAddress(context: Context, addresses: List<String>, port: Int, serverId: String?,
