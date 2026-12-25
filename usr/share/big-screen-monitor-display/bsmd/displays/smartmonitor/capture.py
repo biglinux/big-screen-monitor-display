@@ -537,15 +537,14 @@ class Scene:
         self.last_theme = None
         self.art = None               # the current cover (PIL) when the panel follows songs
         self.story = None             # (story id, seconds) of a Brother Away scene
+        self.state_copy = None        # directory of _state_copy, made for one run
 
     def _state_copy(self):
         """A private copy of the themes' saved progress (Brother Away's story), fresh for
         every render: the capture shows the user's story but never changes it."""
-        if getattr(self, "_state_tmp", None) is None:
-            self._state_tmp = tempfile.mkdtemp(prefix="bsmd-capture-")
         source = self.runtime.state_dir()
         for name in ("brother_away.json",):
-            target = os.path.join(self._state_tmp, name)
+            target = os.path.join(self.state_copy, name)
             try:
                 shutil.copyfile(os.path.join(source, name), target)
             except OSError:
@@ -553,7 +552,7 @@ class Scene:
                     os.unlink(target)
                 except OSError:
                     pass
-        return self._state_tmp
+        return self.state_copy
 
     def render(self, recorder, changes=None, when=None, plan=None, settings=None):
         stats = dict(self.base)
@@ -701,7 +700,7 @@ class Capture:
         return stats
 
     def run(self):
-        with self.recorder:
+        with tempfile.TemporaryDirectory(prefix="bsmd-capture-") as self.scene.state_copy, self.recorder:
             self.scene.render(self.recorder)          # warm up: themes fill caches on their first frame
             self.scene.choose_seed(self.recorder)
             self.base_image, self.base_calls = self.scene.render(self.recorder)
@@ -1095,64 +1094,6 @@ class Capture:
                     result.append((priority + 100, imgdat.Number(0, box, color, atlas, 0),
                                    dict(binding, part="frac_digit", digit=digit)))
         return result
-
-    # ------------------------------------------------------------ frames
-    def _bar(self, call, dynamic):
-        """A rectangle whose width follows a field: a panel bar on its track."""
-        found = []
-        for source, other in dynamic.items():
-            if other is None or source == "clock":
-                continue
-            box_a, box_b = _rect(call.xy), _rect(other.xy)
-            if box_a is None or box_b is None:
-                continue
-            if abs(box_a[1] - box_b[1]) > 1 or abs(box_a[3] - box_b[3]) > 1 or abs(box_a[0] - box_b[0]) > 1:
-                continue                       # not a left-anchored horizontal bar
-            track = self._track(call, box_a)
-            if track is None:
-                continue
-            if call.tf is None:
-                continue
-            width = track[2] - track[0]
-            if width <= 0:
-                continue
-            pct_a = 100 * (box_a[2] - box_a[0]) / width
-            pct_b = 100 * (box_b[2] - box_b[0]) / width
-            binding = None
-            stats_b, when_b = self.variants_for(source)
-            for name in fields.FIELDS[source][2]:
-                cand_a = fields.candidate_value(name, self.scene.base, fields.T0.timestamp())
-                cand_b = fields.candidate_value(name, stats_b, when_b.timestamp())
-                if not cand_a or not cand_b:
-                    continue
-                scale = pct_a / cand_a
-                if abs(cand_b * scale - pct_b) <= max(2.5, 0.05 * pct_b):
-                    binding = {"cand": name, "scale": scale, "part": "pct"}
-                    break
-            if binding is None:
-                continue
-            left, top = self._frame_point(call.tf, track[0], track[1])
-            box = (round(left), round(top), max(1, round((track[2] - track[0]) * call.tf[0])),
-                   max(1, round((track[3] - track[1]) * call.tf[1])))
-            fg = _fill_of(call)
-            bg = track[4]
-            priority = fields.FIELDS[source][0] + 0.5
-            found.append((priority, imgdat.Bar(0, box, fg, bg, bg), binding))
-            break
-        return found
-
-    def _track(self, call, box):
-        """The static rectangle drawn under a bar (same row, containing it)."""
-        for previous in reversed(self.base_calls[:call.index]):
-            if previous.method not in RECTS or previous.index in self.deps or previous.size != call.size:
-                continue
-            other = _rect(previous.xy)
-            if other is None:
-                continue
-            if abs(other[1] - box[1]) <= 2 and abs(other[3] - box[3]) <= 2 and other[0] <= box[0] + 2 and \
-                    other[2] >= box[2] - 2 and other[2] - other[0] > 4:
-                return (*other, _fill_of(previous))
-        return None
 
     # ------------------------------------------------------------ frames
     def _photo_bars(self, plan, refresh=None):
@@ -1735,17 +1676,6 @@ def _clear_theme_caches():
 
 
 _ATLASES = {}
-
-
-def _rect(xy):
-    try:
-        if len(xy) == 4 and not isinstance(xy[0], (list, tuple)):
-            x0, y0, x1, y1 = xy
-        else:
-            (x0, y0), (x1, y1) = xy
-        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
-    except (TypeError, ValueError):
-        return None
 
 
 def _digit_atlas(path, size):

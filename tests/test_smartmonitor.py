@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -423,11 +424,12 @@ def _same_number(theme, panel):
 @pytest.mark.parametrize(("theme_id", "track"), [
     ("standard", 0), ("kojiro", 0), ("gkrellm", 0), ("planet", 0), ("old_computer", 0), ("brother_away", 0),
     ("big_media_player", 236), ("big_media_player", 3 * 3600 + 754)])
-def test_panel_prints_what_the_theme_prints(theme_id, track):
+def test_panel_prints_what_the_theme_prints(theme_id, track, tmp_path):
     helper = os.path.join(os.path.dirname(__file__), "smartmonitor_readouts.py")
     done = subprocess.run([sys.executable, helper, theme_id, str(track)], capture_output=True, text=True, timeout=120,
-                          check=False)
+                          check=False, env=dict(os.environ, TMPDIR=str(tmp_path)))
     assert done.returncode == 0, done.stderr
+    assert os.listdir(tmp_path) == []                                # the capture's copies are gone
     readouts = json.loads(done.stdout)
     assert [r for r in readouts if not _same_number(r["theme"], r["panel"])] == []
     seen = {(r["cand"], r["theme"]) for r in readouts}
@@ -443,6 +445,20 @@ def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatc
     picture = layout.compiled(theme_spec, values, stats)
     assert picture.bindings is None and "fallback" in picture.report
     assert imgdat.parse(picture.data)[0]["type"] == imgdat.BACKGROUND
+
+
+def test_a_ready_picture_does_not_wait_for_a_capture(stats):
+    values = dict(settings.defaults(), theme="standard")
+    dash = layout.dashboard_spec(values, stats)
+    ready = []
+    with layout._LOCK:                                               # another panel is being adapted
+        thread = threading.Thread(target=lambda: ready.append(layout.compiled(dash, values, stats)), daemon=True)
+        thread.start()
+        thread.join(10)
+        assert ready and ready[0].key == layout.key(dash)
+        # One that needs its own capture reports progress, and stops when the service does.
+        with pytest.raises(DisplayError, match="interrupted"):
+            layout.compiled(dict(layout.spec(values, stats), date="2001-01-01"), values, stats, lambda: True)
 
 
 def test_bindings_turn_telemetry_into_panel_integers():

@@ -42,6 +42,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from ... import fonts
 from ...i18n import N_, _
+from ..base import PROTOCOL, DisplayError
 from . import fields, imgdat
 
 log = logging.getLogger("bsmd.smartmonitor")
@@ -402,6 +403,7 @@ THEME_KEYS = {"standard": ("std_", "sm_std_"), "gkrellm": ("gk_",), "planet": ("
 BROTHER_AWAY_PERIODS = ((4.5, 7), (11.0, 13), (17.5, 18), (20.5, 23))     # (from hour, captured at)
 PLANET_HOURS = (1, 4, 7, 10, 13, 16, 19, 22)
 CAPTURE_TIMEOUT = 150.0
+PROGRESS_EVERY = 1.0         # while waiting for another capture
 CACHE_KEEP = 12              # every theme adapted ahead of a switch (see driver PRECAPTURE_IDLE)
 
 
@@ -570,14 +572,16 @@ def _jsonable(value):
 
 _MEMORY = {}
 _MEMORY_KEEP = 6
+_MEMORY_LOCK = threading.Lock()
 _LOCK = threading.Lock()       # one capture at a time (window threads, several displays)
 
 
 def _remember(key_, result):
-    _MEMORY.pop(key_, None)
-    _MEMORY[key_] = result
-    while len(_MEMORY) > _MEMORY_KEEP:
-        _MEMORY.pop(next(iter(_MEMORY)))
+    with _MEMORY_LOCK:
+        _MEMORY.pop(key_, None)
+        _MEMORY[key_] = result
+        while len(_MEMORY) > _MEMORY_KEEP:
+            _MEMORY.pop(next(iter(_MEMORY)))
 
 
 def is_cached(theme_spec):
@@ -589,98 +593,115 @@ def is_cached(theme_spec):
     return os.path.exists(base + ".json") and os.path.exists(base + ".dat")
 
 
-def compiled(theme_spec, settings, stats, progress=None):
-    with _LOCK:
-        return _compiled(theme_spec, settings, stats, progress)
-
-
-def _compiled(theme_spec, settings, stats, progress=None):
-    """The :class:`Compiled` picture for ``theme_spec``: memory cache, disk cache,
-    or a capture run in a worker process (``progress()`` is called while it runs
-    and may return True to stop). Falls back to the built-in dashboard."""
+def _cached(theme_spec):
+    """The picture for ``theme_spec`` when it needs no capture, else None."""
     key_ = key(theme_spec)
-    if key_ in _MEMORY:
-        return _MEMORY[key_]
-    if theme_spec.get("kind") != "capture":
-        dash_key, data = dashboard_compiled(theme_spec)
-        result = Compiled(dash_key, data, None, theme_spec)
+    result = _MEMORY.get(key_)
+    if result is None:
+        if theme_spec.get("kind") != "capture":
+            dash_key, data = dashboard_compiled(theme_spec)
+            result = Compiled(dash_key, data, None, theme_spec)
+        else:
+            result = _from_cache(key_, theme_spec)
+        if result is not None:
+            _remember(key_, result)
+    return result
+
+
+def compiled(theme_spec, settings, stats, progress=None):
+    """The :class:`Compiled` picture for ``theme_spec``: memory cache, disk cache,
+    or a capture run in a worker process. Falls back to the built-in dashboard.
+
+    ``progress()`` is called while it waits or captures and may return True to stop."""
+    result = _cached(theme_spec)
+    if result is not None:
+        return result
+    while not _LOCK.acquire(timeout=PROGRESS_EVERY):
+        if progress is not None and progress():
+            raise DisplayError(PROTOCOL, "theme capture interrupted (service stopping)")
+    try:
+        # Another thread may have captured it meanwhile.
+        return _cached(theme_spec) or _capture(theme_spec, settings, stats, progress)
+    finally:
+        _LOCK.release()
+
+
+def _capture(theme_spec, settings, stats, progress):
+    """Run the capture worker for ``theme_spec`` (with ``_LOCK`` held)."""
+    key_ = key(theme_spec)
+    os.makedirs(cache_dir(), exist_ok=True)
+    out = os.path.join(cache_dir(), key_)
+    stats = dict(stats)
+    media = dict(stats.get("media") or {})
+    art = media.pop("art_image", None)
+    stats["media"] = media
+    hints_path = os.path.join(cache_dir(), "spectrum-hints.json")
+    base_key = _song_free_key(theme_spec)
+    try:
+        with open(hints_path, encoding="utf-8") as handle:
+            hints = json.load(handle)
+    except (OSError, ValueError):
+        hints = {}
+    request = {"theme": theme_spec["theme"], "settings": _jsonable(settings), "stats": _jsonable(stats),
+               "hour": theme_spec.get("hour"), "rotation": theme_spec.get("rotation", 0), "out": out,
+               "astronomy": theme_spec.get("astronomy"), "date": theme_spec.get("date"),
+               "scene": theme_spec.get("scene"), "spectrum": hints.get(base_key),
+               "missing": theme_spec.get("missing")}
+    if art is not None and settings.get("sm_bmp_track_refresh"):
+        buffer = io.BytesIO()
+        art.convert("RGB").save(buffer, "PNG")
+        request["art_png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
+    started = time.monotonic()
+    try:
+        # The result comes back through the disk cache. stderr goes to a file read at
+        # the end (a pipe read only after exit would fill up and stall the worker);
+        # nothing is left open and a killed worker is reaped.
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as errors, \
+                subprocess.Popen([sys.executable, "-I", worker], stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL, stderr=errors, text=True) as proc:
+            try:
+                proc.stdin.write(json.dumps(request))
+                proc.stdin.close()
+                while proc.poll() is None:
+                    if progress is not None and progress():
+                        raise TimeoutError("capture stopped")
+                    if time.monotonic() - started > CAPTURE_TIMEOUT:
+                        raise TimeoutError("capture took too long")
+                    time.sleep(0.2)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+            errors.seek(0)
+            error = errors.read()
+        if proc.returncode != 0:
+            raise RuntimeError(error.strip().splitlines()[-1] if error.strip() else f"exit {proc.returncode}")
+    except (OSError, RuntimeError, TimeoutError) as error:
+        log.warning("SmartMonitor: theme %s could not be adapted (%s); showing the built-in dashboard",
+                    theme_spec["theme"], error)
+        dash = dashboard_spec(settings, stats, theme_spec.get("missing"))
+        dash_key, data = dashboard_compiled(dash)
+        result = Compiled(dash_key, data, None, dash, {"fallback": str(error)})
         _remember(key_, result)
         return result
     result = _from_cache(key_, theme_spec)
     if result is None:
-        os.makedirs(cache_dir(), exist_ok=True)
-        out = os.path.join(cache_dir(), key_)
-        stats = dict(stats)
-        media = dict(stats.get("media") or {})
-        art = media.pop("art_image", None)
-        stats["media"] = media
-        hints_path = os.path.join(cache_dir(), "spectrum-hints.json")
-        base_key = _song_free_key(theme_spec)
+        dash = dashboard_spec(settings, stats, theme_spec.get("missing"))
+        dash_key, data = dashboard_compiled(dash)
+        return Compiled(dash_key, data, None, dash, {"fallback": "capture wrote nothing"})
+    if result.report.get("spectrum") is not None:
+        hints[base_key] = result.report["spectrum"]      # the next song: one capture, not two
         try:
-            with open(hints_path, encoding="utf-8") as handle:
-                hints = json.load(handle)
-        except (OSError, ValueError):
-            hints = {}
-        request = {"theme": theme_spec["theme"], "settings": _jsonable(settings), "stats": _jsonable(stats),
-                   "hour": theme_spec.get("hour"), "rotation": theme_spec.get("rotation", 0), "out": out,
-                   "astronomy": theme_spec.get("astronomy"), "date": theme_spec.get("date"),
-                   "scene": theme_spec.get("scene"), "spectrum": hints.get(base_key),
-                   "missing": theme_spec.get("missing")}
-        if art is not None and settings.get("sm_bmp_track_refresh"):
-            buffer = io.BytesIO()
-            art.convert("RGB").save(buffer, "PNG")
-            request["art_png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
-        worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
-        started = time.monotonic()
-        try:
-            # The result comes back through the disk cache. stderr goes to a file read at
-            # the end (a pipe read only after exit would fill up and stall the worker);
-            # nothing is left open and a killed worker is reaped.
-            with tempfile.TemporaryFile("w+", encoding="utf-8") as errors, \
-                    subprocess.Popen([sys.executable, "-I", worker], stdin=subprocess.PIPE,
-                                     stdout=subprocess.DEVNULL, stderr=errors, text=True) as proc:
-                try:
-                    proc.stdin.write(json.dumps(request))
-                    proc.stdin.close()
-                    while proc.poll() is None:
-                        if progress is not None and progress():
-                            raise TimeoutError("capture stopped")
-                        if time.monotonic() - started > CAPTURE_TIMEOUT:
-                            raise TimeoutError("capture took too long")
-                        time.sleep(0.2)
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-                        proc.wait()
-                errors.seek(0)
-                error = errors.read()
-            if proc.returncode != 0:
-                raise RuntimeError(error.strip().splitlines()[-1] if error.strip() else f"exit {proc.returncode}")
-        except (OSError, RuntimeError, TimeoutError) as error:
-            log.warning("SmartMonitor: theme %s could not be adapted (%s); showing the built-in dashboard",
-                        theme_spec["theme"], error)
-            dash = dashboard_spec(settings, stats, theme_spec.get("missing"))
-            dash_key, data = dashboard_compiled(dash)
-            result = Compiled(dash_key, data, None, dash, {"fallback": str(error)})
-            _remember(key_, result)
-            return result
-        result = _from_cache(key_, theme_spec)
-        if result is None:
-            dash = dashboard_spec(settings, stats, theme_spec.get("missing"))
-            dash_key, data = dashboard_compiled(dash)
-            return Compiled(dash_key, data, None, dash, {"fallback": "capture wrote nothing"})
-        if result.report.get("spectrum") is not None:
-            hints[base_key] = result.report["spectrum"]      # the next song: one capture, not two
-            try:
-                with open(hints_path + ".tmp", "w", encoding="utf-8") as handle:
-                    json.dump(dict(list(hints.items())[-20:]), handle)
-                os.replace(hints_path + ".tmp", hints_path)
-            except OSError:
-                pass
-        log.info("SmartMonitor: theme %s adapted in %.1f s (%d values, %d bars, %d frames, %d bytes)",
-                 theme_spec["theme"], time.monotonic() - started, result.report.get("numbers", 0),
-                 result.report.get("bars", 0), result.report.get("frames", 1), len(result.data))
-        _prune_cache()
+            with open(hints_path + ".tmp", "w", encoding="utf-8") as handle:
+                json.dump(dict(list(hints.items())[-20:]), handle)
+            os.replace(hints_path + ".tmp", hints_path)
+        except OSError:
+            pass
+    log.info("SmartMonitor: theme %s adapted in %.1f s (%d values, %d bars, %d frames, %d bytes)",
+             theme_spec["theme"], time.monotonic() - started, result.report.get("numbers", 0),
+             result.report.get("bars", 0), result.report.get("frames", 1), len(result.data))
+    _prune_cache()
     _remember(key_, result)
     return result
 
