@@ -7,13 +7,14 @@
 
 #define APP_CREATOR     'ZMon'
 #define PREF_ID         1
-#define PREF_VERSION    2
+#define PREF_VERSION    3
 
 #define RX_BUF_SIZE     256
 #define LINE_BUF_SIZE   256
 #define HIST_LEN        48
 #define NUM_THEMES      4
 #define NUM_SCREENS     3
+#define STALE_SECONDS   10
 
 typedef struct {
     UInt8 r, g, b;
@@ -81,8 +82,6 @@ typedef struct {
 } TelemetryData;
 
 typedef struct {
-    Boolean hasAddr;
-    BtLibDeviceAddressType addr;
     UInt8 themeIdx;
     UInt8 screenIdx;
 } AppPrefs;
@@ -90,6 +89,9 @@ typedef struct {
 static UInt16 gPortId = 0;
 static Boolean gConnected = false;
 static Boolean gListening = false;
+static Boolean gClient = false;         /* the Palm opened the link, not the computer */
+static Boolean gFormActive = true;
+static UInt32 gLastLine = 0;            /* ticks of the last valid line */
 static Boolean gHiRes = false;
 static Char gStatusMsg[48] = "Listening BT SPP...";
 static Char gLineBuf[LINE_BUF_SIZE];
@@ -143,18 +145,18 @@ static void InitDefaultData(void) {
     MemSet(gHistCpu, sizeof(gHistCpu), 0);
     MemSet(gHistGpu, sizeof(gHistGpu), 0);
     MemSet(gHistNet, sizeof(gHistNet), 0);
-    StrCopy(gData.cpuPct, "0");
+    StrCopy(gData.cpuPct, "--");
     StrCopy(gData.cpuTemp, "--");
-    StrCopy(gData.cpuMhz, "0");
-    StrCopy(gData.gpuPct, "0");
+    StrCopy(gData.cpuMhz, "--");
+    StrCopy(gData.gpuPct, "--");
     StrCopy(gData.gpuTemp, "--");
-    StrCopy(gData.ramPct, "0");
-    StrCopy(gData.ramUsed, "0.0");
-    StrCopy(gData.ramTotal, "0.0");
-    StrCopy(gData.diskPct, "0");
-    StrCopy(gData.netRx, "0.0");
-    StrCopy(gData.netTx, "0.0");
-    StrCopy(gData.host, "linux");
+    StrCopy(gData.ramPct, "--");
+    StrCopy(gData.ramUsed, "--");
+    StrCopy(gData.ramTotal, "--");
+    StrCopy(gData.diskPct, "--");
+    StrCopy(gData.netRx, "--");
+    StrCopy(gData.netTx, "--");
+    StrCopy(gData.host, "-");
     StrCopy(gData.media, "-");
 }
 
@@ -263,6 +265,26 @@ static void DrawText(Coord x, Coord y, const Char *txt, FontID font, RGB c) {
     WinDrawChars(txt, StrLen(txt), x, y);
 }
 
+/* Cuts what does not fit in maxW and ends it with "...". */
+static void DrawTextFit(Coord x, Coord y, Coord maxW, const Char *txt, FontID font, RGB c) {
+    Coord w = maxW;
+    Int16 len = StrLen(txt);
+    Boolean fits = true;
+
+    FntSetFont(font);
+    FntCharsInWidth(txt, &w, &len, &fits);
+    if (fits) {
+        DrawText(x, y, txt, font, c);
+        return;
+    }
+    w = maxW - FntCharsWidth("...", 3);
+    len = StrLen(txt);
+    FntCharsInWidth(txt, &w, &len, &fits);
+    SetTextRGB(c);
+    WinDrawChars(txt, len, x, y);
+    WinDrawChars("...", 3, x + w, y);
+}
+
 static void DrawSparkline(Coord x, Coord y, Coord w, Coord h, const UInt8 *arr, RGB c, RGB track) {
     UInt16 i;
     Coord bw = w / HIST_LEN;
@@ -286,6 +308,8 @@ static void RedrawDashboard(void) {
     Char buf[64];
     const Theme *t = &gThemes[gPrefs.themeIdx % NUM_THEMES];
 
+    if (!gFormActive) return;           /* a menu or a dialog is over the form */
+
     WinPushDrawState();
     if (gHiRes) WinSetCoordinateSystem(kCoordinatesDouble);
 
@@ -300,17 +324,17 @@ static void RedrawDashboard(void) {
     if (gPrefs.screenIdx == 0) StrCopy(buf, gData.host);
     else if (gPrefs.screenIdx == 1) StrCopy(buf, "[2/3] HIST");
     else StrCopy(buf, "[3/3] MEDIA");
-    DrawText(94, 9, buf, stdFont, t->muted);
+    DrawTextFit(94, 9, 116, buf, stdFont, t->muted);
 
-    if (gConnected) {
+    if (gConnected && gData.valid) {
         FillRect(216, 9, 96, 16, t->badge);
         SetRGB(t->badge, false);
         DrawText(224, 10, "BT ONLINE", boldFont, t->badgeText);
-    } else if (gListening) {
+    } else if (gConnected || gListening) {
         RGB waitC = {245, 158, 11};
         FillRect(216, 9, 96, 16, waitC);
         SetRGB(waitC, false);
-        DrawText(232, 10, "WAIT PC", boldFont, t->badgeText);
+        DrawText(232, 10, gConnected ? "NO DATA" : "WAIT PC", boldFont, t->badgeText);
     } else {
         FillRect(216, 9, 96, 16, t->muted);
         SetRGB(t->muted, false);
@@ -361,10 +385,10 @@ static void RedrawDashboard(void) {
         StrCopy(buf, "NET  RX "); StrCat(buf, gData.netRx);
         StrCat(buf, " Mbps   TX "); StrCat(buf, gData.netTx); StrCat(buf, " Mbps");
         DrawText(18, 258, buf, stdFont, t->net);
-        if (gConnected) {
+        if (gConnected && gData.valid) {
             StrCopy(buf, "Media: ");
             StrNCat(buf, gData.media, sizeof(buf) - 1);
-            DrawText(18, 280, buf, stdFont, t->text);
+            DrawTextFit(18, 280, 284, buf, stdFont, t->text);
         } else {
             DrawText(18, 280, gStatusMsg, stdFont, t->disk);
         }
@@ -374,7 +398,7 @@ static void RedrawDashboard(void) {
         SetRGB(t->card, false);
         StrPrintF(buf, "CPU %s%%", gData.cpuPct);
         DrawText(18, 48, buf, boldFont, t->cpu);
-        StrPrintF(buf, "Pico: %d%%", (Int16)MaxHist(gHistCpu));
+        StrPrintF(buf, "Peak: %d%%", (Int16)MaxHist(gHistCpu));
         DrawText(220, 48, buf, stdFont, t->muted);
         DrawSparkline(18, 68, 284, 48, gHistCpu, t->cpu, t->track);
 
@@ -382,7 +406,7 @@ static void RedrawDashboard(void) {
         SetRGB(t->card, false);
         StrPrintF(buf, "GPU %s%%", gData.gpuPct);
         DrawText(18, 140, buf, boldFont, t->gpu);
-        StrPrintF(buf, "Pico: %d%%", (Int16)MaxHist(gHistGpu));
+        StrPrintF(buf, "Peak: %d%%", (Int16)MaxHist(gHistGpu));
         DrawText(220, 140, buf, stdFont, t->muted);
         DrawSparkline(18, 160, 284, 48, gHistGpu, t->gpu, t->track);
 
@@ -395,10 +419,8 @@ static void RedrawDashboard(void) {
         /* Screen 3: Media Touch Control */
         DrawCard(8, 42, 304, 110, t->card);
         SetRGB(t->card, false);
-        DrawText(18, 52, "TOCANDO AGORA (MPRIS)", stdFont, t->muted);
-        StrNCopy(buf, gData.media, 40);
-        buf[40] = '\0';
-        DrawText(18, 86, buf, boldFont, t->text);
+        DrawText(18, 52, "NOW PLAYING (MPRIS)", stdFont, t->muted);
+        DrawTextFit(18, 86, 284, gData.media, boldFont, t->text);
 
         DrawButton(16, 168, 88, 56, "|<", t->card, t->text);
         DrawButton(116, 168, 88, 56, ">||", t->cpu, t->badgeText);
@@ -426,7 +448,9 @@ static void DisconnectBT(void) {
     }
     gConnected = false;
     gListening = false;
+    gClient = false;
     gLinePos = 0;
+    InitDefaultData();
     StrCopy(gStatusMsg, "Disconnected. Tap to listen.");
     RedrawDashboard();
 }
@@ -443,6 +467,8 @@ static Boolean ListenBT(void) {
     }
     gConnected = false;
     gListening = false;
+    gClient = false;
+    InitDefaultData();
 
     MemSet(&sppUuid, sizeof(sppUuid), 0);
     sppUuid.size = btLibUuidSize16;
@@ -474,7 +500,8 @@ static Boolean ListenBT(void) {
     return true;
 }
 
-static Boolean ConnectBT(Boolean forcePicker) {
+/* The system asks which computer: the client role is opened without an address. */
+static Boolean ConnectBT(void) {
     Err err;
     SrmOpenConfigType config;
     BtVdOpenParams btParams;
@@ -496,10 +523,6 @@ static Boolean ConnectBT(Boolean forcePicker) {
     btParams.u.client.u.uuidList.tab = &sppUuid;
     btParams.u.client.u.uuidList.len = 1;
 
-    if (!forcePicker && gPrefs.hasAddr) {
-        btParams.u.client.remoteDevAddr = gPrefs.addr;
-    }
-
     MemSet(&config, sizeof(config), 0);
     config.function = 0;
     config.drvrDataP = (MemPtr)&btParams;
@@ -515,10 +538,23 @@ static Boolean ConnectBT(Boolean forcePicker) {
     }
 
     gConnected = true;
+    gClient = true;
     gLinePos = 0;
     StrCopy(gStatusMsg, "Connected! Waiting data...");
     RedrawDashboard();
     return true;
+}
+
+/* A bridge the Palm called is listening too, so listening here would wait for nobody. */
+static void LinkLost(void) {
+    if (!gClient) {
+        ListenBT();
+        return;
+    }
+    DisconnectBT();
+    gClient = true;
+    StrCopy(gStatusMsg, "Connection lost. Tap to connect.");
+    RedrawDashboard();
 }
 
 static void PollSerialData(void) {
@@ -530,10 +566,16 @@ static void PollSerialData(void) {
 
     if (!gPortId) return;
 
+    if (gData.valid && TimGetTicks() - gLastLine > (UInt32)STALE_SECONDS * SysTicksPerSecond()) {
+        InitDefaultData();
+        StrCopy(gStatusMsg, "No data from the PC.");
+        RedrawDashboard();
+    }
+
     err = SrmReceiveCheck(gPortId, &avail);
     if (err != errNone && err != serErrLineErr) {
         if (gListening && !gConnected) return;
-        ListenBT();
+        LinkLost();
         return;
     }
     if (avail == 0) return;
@@ -542,7 +584,7 @@ static void PollSerialData(void) {
     got = SrmReceive(gPortId, rx, avail, 0, &err);
     if (err != errNone && err != serErrTimeOut && err != serErrLineErr) {
         if (gListening && !gConnected) return;
-        ListenBT();
+        LinkLost();
         return;
     }
 
@@ -554,6 +596,7 @@ static void PollSerialData(void) {
             if (ParseTelemetryLine(gLineBuf)) {
                 gConnected = true;
                 gListening = false;
+                gLastLine = TimGetTicks();
                 updated = true;
             }
             gLinePos = 0;
@@ -621,7 +664,8 @@ static Boolean MainFormHandleEvent(EventPtr eventP) {
                     handled = true;
                 }
             } else if (!gConnected && !gListening) {
-                ListenBT();
+                if (gClient) ConnectBT();
+                else ListenBT();
                 handled = true;
             }
             break;
@@ -631,11 +675,9 @@ static Boolean MainFormHandleEvent(EventPtr eventP) {
                 case MenuListen:
                     ListenBT(); handled = true; break;
                 case MenuConnect:
-                    ConnectBT(false); handled = true; break;
+                    ConnectBT(); handled = true; break;
                 case MenuDisconnect:
                     DisconnectBT(); handled = true; break;
-                case MenuPick:
-                    ConnectBT(true); handled = true; break;
                 case MenuNextTheme:
                     gPrefs.themeIdx = (gPrefs.themeIdx + 1) % NUM_THEMES;
                     RedrawDashboard(); handled = true; break;
@@ -676,6 +718,14 @@ static void AppEventLoop(void) {
 
     do {
         EvtGetEvent(&event, (gConnected || gListening) ? waitTicks : evtWaitForever);
+        if (event.eType == winExitEvent &&
+            event.data.winExit.exitWindow == (WinHandle)FrmGetFormPtr(MainForm)) {
+            gFormActive = false;
+        } else if (event.eType == winEnterEvent &&
+                   event.data.winEnter.enterWindow == (WinHandle)FrmGetFormPtr(MainForm)) {
+            gFormActive = true;
+            RedrawDashboard();
+        }
         if (!SysHandleEvent(&event)) {
             if (!MenuHandleEvent(0, &event, &error)) {
                 if (!AppHandleEvent(&event)) {
@@ -684,8 +734,8 @@ static void AppEventLoop(void) {
             }
         }
         if (gConnected || gListening) {
-            EvtResetAutoOffTimer();
             PollSerialData();
+            if (gData.valid) EvtResetAutoOffTimer();
         }
     } while (event.eType != appStopEvent);
 }
@@ -696,7 +746,9 @@ static Err AppStart(void) {
 
     InitDefaultData();
     MemSet(&gPrefs, sizeof(gPrefs), 0);
-    PrefGetAppPreferences(APP_CREATOR, PREF_ID, &gPrefs, &prefSize, true);
+    if (PrefGetAppPreferences(APP_CREATOR, PREF_ID, &gPrefs, &prefSize, true) != PREF_VERSION) {
+        MemSet(&gPrefs, sizeof(gPrefs), 0);
+    }
 
     if (WinScreenGetAttribute(winScreenDensity, &density) == errNone &&
         density >= kDensityDouble) {

@@ -41,11 +41,12 @@ da revisão do CodeRabbit no PR #20; os três procediam e foram corrigidos.
 
 - **Código C e `ZireMon.prc`**: o `.prc` versionado foi gerado a partir do
   `ziremon.c` do último commit do PR (6296 → 10121 bytes no mesmo commit que
-  trouxe os temas). Sem o prc-tools aqui, mudar o C deixaria binário e fonte fora
-  de sincronia, então o protocolo foi mantido e o lado do PC se adaptou a ele.
+  trouxe os temas). O protocolo foi mantido e o lado do PC se adaptou a ele. O
+  `ziremon.c` está à frente desse binário: não segura a tela acesa na espera, apaga
+  números parados, não desenha por cima do menu e reconecta com um toque. O `.prc`
+  precisa ser refeito com o prc-tools (`make -C palm`) para trazer isso.
 - Observações para uma próxima versão do app (nenhuma afeta o uso hoje):
-  `PrefGetAppPreferences` não confere a versão devolvida (preferências de uma
-  versão antiga com outro layout seriam lidas como estão); `ParseIntSimple` em
+  `ParseIntSimple` em
   `Int16` estoura acima de 32767 (só a rede em Mbps chegaria perto, e o valor é
   limitado na barra); `AppStop` redesenha a tela ao desconectar, já saindo.
 

@@ -131,6 +131,12 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   impossível é recusado na hora.
 - **Publicação:** `tools/release.sh` só publica sem argumentos, e o app Android só sai
   assinado com a chave oficial.
+- **App ZireMon (Palm), para quem recompila:** deixa a tela apagar enquanto espera o
+  computador, apaga os números quando os dados param, não desenha por cima do menu e
+  reconecta com um toque; "Pick Device" sai do menu, igual a "Connect BT".
+- **App FOSTON 1.2.2 (Windows CE), para quem recompila:** depois de um silêncio volta
+  com a imagem inteira, só segura o aparelho aceso com o computador ligado no cabo e
+  usa o brilho máximo certo.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

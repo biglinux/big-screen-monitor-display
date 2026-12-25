@@ -28,7 +28,9 @@ O `ZireMon.prc` já vem compilado. A partir de `device-clients/palmos`:
 ```bash
 python3 pc/send_prc.py palm/ZireMon.prc           # ou: --mac AA:BB:CC:DD:EE:FF
 ```
-(equivale a `make -C palm send`, que também não recompila). Aceite o
+(equivale a `make -C palm send`, que também não recompila). O `.prc` versionado é
+anterior ao `ziremon.c`: a tela que apaga na espera, os números que somem sem dados e
+o toque que reconecta só valem depois de recompilar. Aceite o
 recebimento na tela do Palm. Para recompilar (`make -C palm`) é preciso o
 prc-tools com o SDK 5r4; informe o local com `make -C palm TOOLCHAIN=/caminho`.
 
@@ -45,7 +47,10 @@ Outras opções: `--interval 2` (segundos entre envios), `--gpu 1` (qual GPU
 mostrar; o padrão é a de mais VRAM, a dedicada).
 
 ## No Palm
-- Ao abrir, o ZireMon fica escutando ("WAIT PC") até a bridge conectar.
+- Ao abrir, o ZireMon fica escutando ("WAIT PC") até a bridge conectar. Enquanto
+  espera, o Palm apaga a tela no tempo configurado nele; recebendo dados, fica aceso.
+- Sem dados por 10 s, os números viram `--` e o selo mostra "NO DATA".
+- No modo `--target listen`, se a conexão cair, toque na tela para conectar de novo.
 - Toque no nome **ZireMon** (canto superior esquerdo) para trocar o tema:
   Slate, Matrix, Classic e Cyber.
 - Toque no restante do cabeçalho, ou use o direcional esquerda/direita, para
@@ -61,5 +66,5 @@ M|cpu%|cpuT|MHz|gpu%|gpuT|ram%|ramUsadaG|ramTotalG|disco%|rxMbps|txMbps|host|mí
 
 O Palm responde com `CMD|PLAY_PAUSE`, `CMD|NEXT`, `CMD|PREV`, `CMD|VOL_UP` ou
 `CMD|VOL_DOWN` (um por linha); qualquer outra coisa é ignorada. Os testes em
-`tests/test_palmos.py` compilam o parser C do Palm no host e conferem que ele
-aceita todo pacote da bridge.
+`tests/test_palmos.py` compilam o `ziremon.c` no host, sobre um substituto das APIs
+do Palm OS, e conferem que ele aceita todo pacote da bridge e reage à queda dela.
