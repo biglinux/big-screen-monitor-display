@@ -8,19 +8,19 @@ Geometry is stored normalised (0..1) against a reference resolution
 panel, keeping circles round and text readable.
 """
 
-import copy
 import re
+import reprlib
 
 from ..i18n import N_
 
 VERSION = 1
 MAX_WIDGETS = 64
-COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-WIDGET_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-WALLPAPER_ID = re.compile(r"^[0-9a-f]{32}$")
+COLOR = re.compile(r"^#[0-9a-fA-F]{6}\Z")
+WIDGET_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
+WALLPAPER_ID = re.compile(r"^[0-9a-f]{32}\Z")
 ANCHORS = ("auto", "tl", "tc", "tr", "ml", "c", "mr", "bl", "bc", "br")
 TEXT_STYLES = ("normal", "mono", "digital", "pixel")
-FONT_FAMILY = re.compile(r"^[A-Za-z0-9 ._+-]{1,64}$")
+FONT_FAMILY = re.compile(r"^[A-Za-z0-9 ._+-]{1,64}\Z")
 BUILTIN_WALLPAPERS = ("cyberpunk", "neon_grid", "minimal", "matrix", "retro", "dark", "glass", "industrial")
 FITS = ("cover", "contain", "stretch", "center", "tile", "original")
 
@@ -230,7 +230,7 @@ def _section(data, schema, prefix, problems):
         if key in schema:
             result[key], ok = _coerce(schema[key], value)
             if not ok:
-                problems.append(f"{prefix}.{key}={value!r} invalid, using {result[key]!r}")
+                problems.append(f"{prefix}.{key}={reprlib.repr(value)} invalid, using {result[key]!r}")
     return result
 
 
@@ -255,13 +255,13 @@ def new_widget(widget_type, widget_id, x=0.1, y=0.1, ref=(800, 480), **overrides
 
 
 def validate_widget(data, problems, prefix="widget"):
-    if not isinstance(data, dict) or data.get("type") not in WIDGET_TYPES:
-        problems.append(f"{prefix}: unknown widget type {data.get('type') if isinstance(data, dict) else data!r}")
+    widget_type = data.get("type") if isinstance(data, dict) else None
+    if not isinstance(widget_type, str) or widget_type not in WIDGET_TYPES:
+        problems.append(f"{prefix}: unknown widget type {reprlib.repr(widget_type)}")
         return None
-    widget_type = data["type"]
     widget_id = data.get("id")
     if not isinstance(widget_id, str) or not WIDGET_ID.match(widget_id):
-        problems.append(f"{prefix}: invalid id {widget_id!r}")
+        problems.append(f"{prefix}: invalid id {reprlib.repr(widget_id)}")
         return None
     clean = _section(data, COMMON, f"{prefix}.{widget_id}", problems)
     styles = WIDGET_TYPES[widget_type][1]
@@ -302,8 +302,8 @@ def _ref(value, default):
 
 
 def migrate(data):
-    """Bring older Kojiro configurations to the current version (in place copy)."""
-    data = copy.deepcopy(data) if isinstance(data, dict) else {}
+    """A copy of an older Kojiro configuration in the current version."""
+    data = dict(data) if isinstance(data, dict) else {}
     version = data.get("version", VERSION)
     if not isinstance(version, int) or version > VERSION:
         version = VERSION

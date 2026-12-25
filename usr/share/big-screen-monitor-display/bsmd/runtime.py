@@ -17,13 +17,14 @@ restarts the process (WatchdogSec=).
 
 import collections
 import copy
-import json
 import logging
 import os
 import queue
+import select
 import signal
 import threading
 import time
+import weakref
 from datetime import datetime
 
 from PIL import Image, ImageDraw
@@ -366,7 +367,8 @@ class DisplaySession:
     def _render_size(self, settings):
         if not self.device_info:
             return None
-        native = self.driver.native_size if self.driver else (self.device_info.width, self.device_info.height)
+        driver = self.driver            # the transport thread may close it meanwhile
+        native = driver.native_size if driver else (self.device_info.width, self.device_info.height)
         return frames.render_size(native, self._orientation(settings))
 
     def _model_name(self):
@@ -413,6 +415,9 @@ class DisplaySession:
     def dead_threads(self):
         return [t.name for t in self._threads if not t.is_alive()]
 
+    def ended(self):
+        return len(self.dead_threads()) == len(self._threads)
+
     def _guarded(self, name, target):
         def runner():
             try:
@@ -429,12 +434,15 @@ class DisplaySession:
     def stalled_reasons(self):
         runtime = self.runtime
         reasons = []
+        dead = self.dead_threads()
+        stopping = self.stop_event.is_set()
         for name, beat in self.hb.items():
+            if stopping and f"{name}:{self.id}" in dead:
+                continue                    # it ended, as asked
             reason = beat.stalled(runtime.PROGRESS_TIMEOUT[name], runtime.OP_TIMEOUT[name])
             if reason:
                 reasons.append(f"[{self.id}] {reason}")
-        dead = self.dead_threads()
-        if dead and not self.stop_event.is_set():
+        if dead and not stopping:
             reasons.append(f"threads not running: {', '.join(dead)}")
         return reasons
 
@@ -455,9 +463,10 @@ class DisplaySession:
 
     def _content_fps(self):
         """Highest rate at which the panel content can change."""
-        if self._is_telemetry():
+        driver = self.driver            # the transport thread may close it meanwhile
+        if driver is not None and getattr(driver.capabilities, "output", "raster") == TELEMETRY:
             try:
-                return 1.0 / max(self.driver.min_interval, float(self.settings().get("dc_interval", "1")))
+                return 1.0 / max(driver.min_interval, float(self.settings().get("dc_interval", "1")))
             except (TypeError, ValueError):
                 return 1.0
         theme = self.theme
@@ -633,6 +642,8 @@ class DisplaySession:
             if self.driver.capabilities.sensors and now - self.last_sensors > 5.0:
                 self.last_sensors = now
                 self._read_sensors()
+                if self.driver is None:
+                    continue                # the read failed and recovery closed it
             image = frames.to_native(frame, self.driver.native_size, self._orientation(self.settings()))
             self._io("present", lambda: self.driver.present(image))  # noqa: B023 - _io calls it at once
         self._close_display()
@@ -1065,7 +1076,8 @@ class Runtime:
     FULL_REFRESH_EVERY = 300.0     # heal panel-side corruption the diff cannot see
     IDLE_PROBE_AFTER = 15.0        # liveness check when a static theme sends nothing
     ABSENT_POLL = 2.0
-    DISCOVERY_EVERY = 2.0          # sysfs scan for hot-plugged panels
+    DISCOVERY_EVERY = 2.0          # sysfs scan for hot-plugged panels, where udev does not announce them
+    DISCOVERY_FALLBACK = 10.0      # and where it does
     SESSION_LINGER = 45.0          # forget a session whose device has been gone this long
     MAX_FAILED_ATTEMPTS = 8
     CONNECT_LOG_EVERY = 600.0      # the same open failure again: one summary per 10 min
@@ -1101,6 +1113,7 @@ class Runtime:
         self.backoff = health.Backoff(base=1.0, cap=30.0)
         self.collector = telemetry.Collector(self.hb["telemetry"])
         self.sessions = {}              # display id -> DisplaySession (insertion order = primary first)
+        self._leaving = []              # removed sessions whose threads still run
         self.candidates = {}            # display id -> discovery.Candidate (latest scan)
         self.pending = []               # candidates that need a manual family choice
         self.last_seen = {}
@@ -1121,7 +1134,11 @@ class Runtime:
         elif android is not None and android.on_link is None:
             android.on_link = self._android_link_ready
         self.android = android
-        self._android_wake = threading.Event()
+        # Writing to an eventfd takes no lock, so a signal handler may do it.
+        self._wake_fd = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+        weakref.finalize(self, os.close, self._wake_fd)
+        self._signals = collections.deque()
+        self._udev = None               # socket of udev's announcements, once running
 
     # ------------------------------------------------------------ compatibility
     @property
@@ -1261,6 +1278,7 @@ class Runtime:
                 if wanted is not None:
                     needs.append(wanted)
         collector = self.collector
+        collector.active = bool(self.sessions)
         collector.want_processes = bool(ids & {"standard", "gkrellm", "old_computer"}) or any(
             n["processes"] for n in needs)
         collector.want_sensors = "gkrellm" in ids or any(n["sensors"] for n in needs)
@@ -1274,14 +1292,55 @@ class Runtime:
 
     # ------------------------------------------------------------ lifecycle
     def install_signal_handlers(self):
-        signal.signal(signal.SIGTERM, lambda *_: self.stop())
-        signal.signal(signal.SIGINT, lambda *_: self.stop())
-        signal.signal(signal.SIGUSR1, lambda *_: self.request("recover", "SIGUSR1 (user request)"))
-        signal.signal(signal.SIGHUP, lambda *_: self.request("reload"))
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGHUP):
+            signal.signal(signum, self._on_signal)
+
+    def _on_signal(self, signum, _frame):
+        # The interrupted code may hold any of the locks the work needs: the supervisor does it.
+        self._signals.append(signum)
+        self._wake()
+
+    def _handle_signals(self):
+        while self._signals:
+            signum = self._signals.popleft()
+            if signum == signal.SIGHUP:
+                self.request("reload")
+            elif signum == signal.SIGUSR1:
+                self.request("recover", "SIGUSR1 (user request)")
+            else:
+                self.stop()
+
+    def _wake(self):
+        """End the supervisor's pause now (from any thread or a signal handler)."""
+        os.eventfd_write(self._wake_fd, 1)
+
+    def _pause(self):
+        """Wait for the next supervision, a wake-up or a USB device coming or going."""
+        deadline = time.monotonic() + self.SUPERVISE_EVERY
+        sources = [self._wake_fd] if self._udev is None else [self._wake_fd, self._udev]
+        while True:
+            ready = select.select(sources, [], [], max(0.0, deadline - time.monotonic()))[0]
+            if self._wake_fd in ready:
+                os.eventfd_read(self._wake_fd)
+                return
+            if not ready:
+                return
+            try:
+                if not discovery.usb_changed(self._udev):
+                    continue
+                # One plug is a burst of events (device, interfaces, ports): scan after it.
+                self.stop_event.wait(0.2)
+                discovery.usb_changed(self._udev)
+            except OSError as error:
+                log.warning("udev announcements ended (%s): scanning every %.0f s", error, self.DISCOVERY_EVERY)
+                self._udev.close()
+                self._udev = None
+            self._last_discovery = -1e9
+            return
 
     def stop(self):
         self.stop_event.set()
-        self._android_wake.set()
+        self._wake()
         for session in list(self.sessions.values()):
             session.stop()
 
@@ -1296,6 +1355,8 @@ class Runtime:
                 self._add_session("simulated" if index == 0 else f"simulated-{index}", SimulatedSource(panel))
 
     def _add_session(self, display_id, source):
+        if any(session.id == display_id for session in self._leaving):
+            return None                 # its old thread still holds the device: next scan
         session = DisplaySession(self, display_id, source)
         self.sessions[display_id] = session
         session.start()
@@ -1308,12 +1369,15 @@ class Runtime:
             return
         self._removed_recoveries += session.recoveries
         session.stop()
+        self._leaving.append(session)
         self.incidents.record("display_removed", health.SEVERITY_INFO, reason, display=display_id)
         self.wake_collector_needs()
 
     def run(self):
         """Blocking supervisor loop. Returns the process exit code."""
         self.start_threads()
+        if self.simulate is None and self.scan is discovery.scan_usb:
+            self._udev = discovery.udev_events()
         if self.notifier:
             self.notifier.ready(self._status_text())
         last_status = -1e9
@@ -1323,15 +1387,18 @@ class Runtime:
             if now - last_status >= self.STATUS_EVERY:
                 last_status = now
                 self.write_status()
-            self._android_wake.wait(self.SUPERVISE_EVERY)
-            if self.stop_event.is_set():
-                break
+            self._handle_signals()
+            if not self.stop_event.is_set():
+                self._pause()
+            self._handle_signals()
         self._shutdown()
         return self.exit_code
 
     def _shutdown(self):
         if self.notifier:
             self.notifier.stopping()
+        if self._udev is not None:
+            self._udev.close()
         self.collector.stop()
         if self.android is not None:
             self.android.stop()
@@ -1356,8 +1423,9 @@ class Runtime:
         assigned = {display_id for display_id, entry in (self._settings().get("displays") or {}).items()
                     if entry.get("profile", "auto") != "auto"}
         found = discovery.discover(devices, assigned)
-        self.candidates = {candidate.id: candidate for candidate in found}
         now = self.clock()
+        self.last_seen.update(dict.fromkeys(self.candidates, now))      # there until this scan
+        self.candidates = {candidate.id: candidate for candidate in found}
         settings = self._settings()
         pending = []
         for candidate in found:
@@ -1390,7 +1458,7 @@ class Runtime:
     # ------------------------------------------------------------ android
     def _android_link_ready(self, _device_id):
         """A phone finished its handshake (hub thread): add its session soon."""
-        self._android_wake.set()
+        self._wake()
 
     def _supervise_android(self):
         hub = self.android
@@ -1414,7 +1482,6 @@ class Runtime:
         aoa = getattr(hub, "aoa", None)
         if aoa is not None:
             aoa.step(settings)
-        self._android_wake.clear()
         now = self.clock()
         from .displays.android.protocol import display_id
         for device_id in hub.devices():
@@ -1440,7 +1507,12 @@ class Runtime:
         if changed:
             self._apply_settings(changed)
         now = self.clock()
-        if self.simulate is None and now - self._last_discovery >= self.DISCOVERY_EVERY:
+        leaving = [session for session in self._leaving if not session.ended()]
+        if len(leaving) != len(self._leaving):
+            self._last_discovery = -1e9     # its device may be back
+        self._leaving = leaving
+        every = self.DISCOVERY_EVERY if self._udev is None else self.DISCOVERY_FALLBACK
+        if self.simulate is None and now - self._last_discovery >= every:
             self._last_discovery = now
             try:
                 self.discover()
@@ -1460,7 +1532,7 @@ class Runtime:
         reason = beat.stalled(self.PROGRESS_TIMEOUT["telemetry"], self.OP_TIMEOUT["telemetry"])
         if reason:
             reasons.append(reason)
-        for session in list(self.sessions.values()):
+        for session in list(self.sessions.values()) + self._leaving:
             reasons += session.stalled_reasons()
         if not reasons:
             if self.stall_reported:
@@ -1505,16 +1577,17 @@ class Runtime:
     def _read_spool(self):
         """Per-display commands dropped by the GUI (through bsm-helper for the service)."""
         try:
-            names = sorted(os.listdir(self.spool_dir))[:MAX_SPOOL_FILES]
+            # A dot file is a command still being written: it gets its name when complete.
+            names = sorted(name for name in os.listdir(self.spool_dir) if not name.startswith("."))[:MAX_SPOOL_FILES]
         except OSError:
             return
         for name in names:
             path = os.path.join(self.spool_dir, name)
             try:
-                if name.startswith(".") or not name.endswith(".json") or os.path.getsize(path) > 4096:
+                if not name.endswith(".json") or os.path.getsize(path) > 4096:
                     raise ValueError("ignored")
                 with open(path, encoding="utf-8") as handle:
-                    command = json.load(handle)
+                    command = settings_mod.parse_json(handle.read())
             except (OSError, ValueError):
                 command = None
             try:
@@ -1522,7 +1595,11 @@ class Runtime:
             except OSError:
                 pass
             if isinstance(command, dict):
-                self._spool_command(command)
+                try:
+                    self._spool_command(command)
+                except Exception as error:  # noqa: BLE001 - one bad command must not end the supervisor
+                    log.exception("spool command failed")
+                    self.incidents.record("command_error", health.SEVERITY_WARNING, repr(error))
 
     def _spool_command(self, command):
         command = settings_mod.validate_command(command)

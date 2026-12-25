@@ -16,19 +16,21 @@ reconstruídos sobre a arquitetura do projeto (doc 22 explica por quê).
  serviço (systemd, DynamicUser)          bandejas (sessão do usuário, Qt)
  ───────────────────────────────         ─────────────────────────────────────
  udev/hotplug → drivers → painéis        traykit.base   instância única, host de bandeja,
- status.json (1 s) ───────────────────►                 poll barato (stat a cada 2 s),
+ status.json (2 s) ───────────────────►                 poll barato (stat a cada 2 s),
  settings.json ◄── bsm-helper (pkexec) ◄─ bsmd.control  gravação validada e serializada
                                          screentray/    telas: galeria, brilho, orientação
                                          deepcooltray/  coolers: dc_*, alarme, OpenRGB
 ```
 
 * **As bandejas nunca abrem um dispositivo.** Telas, estados e conexão/desconexão
-  vêm do `status.json` que o serviço reescreve a cada segundo; o serviço é quem
+  vêm do `status.json` que o serviço reescreve a cada 2 s; o serviço é quem
   acompanha o udev e reconecta. Assim não há disputa pela porta serial ou pelo
   hidraw e uma tela desconectada aparece em até 2 s, sem laço de erros.
 * **Gravação igual à da janela de configuração** (`bsmd/control.py`, usado pelos
   dois lados): validação de `bsmd.settings`, escrita atômica com `.bak`, sempre
-  por `pkexec bsm-helper apply-settings` fora do modo de desenvolvimento. Uma
+  por `pkexec bsm-helper apply-settings` fora do modo de desenvolvimento. Só o
+  que a pessoa mudou é enviado e juntado ao arquivo do momento, com trava, então
+  as duas bandejas e a janela não desfazem as escolhas umas das outras. Uma
   gravação por vez; mudanças feitas durante uma gravação entram na próxima (a mais
   nova sempre por último). Se falhar (autorização negada, `pkexec` ausente), a
   janela volta a mostrar o valor realmente salvo e explica o erro.

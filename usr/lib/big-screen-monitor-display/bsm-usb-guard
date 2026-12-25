@@ -32,6 +32,7 @@ import fcntl
 import glob
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -43,6 +44,8 @@ SYSTEMCTL = "/usr/bin/systemctl"
 RESTART_MARK = "/run/bsm-usb-guard.restart"
 PANELS = {("0483", "0065")}
 ACK, ACK_MORE = 0x06, 0x43
+SLEEP_LIMIT = 30.0        # seconds, below TimeoutSec= of the sleep unit
+ENDING_SIGNALS = (signal.SIGALRM, signal.SIGTERM)
 
 
 def log(message):
@@ -99,7 +102,8 @@ def acks(fd, timeout):
 
 
 def park(usb_path, protocol):
-    """Restart one panel and keep it unconfigured. True when parked."""
+    """Restart one panel and keep it unconfigured. True when parked. The bus accepts
+    new devices again whatever ends it."""
     base = os.path.join(SYSFS, usb_path)
     if read(os.path.join(base, "authorized")) == "0":
         return True
@@ -113,7 +117,27 @@ def park(usb_path, protocol):
         log(f"{usb_path}: cannot open {node}: {error}")
         return False
     hub = os.path.join(SYSFS, f"usb{read(os.path.join(base, 'busnum'))}", "authorized_default")
-    previous = None
+    previous = read(hub, None)
+    unblocked = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    try:
+        try:
+            return restart_unconfigured(fd, base, hub, usb_path, protocol)
+        finally:
+            signal.pthread_sigmask(signal.SIG_BLOCK, ENDING_SIGNALS)
+    finally:
+        # Never interrupted: both signals are blocked, or one arrived on the line above
+        # and end_once() turned the other off.
+        try:
+            if previous is not None and read(hub) != previous:
+                write(hub, previous)
+        except OSError as error:
+            log(f"could not restore {hub}: {error}")
+        os.close(fd)
+        signal.pthread_sigmask(signal.SIG_SETMASK, unblocked)
+
+
+def restart_unconfigured(fd, base, hub, usb_path, protocol):
+    """The restart itself. Leaves ``hub`` refusing new devices: ``park`` restores it."""
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -138,8 +162,7 @@ def park(usb_path, protocol):
         os.write(fd, protocol.report(bytes([protocol.EOT])))
         acks(fd, 1.5)
         address = read(os.path.join(base, "devnum"))
-        previous = read(hub, None) if os.path.exists(hub) else None
-        if previous is not None:
+        if os.path.exists(hub):
             write(hub, "0")
         for packet in protocol.metadata_block("", 0):
             try:
@@ -158,13 +181,6 @@ def park(usb_path, protocol):
     except OSError as error:
         log(f"{usb_path}: {error}")
         return False
-    finally:
-        os.close(fd)
-        if previous is not None:
-            try:
-                write(hub, previous)
-            except OSError as error:
-                log(f"could not restore {hub}: {error}")
 
 
 def unpark():
@@ -184,6 +200,29 @@ def park_all():
     return [park(usb_path, protocol) for usb_path in panels()]
 
 
+class OutOfTime(Exception):
+    """Not an OSError, so that no step of ``park`` takes it for a panel's failure."""
+
+
+def end_once(error):
+    """A signal handler that raises ``error`` and turns the ending signals off, so that
+    no second one interrupts what the first one makes ``park`` undo."""
+    def handler(*_):
+        for number in ENDING_SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
+        raise error
+    return handler
+
+
+def prepare_sleep():
+    if not any(read(os.path.join(SYSFS, p, "authorized")) == "1" for p in panels()):
+        return
+    if service_active():
+        write(RESTART_MARK, "1")
+        subprocess.run([SYSTEMCTL, "stop", SERVICE], timeout=30, check=False)
+    park_all()
+
+
 def service_active():
     return subprocess.run([SYSTEMCTL, "is-active", "--quiet", SERVICE], timeout=10, check=False).returncode == 0
 
@@ -200,12 +239,15 @@ def main(argv):
         park_all()
         return 0
     if verb == "sleep":
-        if not any(read(os.path.join(SYSFS, p, "authorized")) == "1" for p in panels()):
-            return 0
-        if service_active():
-            write(RESTART_MARK, "1")
-            subprocess.run([SYSTEMCTL, "stop", SERVICE], timeout=30, check=False)
-        park_all()
+        # Whatever goes wrong, the unit must start: only then does "wake" wait for the resume.
+        signal.signal(signal.SIGALRM, end_once(OutOfTime(f"not ready for sleep in {SLEEP_LIMIT:.0f} s")))
+        signal.setitimer(signal.ITIMER_REAL, SLEEP_LIMIT)
+        try:
+            prepare_sleep()
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        except Exception as error:  # noqa: BLE001 - reported, and the computer sleeps anyway
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            log(f"not everything was parked: {error}")
         return 0
     if verb == "wake":
         unpark()
@@ -218,4 +260,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # systemd ends a slow park with SIGTERM: leave through the finally that restores the bus.
+    signal.signal(signal.SIGTERM, end_once(SystemExit(1)))
     sys.exit(main(sys.argv[1:]))

@@ -64,16 +64,142 @@ def test_invalid_json_is_rejected(helper):
 
 
 def test_oversized_input_is_rejected(helper):
-    code, reply = helper(["apply-settings"], b" " * (helper.module.MAX_INPUT + 1))
+    code, reply = helper(["apply-settings"], b" " * (settings.MAX_FILE_SIZE + 1))
     assert code == 2 and "large" in reply["error"]
+
+
+@pytest.mark.parametrize("payload", [b"[" * 200_000, b"[]", b"null", b'{"changes": []}', b'{"changes": null}'])
+def test_apply_settings_rejects_other_shapes(helper, payload):
+    code, reply = helper(["apply-settings"], payload)
+    assert code == 2 and not reply["ok"] and not helper.target.exists()
+
+
+@pytest.mark.parametrize("changed", ['{"x": %s}', '{"kojiro": %s}', '{"displays": {"usb-1": {"name": %s}}}'])
+def test_deeply_nested_changes_are_rejected(helper, changed):
+    settings.save({"theme": "planet"}, str(helper.target))
+    before = helper.target.read_text()
+    code, reply = helper(["apply-settings"], ('{"changes": %s}' % changed % ("[" * 2000 + "]" * 2000)).encode())
+    assert code == 2 and "invalid JSON" in reply["error"]
+    assert helper.target.read_text() == before
+
+
+def test_apply_settings_merges_only_the_changes(helper):
+    """The rest of the payload is for a helper that does not know "changes"."""
+    settings.save({"theme": "planet", "brightness": 25, "displays": {"usb-1-2": {"name": "Desk", "theme": "kojiro"}}},
+                  str(helper.target))
+    payload = dict(settings.defaults(), changes={"std_scheme": "nord", "displays": {"usb-1-2": {"theme": None}}})
+    code, reply = helper(["apply-settings"], json.dumps(payload).encode())
+    written = settings.read_file(str(helper.target))[0]
+    assert code == 0 and reply["ok"]
+    assert (written["theme"], written["brightness"], written["std_scheme"]) == ("planet", 25, "nord")
+    assert written["displays"] == {"usb-1-2": {"name": "Desk"}}
+
+
+def test_apply_settings_replaces_only_a_damaged_file(helper):
+    settings.save({"theme": "planet", "brightness": 25}, str(helper.target))
+    payload = json.dumps(dict(settings.defaults(), std_scheme="nord", changes={"std_scheme": "nord"},
+                              over_damage=True)).encode()
+    assert helper(["apply-settings"], payload)[0] == 0
+    written = settings.read_file(str(helper.target))[0]
+    assert (written["theme"], written["brightness"], written["std_scheme"]) == ("planet", 25, "nord")
+    helper.target.write_text("{damaged")
+    assert helper(["apply-settings"], payload)[0] == 0
+    assert settings.read_file(str(helper.target))[0] == dict(settings.defaults(), std_scheme="nord")
+
+
+@pytest.mark.parametrize("extra", ['"x": ' + "[" * 1000 + "]" * 1000, '"x": "\\ud800"',
+                                   '"overlay_opacity": 1' + "0" * 400])
+def test_apply_settings_survives_odd_files_and_payloads(helper, extra):
+    helper.target.parent.mkdir()
+    text = '{"theme": "planet", ' + extra + "}"
+    helper.target.write_text(text)
+    assert helper(["apply-settings"], b'{"changes": {"brightness": 20}}')[0] == 0
+    assert settings.read_file(str(helper.target))[0]["theme"] == "planet"
+    assert (helper.target.parent / "settings.json.bak").read_text() == text
+    assert helper(["apply-settings"], text.encode())[0] == 0
+
+
+def test_migrate_opens_the_directories_of_an_earlier_version(helper, monkeypatch):
+    monkeypatch.setattr(settings, "migrate_legacy", lambda target: None)
+    assert helper(["migrate"])[0] == 0 and not helper.target.parent.exists()
+    wallpapers = helper.target.parent / "wallpapers"
+    wallpapers.mkdir(parents=True, mode=0o700)
+    helper.target.parent.chmod(0o700)
+    assert helper(["migrate"])[0] == 0
+    assert [path.stat().st_mode & 0o777 for path in (helper.target.parent, wallpapers)] == [0o755, 0o755]
+
+
+def test_migrate_opens_the_settings_file(helper, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "migrate_legacy", lambda target: None)
+    helper.target.parent.mkdir()
+    helper.target.write_text("{}")
+    helper.target.chmod(0o600)
+    assert helper(["migrate"])[0] == 0
+    assert helper.target.stat().st_mode & 0o777 == 0o644
+    private = tmp_path / "private"
+    private.write_text("secret")
+    private.chmod(0o600)
+    helper.target.unlink()
+    helper.target.symlink_to(private)
+    assert helper(["migrate"])[0] == 0
+    assert private.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("step", ["fdopen", "rename"])
+def test_failed_command_leaves_no_file(helper, tmp_path, monkeypatch, step):
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    monkeypatch.setattr(helper.module, "SPOOL_DIR", str(spool))
+
+    def full(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(helper.module.os, step, full)
+    code, reply = helper(["display-command"], b'{"action": "reconnect"}')
+    monkeypatch.undo()
+    assert code == 2 and "space" in reply["error"] and not list(spool.iterdir())
+
+
+def test_a_private_umask_leaves_everything_readable(helper, tmp_path, monkeypatch):
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    monkeypatch.setattr(helper.module, "SPOOL_DIR", str(spool))
+    helper.target.parent.mkdir(mode=0o700)               # left by an earlier version
+    previous = os.umask(0o077)
+    try:
+        assert helper(["apply-settings"], b"{}")[0] == 0
+        assert helper(["import-wallpaper"], _png())[0] == 0
+        assert helper(["display-command"], b'{"action": "reconnect"}')[0] == 0
+    finally:
+        os.umask(previous)
+    modes = {path: path.stat().st_mode & 0o777 for path in (
+        helper.target.parent, helper.target, helper.target.parent / "wallpapers", *spool.iterdir())}
+    assert sorted(modes.values()) == [0o644, 0o644, 0o755, 0o755]
+
+
+def test_only_root_may_run_it(helper, monkeypatch):
+    monkeypatch.setattr(helper.module.os, "geteuid", lambda: 1000)
+    code, reply = helper(["apply-settings"], b"{}")
+    assert code == 2 and "root" in reply["error"] and not helper.target.exists()
+
+
+def test_oversized_command_and_image_are_rejected(helper, tmp_path, monkeypatch):
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    monkeypatch.setattr(helper.module, "SPOOL_DIR", str(spool))
+    code, _reply = helper(["display-command"], b'{"action": "reconnect"}' + b" " * 5000)
+    assert code == 2 and not list(spool.iterdir())
+    monkeypatch.setattr(helper.module, "MAX_IMAGE", len(_png()) - 2)
+    code, reply = helper(["import-wallpaper"], _png())
+    assert code == 2 and not reply["ok"]
 
 
 @pytest.mark.parametrize("argv", [["service", "mask"], ["service"], ["service", "restart", "x"],
                                   ["shell", "id"], ["apply-settings", "extra"], []])
 def test_only_fixed_verbs(helper, argv):
-    code, reply = helper(argv)
+    code, reply = helper(argv, b"{}")
     assert code == 2 and not reply["ok"]
-    assert helper.calls == []
+    assert helper.calls == [] and not helper.target.exists()
 
 
 def test_service_verbs_target_only_this_unit(helper):

@@ -269,7 +269,7 @@ def load_preset_file(path):
         if os.path.getsize(path) > MAX_PRESET_BYTES:
             raise StoreError("file too large")
         with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
+            data = settings_mod.parse_json(handle.read())
     except (OSError, ValueError) as error:
         raise StoreError(f"cannot read {os.path.basename(path)}: {error}") from error
     return parse_preset(data)
@@ -339,8 +339,8 @@ def read_package(path):
                 raise StoreError("package too large")
             entries[info.filename] = archive.read(info)
     try:
-        metadata = json.loads(entries.get("metadata.json", b"{}").decode("utf-8"))
-        config = json.loads(entries["config.json"].decode("utf-8"))
+        metadata = settings_mod.parse_json(entries.get("metadata.json", b"{}").decode("utf-8"))
+        config = settings_mod.parse_json(entries["config.json"].decode("utf-8"))
     except (KeyError, UnicodeDecodeError, ValueError) as error:
         raise StoreError(f"invalid package: {error}") from error
     if not isinstance(metadata, dict) or metadata.get("format", PACKAGE_FORMAT) != PACKAGE_FORMAT:

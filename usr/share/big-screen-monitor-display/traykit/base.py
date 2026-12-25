@@ -66,10 +66,11 @@ class TrayApp(QObject):
         self.window = None
         self.tray = None
         self.status = control.ServiceStatus(None, None)
-        self.values = control.load_settings()
+        self._saved = None                     # last known in the file; ``values`` is what is shown
+        self._unreadable_told = False
+        self._read_settings()
         i18n.set_language(self.values.get("language", "auto"))
         self._status_mtime = None
-        self._settings_mtime = self._mtime(settings.config_path())
         self._bridge = _Bridge()
         self._bridge.done.connect(self._deliver)
         self._busy = 0
@@ -166,11 +167,32 @@ class TrayApp(QObject):
             self._status_mtime = mtime
             self.status = control.read_status()
             self.on_status(self.status)
-        settings_mtime = self._mtime(settings.config_path())
-        if (force or settings_mtime != self._settings_mtime) and not self._saving:
-            self._settings_mtime = settings_mtime
-            self.values = control.load_settings()
-            self.on_settings(self.values)
+        if (force or settings.file_stamp(settings.config_path()) != self._settings_stamp) and not self._saving:
+            self._read_settings()
+            if force or not self._unreadable:
+                self.on_settings(self.values)
+            seen = self.tray is not None or (self.window is not None and self.window.isVisible())
+            if self._unreadable and not self._unreadable_told and seen:
+                self._report_unreadable()
+
+    def _read_settings(self):
+        """Take the file as it is. One that cannot be read or is damaged says nothing about
+        the settings: the last known ones stay, else the good copy, else the defaults."""
+        stamp = settings.file_stamp(settings.config_path())
+        values, _problems, error = settings.read_file_checked(settings.config_path())
+        self._unreadable = isinstance(error, OSError)
+        self._damaged = error is not None and not self._unreadable
+        self._settings_stamp = settings.READ_AGAIN if self._unreadable else stamp
+        if error is not None:
+            values = self._saved or settings.read_backup() or values
+        if not self._unreadable:
+            self._unreadable_told = False
+        self.values = self._saved = values
+
+    def _report_unreadable(self):
+        self._unreadable_told = True
+        self.notify(_("The settings file could not be read"),
+                    _("Changes cannot be saved. The configuration window shows how to repair it."), error=True)
 
     def on_status(self, status):
         """Service status changed (devices plugged, unplugged, states)."""
@@ -180,37 +202,48 @@ class TrayApp(QObject):
 
     # ------------------------------------------------------------ settings
     def save(self, values, done=None):
-        """Write settings off the GUI thread; ``done(ok, message)`` on the GUI thread.
+        """Write what ``values`` changes off the GUI thread; ``done(ok, message)`` on
+        the GUI thread. Only the change is sent: another program may have saved since.
 
         One write at a time: changes made while a write runs are merged into the
         next one (always the newest values), so an older write can never land
         after a newer one. Until then the values in memory are the truth."""
+        if self._unreadable:
+            # The change would be measured against values that are not the file's.
+            self._report_unreadable()
+            self.on_settings(self.values)
+            if done:
+                done(False, "")
+            return
         self.values = values
         if self._saving:
             self._save_pending = (values, done)
             return
         self._saving = True
+        before, damaged = self._saved, self._damaged
 
         def finished(result, error):
             ok, message = result if error is None else (False, str(error))
-            if not ok:
+            if ok:
+                self._saved = values
+            else:
                 log.warning("saving settings failed: %s", message)
                 self.notify(_("Could not save the settings"), message, error=True)
             self._saving = False
             if not ok and self._save_pending is None:
                 # Show what is really saved, not the choice that could not be written.
-                self.values = control.load_settings()
+                self._read_settings()
                 self.on_settings(self.values)
             if self._save_pending is not None:
                 (next_values, next_done), self._save_pending = self._save_pending, None
                 self.save(next_values, next_done)
             else:
-                self._settings_mtime = None                      # reread what was really written
+                self._settings_stamp = settings.READ_AGAIN       # reread what was really written
                 self.poll()
             if done:
                 done(ok, message)
 
-        self.run_async(lambda: control.save_settings(values), finished)
+        self.run_async(lambda: control.save_changes(before, values, over_damage=damaged), finished)
 
     # ------------------------------------------------------------ async work
     def run_async(self, func, callback=None):

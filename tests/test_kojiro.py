@@ -98,7 +98,14 @@ def test_settings_store_keeps_last_valid_file(tmp_path):
     settings.save({"theme": "kojiro", "brightness": 44}, str(path))   # .bak = 33
     path.write_text("{broken")
     settings.save({"theme": "planet"}, str(path))                    # broken file never replaces a good .bak
-    assert settings.restore_backup(str(path))["brightness"] == 33
+    assert settings.read_backup(str(path))["brightness"] == 33
+
+
+def test_nested_preset_file_is_refused(tmp_path):
+    path = tmp_path / "preset.json"
+    path.write_text('{"config": ' + "[" * 100_000)
+    with pytest.raises(store.StoreError):
+        store.load_preset_file(str(path))
 
 
 def test_migrate_handles_future_and_missing_versions():

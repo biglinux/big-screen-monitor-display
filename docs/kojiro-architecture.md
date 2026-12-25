@@ -54,7 +54,7 @@ brilho das setas; valores críticos pulsam por 8 s e depois ficam estáveis.
 
 | Ponto | Mudança |
 | --- | --- |
-| `settings.py` | chave `kojiro` validada por `kojiro.model`; aceita sobrescrita por display; limite do arquivo 512 KiB; cópia `.bak` do último arquivo válido; um arquivo corrompido não derruba a configuração em execução |
+| `settings.py` | chave `kojiro` validada por `kojiro.model`; aceita sobrescrita por display; limite do arquivo 8 MiB; cópia `.bak` do último arquivo válido; um arquivo corrompido não derruba a configuração em execução |
 | `themes.py` | `KOJIRO` no registro; o Kojiro tem layout próprio para telas minúsculas |
 | `runtime.py` | `wake_collector_needs` lê `theme.needs` a cada ciclo do supervisor |
 | `telemetry.py` | coletores sob demanda: ventoinhas (RPM e PWM), discos por ponto de montagem (uso, E/S, temperatura do disco físico), frequência/modelo/núcleos da CPU, limites de temperatura, endereços IP |

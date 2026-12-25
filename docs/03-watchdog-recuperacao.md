@@ -31,7 +31,13 @@ detecta:
 Nesses casos o supervisor **para de enviar `WATCHDOG=1`** e registra um
 incidente crítico; o systemd mata e reinicia o processo após `WatchdogSec=30`.
 O supervisor roda na thread principal, separado das threads monitoradas, então
-uma thread congelada não consegue "sinalizar saúde" por conta própria.
+uma thread congelada não consegue "sinalizar saúde" por conta própria. Um display
+retirado (desconectado ou desligado nas configurações) continua contando até as
+threads dele terminarem, e o mesmo dispositivo só é aberto de novo depois disso.
+
+Sem nenhum display, a telemetria fica pausada: nada é medido até um ser
+conectado. Os sinais (`SIGTERM`, `SIGHUP`, `SIGUSR1`) só acordam o supervisor, que
+faz o trabalho fora do tratador.
 
 Em ociosidade (tema estático) o transporte faz uma sonda barata a cada 15 s
 (AX206: leitura SCSI das dimensões; Turing: `TIOCMGET` e existência da porta),

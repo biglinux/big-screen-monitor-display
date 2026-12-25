@@ -87,6 +87,11 @@ ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{serial}=="CT21
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="3633", \
     ATTR{idProduct}=="0001|0002|0003|0004|0006|0008|0009|000a|0010|0011|0012", \
     TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0483", ATTR{idProduct}=="0065", \
+    TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="045e", ATTR{idProduct}=="00ce", \
+    ATTR{product}=="Generic Serial (PROTOTYPE--Remember to change idVendor)", \
+    TEST=="power/control", ATTR{power/control}="on"
 
 # ------------------------------------------------------------ Android phones
 # Android Open Accessory mode (18d1:2d00 accessory, 2d01 accessory + adb): a

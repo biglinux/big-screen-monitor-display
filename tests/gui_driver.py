@@ -7,6 +7,8 @@ GSettings and private XDG directories. Never touches the desktop or /etc.
     python3 tests/gui_driver.py APP_DIR SCENARIO
 """
 
+import copy
+import errno
 import json
 import os
 import sys
@@ -48,6 +50,30 @@ def pump(seconds):
     while time.monotonic() < end:
         context.iteration(False)
         time.sleep(0.003)
+
+
+def pump_until(condition, timeout=10.0):
+    """Wait for work another thread finishes; the check that follows says whether it did."""
+    end = time.monotonic() + timeout
+    while not condition() and time.monotonic() < end:
+        pump(0.05)
+
+
+def applied(window):
+    """Wait for Apply to finish: the settings are synced to the disk, which may be busy."""
+    pump(0.2)
+    deadline = time.monotonic() + 20
+    while window.apply_spinner.get_visible() and time.monotonic() < deadline:
+        pump(0.1)
+    pump(0.5)
+
+
+def until(condition):
+    """Wait for what the window notices by itself, at its next check of the file (2 to 3 s)."""
+    deadline = time.monotonic() + 10
+    while not condition() and time.monotonic() < deadline:
+        pump(0.2)
+    return condition()
 
 
 def check(name, value):
@@ -173,7 +199,7 @@ def run_main(window):
     check("bar_shown_after_edit", window.pending_revealer.get_reveal_child())
     check("apply_enabled", window.apply_button.get_sensitive())
     window._apply()
-    pump(1.5)
+    applied(window)
     check("applied_value_saved", saved_value("std_scheme") == "nord")
     check("bar_hidden_after_apply", not window.pending_revealer.get_reveal_child())
 
@@ -193,7 +219,7 @@ def run_main(window):
     # Restore defaults: nothing saved until Apply.
     window._set("std_scheme", "solarized")
     window._apply()
-    pump(1.5)
+    applied(window)
     window._restore()
     pump(0.3)
     check("restore_loads_defaults", window.values["std_scheme"] == settings.defaults()["std_scheme"])
@@ -374,7 +400,7 @@ def run_android(window):
     check("android_state", group.state_row.get_subtitle())
     spool = os.path.join(os.path.dirname(os.environ["BSM_STATUS"]), "commands")
     group._decide("0011223344556677", True)
-    pump(1.0)
+    pump_until(lambda: glob.glob(os.path.join(spool, "*.json")))
     sent = [json.load(open(path)) for path in sorted(glob.glob(os.path.join(spool, "*.json")))]
     check("android_approve_sent", [c.get("action") for c in sent])
     for path in glob.glob(os.path.join(spool, "*.json")):
@@ -422,8 +448,128 @@ def run_empty(window):
         pump(0.3)
 
 
+def run_shared_file(window):
+    """A tray app saves while the window is open and has pending changes."""
+    path = os.environ["BSM_CONFIG"]
+    pump(1.5)
+    window._set("std_scheme", "nord")
+    window.displays_page._set("simulated", "name", "Desk")
+    settings.update({"brightness": 25, "displays": {"simulated": {"theme": "planet"}}}, path)
+    pump(3.0)                                             # the window follows the file by itself
+    check("follows_the_file", window.values["brightness"] == 25)
+    scales = [w for w, extra in window._widgets["brightness"] if extra == "scale"]
+    check("controls_follow", bool(scales) and all(int(s.get_value()) == 25 for s in scales))
+    check("pending_kept", window.values["std_scheme"] == "nord" and window.apply_button.get_sensitive())
+    settings.update({"brightness": 30}, path)             # and right before Apply, unseen
+    window._apply()
+    applied(window)
+    saved = settings.read_file(path)[0]
+    check("both_saved", (saved["brightness"], saved["std_scheme"], saved["displays"]))
+    check("nothing_pending", not window.pending_revealer.get_reveal_child())
+    before = copy.deepcopy(window.saved)
+    window._restore()                                     # then every value put back by hand
+    for key in settings.changes(window.values, before):
+        if key != "displays":
+            window._set(key, before[key])
+    for key, value in before["displays"]["simulated"].items():
+        window.displays_page._set("simulated", key, value)
+    check("undone_by_hand", not window.pending_revealer.get_reveal_child())
+    settings.update({"brightness": 45}, path)
+    window._set("std_scheme", "dracula")
+    window._apply()
+    applied(window)
+    saved = settings.read_file(path)[0]
+    check("undone_restore_replaces_nothing", (saved["brightness"], saved["std_scheme"]))
+    window._restore()
+    window._apply()
+    applied(window)
+    check("restore_replaces_everything", settings.read_file(path)[0] == settings.defaults())
+    window.close()
+
+
+def run_damaged(window):
+    path = os.environ["BSM_CONFIG"]
+    settings.save(dict(settings.defaults(), theme="planet"), path)
+    settings.save(dict(settings.defaults(), theme="planet", brightness=30), path)
+    until(lambda: window.values["brightness"] == 30)
+    check("banner_hidden", not window.damage_banner.get_revealed())
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(",")
+    check("banner_shown", until(window.damage_banner.get_revealed))
+    check("banner_button", window.damage_banner.get_button_label())
+    window._set("std_scheme", "nord")
+    window.damage_banner.emit("button-clicked")
+    applied(window)
+    saved = settings.read_file(path)[0]
+    check("good_copy_and_edit_saved", (saved["theme"], saved["std_scheme"]))
+    with open(path + ".damaged", encoding="utf-8") as handle:
+        check("damaged_kept", handle.read().endswith(","))
+    check("banner_gone", not window.damage_banner.get_revealed())
+    good = settings.read_file(path)[0]
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(",")
+    check("banner_back", until(window.damage_banner.get_revealed))
+    settings.atomic_write_json(path, dict(good, brightness=44))      # repaired by hand, unseen
+    window._set("std_header", False)
+    window._apply()
+    applied(window)
+    saved = settings.read_file(path)[0]
+    check("repaired_file_is_kept", (saved["theme"], saved["brightness"], saved["std_header"]))
+    window.close()
+
+
+def run_unreadable(window):
+    """The file is good but cannot be opened: nothing is offered in its place."""
+    path = os.environ["BSM_CONFIG"]
+    settings.save(dict(settings.defaults(), theme="planet"), path)
+    until(lambda: window.values["theme"] == "planet")
+
+    def open_as_the_person(file, *args, **kwargs):       # the tests may run as root, which opens any file
+        if file == path and not os.stat(path).st_mode & 0o777:
+            raise PermissionError(errno.EACCES, "refused by the test", path)
+        return open(file, *args, **kwargs)
+
+    settings.open = open_as_the_person
+    window._set("std_scheme", "nord")
+    os.chmod(path, 0)
+    check("banner_shown", until(window.damage_banner.get_revealed))
+    check("banner_title", window.damage_banner.get_title())
+    check("banner_button", window.damage_banner.get_button_label())
+    check("values_kept", (window.values["theme"], window.values["std_scheme"]))
+    check("apply_closed", not window.apply_button.get_sensitive() and not window._apply())
+    asked = []
+
+    def run_helper(args):
+        asked.append(args)
+        os.chmod(path, 0o644)
+        return True, ""
+
+    config_gui.run_helper = run_helper
+    window.damage_banner.emit("button-clicked")
+    check("banner_gone", until(lambda: not window.damage_banner.get_revealed()))
+    check("helper_asked", asked)
+    check("file_untouched", settings.read_file(path)[0]["theme"] == "planet"
+          and not os.path.exists(path + ".damaged"))
+    check("apply_open", window.apply_button.get_sensitive())
+
+    def failing_open(file, *args, **kwargs):
+        if file == path:
+            raise OSError(errno.EIO, "disk error", path)
+        return open(file, *args, **kwargs)
+
+    settings.open = failing_open
+    settings.atomic_write_json(path, settings.defaults())
+    check("disk_error_shown", until(window.damage_banner.get_revealed))
+    check("disk_error_button", window.damage_banner.get_button_label() or "")
+    os.unlink(path)
+    settings.open = open
+    check("missing_file_opens_apply", until(window.apply_button.get_sensitive))
+    window.close()
+
+
 SCENARIOS = {"main": run_main, "stopped": run_stopped, "narrow": run_narrow, "deepcool": run_deepcool,
-             "android": run_android, "empty": run_empty}
+             "android": run_android, "empty": run_empty, "shared_file": run_shared_file, "damaged": run_damaged,
+             "unreadable": run_unreadable}
 original = config_gui.ConfigWindow.__init__
 
 

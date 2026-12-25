@@ -7,6 +7,43 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 
 ## [Não lançado]
 
+- **Configurações:** a janela e as bandejas gravam só o que você mudou; uma não
+  desfaz mais o que a outra salvou no meio-tempo, nem em cada display.
+- **Arquivo de configurações danificado:** a janela avisa e oferece a última
+  cópia boa ou os valores padrão; o arquivo com defeito fica guardado como
+  `settings.json.damaged`. Um arquivo que não pode ser aberto não é tratado como
+  danificado: a janela e as bandejas avisam, nada é gravado por cima dele, e a
+  janela repara a permissão quando é ela que falta.
+- **Configurações da série 3.x:** a importação na instalação só lê o arquivo de
+  quem a iniciou, do root ou de um administrador (grupos `wheel` e `sudo`), e só se
+  for um arquivo comum daquela conta.
+- **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
+  não tinham efeito. Arquivos antigos continuam abrindo.
+- **Mais leve:** sem display conectado o serviço para de medir o sistema (de
+  0,8 % para menos de 0,1 % de um núcleo), e a lista de processos custa cinco vezes
+  menos CPU. Uma tela nova é percebida pelo aviso do udev, não por varredura.
+- **Recuperação:** o serviço não cai mais depois de horas tentando um display que
+  não responde, com um histórico de incidentes cortado por disco cheio, nem quando
+  o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa
+  continua contando depois que o display some.
+- **Diagnóstico:** as telas HID (SmartMonitor e coolers DeepCool) não aparecem mais
+  com problema de permissão quando está tudo certo.
+- **Abre mais rápido:** os módulos Python vão compilados no pacote e no instalador
+  manual (cerca de 1 s de CPU a menos a cada início do serviço, da janela e das
+  bandejas).
+- **Suspensão:** o serviço e o painel SmartMonitor voltam ao acordar mesmo quando a
+  preparação para suspender falha ou demora demais.
+- **Instalação manual:** a atualização apaga o que a versão nova não traz mais, os
+  arquivos ficam legíveis com qualquer `umask`, e `--purge` apaga também os
+  celulares pareados e o histórico.
+- **Depois de atualizar:** feche e abra de novo os aplicativos da bandeja (ou saia
+  da sessão e entre): os que já estavam abertos continuam na versão anterior. O
+  pacote passa a trazer os módulos compilados; se o gerenciador de pacotes reclamar
+  de arquivos `__pycache__` já existentes em
+  `/usr/share/big-screen-monitor-display`, são sobras de uma execução como root:
+  apague essas pastas e atualize de novo.
+- **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
+  placa suspensa (notebook híbrido) não é acordada pela leitura.
 - **Pareamento do celular Android por código:** o código de 6 dígitos passa a
   impedir um intermediário na rede, e é confirmado no computador **e no celular**:
   sem os dois, nada é guardado, e cancelar no celular desfaz o que o computador
