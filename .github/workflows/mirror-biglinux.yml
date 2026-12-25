@@ -6,7 +6,9 @@ name: Mirror to biglinux
 # (docs/PLANEJAMENTO-ESTRATEGICO.md, T06).
 #
 # Needs the secret BIGLINUX_SYNC_TOKEN: a fine-grained token with
-# "Contents: read and write" on biglinux/big-screen-monitor-display only.
+# "Contents: read and write" and "Workflows: read and write" (commits change
+# .github/workflows, which GitHub refuses without it) on
+# biglinux/big-screen-monitor-display only.
 # Without it the job only leaves a notice. A push that is not a fast-forward
 # (the official repository has commits of its own) is refused, never forced.
 on:
@@ -25,6 +27,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          # Git would send this repository's own token to github.com instead of the
+          # one in the push address below.
+          persist-credentials: false
       - name: Fast-forward biglinux/main
         env:
           TOKEN: ${{ secrets.BIGLINUX_SYNC_TOKEN }}
