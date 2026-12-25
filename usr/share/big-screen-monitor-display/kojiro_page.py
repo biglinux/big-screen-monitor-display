@@ -614,7 +614,7 @@ class KojiroPage:
         reset = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
                            tooltip_text=_("Use the default font"))
         reset.update_property([Gtk.AccessibleProperty.LABEL], [_("Use the default font")])
-        reset.connect("clicked", lambda *_: (row.set_subtitle(_("Default")), callback("default")))
+        reset.connect("clicked", lambda _b: (row.set_subtitle(_("Default")), callback("default")))
         row.add_suffix(button)
         row.add_suffix(reset)
         return row
