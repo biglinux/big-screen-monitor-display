@@ -591,7 +591,7 @@ O Automático limita os temas animados a 8 fps (as poses são desenhadas "em doi
 
 ### Traduções
 
-Textos marcados com gettext (`locale/big-screen-monitor-display.pot`, 1731 mensagens) e traduzidos em 28 idiomas em `locale/*.po`, compilados no PKGBUILD. Depois de mudar um texto, rode `tools/update-pot.sh`; os testes falham se o `.pot` não acompanhar o código ou se algum catálogo tiver mensagem sem tradução. Como as traduções são feitas e revisadas: [docs/i18n.md](docs/i18n.md).
+Textos marcados com gettext (`locale/big-screen-monitor-display.pot`, 1747 mensagens) e traduzidos em 28 idiomas em `locale/*.po`, compilados no PKGBUILD. Depois de mudar um texto, rode `tools/update-pot.sh`; os testes falham se o `.pot` não acompanhar o código ou se algum catálogo tiver mensagem sem tradução. Como as traduções são feitas e revisadas: [docs/i18n.md](docs/i18n.md).
 
 ---
 
