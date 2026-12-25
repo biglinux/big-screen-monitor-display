@@ -9,7 +9,8 @@ Backends, first that works wins:
             the next backend serves, and it takes over again when it does; a
             server without any output is a state of its own, not a failure.
     wpctl   WirePlumber without pactl. wpctl has no event stream, so it is read
-            every ``POLL`` seconds (documented limitation).
+            every ``POLL`` seconds (documented limitation). When WirePlumber does
+            not answer, amixer serves and wpctl is tried every ``RETRY`` seconds.
     alsa    ``amixer`` Master control, polled.
 Values above 100 % (software amplification) are reported as they are; the
 controls clamp to the configured safe maximum. All processes run
@@ -26,6 +27,7 @@ from gi.repository import Gio, GLib
 log = logging.getLogger("bsmd.media")
 
 POLL = 2
+RETRY = 10          # seconds between the readings of a polled backend that cannot serve
 DEBOUNCE_MS = 60
 RESTART_DELAYS = (1, 2, 5, 10, 30)
 GRACE = 2           # attempts to reach the audio server before another backend serves
@@ -333,8 +335,7 @@ class PulseBackend(Backend):
 
 class PolledBackend(Backend):
     def start(self):
-        self.refresh()
-        self.source = GLib.timeout_add_seconds(POLL, self._tick)
+        self._tick()
 
     def stop(self):
         if getattr(self, "source", None):
@@ -343,7 +344,8 @@ class PolledBackend(Backend):
 
     def _tick(self):
         self.refresh()
-        return True
+        self.source = GLib.timeout_add_seconds(RETRY if self.failed else POLL, self._tick)
+        return False
 
     def _done(self, ok, reply):
         self.refresh()
@@ -354,6 +356,7 @@ class PolledBackend(Backend):
 class WpctlBackend(PolledBackend):
     name = "wpctl"
     TARGET = "@DEFAULT_AUDIO_SINK@"
+    failures = 0
 
     @staticmethod
     def available():
@@ -362,8 +365,10 @@ class WpctlBackend(PolledBackend):
     def refresh(self):
         def got(ok, stdout):
             if not ok:
-                self._fail("wpctl cannot read the default output")
+                self.failures += 1
+                self._fail("wpctl cannot read the default output", unusable=self.failures > GRACE)
                 return
+            self.failures = 0
             try:
                 state = parse_wpctl(stdout)
             except ValueError as error:

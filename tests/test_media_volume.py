@@ -29,6 +29,7 @@ esac
 WPCTL = """#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 echo "wpctl $*" >> calls
+[ -e no-wireplumber ] && exit 2
 [ "$1" = get-volume ] && echo "Volume: 0.77"
 exit 0
 """
@@ -106,6 +107,25 @@ def test_audio_server_takes_over_again_when_it_answers(audio, monkeypatch):
     asked = len(calls(directory, "wpctl"))
     spin(lambda: False, 1.3)
     assert len(calls(directory, "wpctl")) == asked                # and wpctl is no longer polled
+
+
+def test_alsa_serves_while_wireplumber_is_not_running(audio, monkeypatch):
+    directory, start = audio
+    monkeypatch.setattr(volume, "POLL", 1)
+    monkeypatch.setattr(volume, "RETRY", 2)
+    (directory / "pactl").unlink()
+    monkeypatch.setattr(volume.PulseBackend, "available", staticmethod(lambda: False))
+    (directory / "no-wireplumber").touch()
+    system = start()
+    assert spin(lambda: system.snapshot()["percent"] == 30)
+    assert system.snapshot()["backend"] == "alsa"
+    (directory / "no-wireplumber").unlink()
+    assert spin(lambda: system.snapshot()["percent"] == 77)
+    assert system.snapshot()["backend"] == "wpctl"
+    spin(lambda: False, 0.2)
+    asked = len(calls(directory, "amixer"))
+    spin(lambda: False, 1.3)
+    assert len(calls(directory, "amixer")) == asked
 
 
 @pytest.mark.parametrize("current,maximum,action,expected", [
