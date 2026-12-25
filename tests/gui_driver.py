@@ -291,14 +291,15 @@ def run_main(window):
         window.sections["themes"].pop()
         pump(0.2)
     gallery.open_theme("planet")
+    gallery.open_theme("planet")        # double activation
     pump(0.3)
     gallery._use("planet")
     check("use_theme_selects", window.values["theme"] == "planet")
     window.sections["themes"].pop()
-    gallery.search.set_text("planet")
+    gallery.search.set_text("stacked")       # a word of the card, not of the description
     pump(0.5)
-    visible = [key for key in gallery.grid.cards if gallery._matches_id(key)]
-    check("search_filters", visible == ["planet"])
+    visible = [key for key, card in gallery.grid.cards.items() if card.get_parent().get_child_visible()]
+    check("search_filters", (visible, gallery.empty.get_visible()) == (["gkrellm"], False))
     gallery.search.set_text("")
     window._revert()
 

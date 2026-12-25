@@ -24,6 +24,8 @@ from bsmd import settings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.abspath(os.path.join(HERE, "..", "usr", "share", "big-screen-monitor-display"))
+# A line GTK writes about the driven window, not about a portal started on its bus.
+PROGRAM_ERROR = re.compile(r"\((gui_driver\.py|big-screen-monitor-display):.*-(CRITICAL|WARNING) \*\*")
 
 
 def gui_available():
@@ -85,7 +87,7 @@ def drive(tmp_path, scenario, displays=None, extra=None, values=None):
     line = next((ln for ln in text.splitlines() if ln.startswith("RESULT ")), None)
     assert line, text[-5000:]
     result = json.loads(line[7:])
-    result["errors"] += [ln for ln in text.splitlines() if re.match(r"\(gui_driver.py:.*-(CRITICAL|WARNING) \*\*", ln)]
+    result["errors"] += [ln for ln in text.splitlines() if PROGRAM_ERROR.match(ln)]
     assert result["errors"] == [], "\n".join(result["errors"])
     return result["checks"]
 
