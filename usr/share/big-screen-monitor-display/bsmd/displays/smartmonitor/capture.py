@@ -766,8 +766,8 @@ class Capture:
             candidates.extend(self._photo_bars(plan))
             if media.get("present"):
                 candidates.extend(self._state_icons(volume, [c[1].box for c in candidates if c[3] == -1]))
-            kept, bindings, dropped = self._select(candidates)
-            self._close_gaps(kept, bindings)
+            kept, dropped = self._select(candidates)
+            bindings = self._channels(kept)
             # A text whose every value was left out goes away whole (no "ENC  %").
             with_values = {c[3] for c in candidates if c[1] is not None}
             for index in with_values - {c[3] for c in kept}:
@@ -1397,16 +1397,17 @@ class Capture:
                 live = len({item[2]["cand"] for item in chosen[0] if item[3] >= 0})
                 if live > most:
                     best, most = chosen, live
-                if not chosen[2]:
+                if not chosen[1]:
                     return chosen
         return best
 
     def _select_once(self, candidates, large_from=100):
-        """Widgets that fit the firmware budget, most important first, and their channels.
+        """Widgets that fit the firmware budget, most important first, and how many do not.
+        Changes nothing in them: the choices compared in :meth:`_select` share the widgets.
 
         The values of one text go in together or not at all (a text with a value
         missing would show "%  /46.4G"); its decimals are the first thing dropped."""
-        channels, kept, bindings = {}, [], {}
+        channels, kept = set(), []
         counts = {"numbers": 0, "bars": 0}
         dropped = 0
         groups = {}
@@ -1417,7 +1418,7 @@ class Capture:
         def fits(items):
             numbers = sum(isinstance(i[1], imgdat.Number) for i in items)
             bars = len(items) - numbers
-            new = {_channel_key(i[2]) for i in items} - set(channels)
+            new = {_channel_key(i[2]) for i in items} - channels
             return (counts["numbers"] + numbers <= MAX_NUMBERS and
                     counts["numbers"] + counts["bars"] + numbers + bars <= MAX_WIDGETS and
                     len(channels) + len(new) <= MAX_CHANNELS)
@@ -1435,16 +1436,8 @@ class Capture:
         repeats.sort(key=lambda g: (len(g[1]), min(i[0] for i in g[1])))
         def keep(chosen):
             for item in chosen:
-                _priority, widget, binding, _index = item
-                key = _channel_key(binding)
-                if key not in channels:
-                    channels[key] = len(channels) + 1
-                    bindings[channels[key]] = binding
-                elif "max" in binding:            # one value in two texts: what the shorter one can show
-                    shared = bindings[channels[key]]
-                    shared["max"] = min(binding["max"], shared.get("max", binding["max"]))
-                widget.channel = channels[key]
-                counts["numbers" if isinstance(widget, imgdat.Number) else "bars"] += 1
+                channels.add(_channel_key(item[2]))
+                counts["numbers" if isinstance(item[1], imgdat.Number) else "bars"] += 1
                 kept.append(item)
 
         # Decimals of large values come last: every value first, then those decimals while
@@ -1494,19 +1487,28 @@ class Capture:
                 keep(rest)
             else:
                 dropped += len(rest)
-        return kept, bindings, dropped
+        return kept, dropped
 
     @staticmethod
-    def _close_gaps(kept, bindings):
-        """An integer whose decimals did not fit takes the whole token's place, rounded."""
+    def _channels(kept):
+        """Gives each kept widget its channel, one for equal values. Returns ``{channel: binding}``."""
         with_decimals = {c[3] for c in kept if c[2].get("part") in FRAC_PARTS}
+        # An integer beside its decimals somewhere is the same number everywhere, not rounded.
+        cut = {_channel_key(c[2]) for c in kept if c[3] in with_decimals}
+        channels, bindings = {}, {}
         for _priority, widget, binding, index in kept:
-            if binding.get("part") != "int" or index in with_decimals:
-                continue
-            x, y, w, h = widget.box
-            widget.box = (min(x + getattr(widget, "shift", 0), SIZE[0] - w), y, w, h)
-            binding["part"] = "whole"
-            bindings[widget.channel] = binding
+            key = _channel_key(binding)
+            if binding.get("part") == "int" and index not in with_decimals:
+                # Without its decimals it takes the whole token's place.
+                x, y, w, h = widget.box
+                widget.box = (min(x + getattr(widget, "shift", 0), SIZE[0] - w), y, w, h)
+                if key not in cut:
+                    binding["part"] = "whole"
+            widget.channel = channels.setdefault(key, len(channels) + 1)
+            shared = bindings.setdefault(widget.channel, binding)
+            if "max" in binding:                  # one value in two texts: what the shorter one can show
+                shared["max"] = min(binding["max"], shared.get("max", binding["max"]))
+        return bindings
 
     def _theme(self, background, frames, candidates, kept, bindings, dropped):
         # Gauges (level widgets) first: the numbers printed on them are drawn on top.
@@ -1528,7 +1530,7 @@ def _channel_key(binding):
     """Bindings that always give the same integer share one channel: a percentage
     printed as text and the bar drawn for it (the panel has 26 channels)."""
     if binding.get("cand") in PERCENT_CANDIDATES and binding.get("part", "whole") in ("whole", "pct") and \
-            abs(binding.get("scale", 1.0) - 1.0) < 0.02 and not binding.get("decimals"):
+            abs(binding.get("scale", 1.0) - 1.0) < 0.02 and not binding.get("decimals") and "curve" not in binding:
         return ("percent", binding["cand"])
     return repr(sorted((k, repr(v)) for k, v in binding.items() if k != "max"))
 

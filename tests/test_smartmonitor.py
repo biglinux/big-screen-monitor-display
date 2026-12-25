@@ -692,23 +692,39 @@ LIVE = {
                         "media_volume"}
 
 
-@pytest.mark.parametrize(("theme_id", "track"), [
-    ("standard", 0), ("kojiro", 0), ("gkrellm", 0), ("planet", 0), ("old_computer", 0), ("brother_away", 0),
-    ("big_media_player", 236), ("big_media_player", 3 * 3600 + 754)])
-def test_panel_prints_what_the_theme_prints(theme_id, track, tmp_path):
+def _readouts(tmp_path, *args):
+    """What the helper reports, once the panel is found to print what the theme prints."""
     helper = os.path.join(os.path.dirname(__file__), "smartmonitor_readouts.py")
-    done = subprocess.run([sys.executable, helper, theme_id, str(track)], capture_output=True, text=True, timeout=120,
+    done = subprocess.run([sys.executable, helper, *args], capture_output=True, text=True, timeout=120,
                           check=False, env=dict(os.environ, TMPDIR=str(tmp_path)))
     assert done.returncode == 0, done.stderr
     assert os.listdir(tmp_path) == []                                # the capture's copies are gone
     report = json.loads(done.stdout)
+    assert report["crossed"] == []                                   # each channel carries its widgets' own value
+    assert [r for r in report["numbers"] if not _same_number(r["theme"], r["panel"])] == []
+    return report
+
+
+@pytest.mark.parametrize(("theme_id", "track"), [
+    ("standard", 0), ("kojiro", 0), ("gkrellm", 0), ("planet", 0), ("old_computer", 0), ("brother_away", 0),
+    ("big_media_player", 236), ("big_media_player", 3 * 3600 + 754)])
+def test_panel_prints_what_the_theme_prints(theme_id, track, tmp_path):
+    report = _readouts(tmp_path, theme_id, str(track))
     assert set(LIVE[theme_id].split()) <= set(report["live"])
     assert "/mnt/data" not in report["texts"]                        # GKrellM: only the disk the telemetry follows
-    readouts = report["numbers"]
-    assert [r for r in readouts if not _same_number(r["theme"], r["panel"])] == []
-    seen = {(r["cand"], r["theme"]) for r in readouts}
+    seen = {(r["cand"], r["theme"]) for r in report["numbers"]}
     assert {("gpu_percent", "100"), ("gpu_percent", "0"), ("hour", "09"), ("hour", "23")} <= seen
     assert not track or ("media_volume", "100") in seen
+
+
+# Computers where the values do not all fit, or fit only with fewer decimals or a shorter clock.
+@pytest.mark.parametrize("theme_id, hardware", [
+    ("standard", ["performance"]), ("standard", ["power-saver"]), ("standard", ["performance", "12 h"]),
+    ("standard", ["power-saver", "12 h"]), ("kojiro", ["two networks", "no swap"]), ("gkrellm", ["no swap"]),
+    ("gkrellm", ["two networks", "no swap"]), ("planet", ["bare card"]), ("planet", ["two networks", "no cpu power"]),
+    ("old_computer", ["bare card"]), ("brother_away", ["bare card"]), ("big_media_player", ["bare card"])])
+def test_channels_stay_with_their_values(theme_id, hardware, tmp_path):
+    assert _readouts(tmp_path, theme_id, "0", *hardware)["numbers"]
 
 
 def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatch):
@@ -1546,7 +1562,7 @@ def test_values_not_on_screen_beat_repeats_and_large_decimals():
               (34, number("net"), {"cand": "net_rx_mbps", "part": "int"}, 3),
               (34, number("net"), {"cand": "net_rx_mbps", "part": "frac", "decimals": 1}, 3),
               (20, number("gpu"), {"cand": "cpu_percent", "part": "whole"}, 4)]
-    kept, _bindings, dropped = sel._select_once(items)
+    kept, dropped = sel._select_once(items)
     kept_parts = {(k[2]["cand"], k[2]["part"], k[3]) for k in kept}
     assert ("net_rx_mbps", "frac", 3) in kept_parts                  # 0.3 keeps its decimal
     assert ("gpu_clock", "int", 2) in kept_parts and ("cpu_percent", "whole", 4) in kept_parts
@@ -1566,7 +1582,7 @@ def test_an_hour_keeps_its_zero_unless_that_brings_another_value():
 
     def parts(room, *others):
         full = [digit(f"cpu_{k}", "whole", False, k + 1) for k in range(capture.MAX_CHANNELS - room)]
-        kept, _bindings, _dropped = sel._select(clock + full + list(others))
+        kept, _dropped = sel._select(clock + full + list(others))
         return {(item[2]["cand"], item[2]["part"]) for item in kept}
     footer = [digit("uptime_hours_mod", "tens", (0, 0, 20, 9), 90), digit("uptime_hours_mod", "ones", None, 90),
               *(digit(f"load{k}", "whole", False, 90) for k in range(3))]

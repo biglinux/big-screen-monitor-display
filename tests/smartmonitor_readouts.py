@@ -1,11 +1,12 @@
 """What a captured theme and its panel picture print for the same telemetry.
 
-``python3 smartmonitor_readouts.py THEME [SECONDS]`` captures THEME (with a track of
-SECONDS playing), then draws it for a series of
-samples covering the range of every value. ``numbers`` has, for each number the panel keeps
-live, ``{"cand", "theme", "panel", "text"}``: the number in the theme's own drawing and the
-one decoded from the compiled ``img.dat``, both with their unit letter; ``live`` names every
-value the picture follows and ``texts`` is what the theme wrote. The capture rewrites
+``python3 smartmonitor_readouts.py THEME [SECONDS [HARDWARE...]]`` captures THEME (with a
+track of SECONDS playing, on a computer that differs in the named ways of ``HARDWARE``), then
+draws it for a series of samples covering the range of every value. ``numbers`` has, for each
+number the panel keeps live, ``{"cand", "theme", "panel", "text"}``: the number in the theme's
+own drawing and the one decoded from the compiled ``img.dat``, both with their unit letter;
+``live`` names every value the picture follows, ``texts`` is what the theme wrote and
+``crossed`` the widgets whose channel carries the value of another one. The capture rewrites
 process-wide state, so :mod:`test_smartmonitor` runs this in a process of its own.
 """
 
@@ -35,6 +36,29 @@ HOURS = ((0, 1, 7), (9, 5, 9), (10, 10, 11), (11, 59, 59), (12, 0, 1), (13, 9, 5
          (21, 21, 21), (22, 9, 1), (23, 59, 59))
 UPTIME = (0, 540, 3600, 9 * 3600 + 59 * 60, 86400, 10 * 86400 + 36000, 99 * 86400 + 86340, 300 * 86400, 60, 600,
           23 * 3600)
+
+
+def _card(stats, **changes):
+    return dict(stats, gpus=[dict(stats["gpus"][0], **changes)])
+
+
+# How a computer differs from ``telemetry``: what it lacks, or what it has more of.
+HARDWARE = {
+    "performance": lambda s: dict(s, power_profile="performance"),
+    "power-saver": lambda s: dict(s, power_profile="power-saver"),
+    "bare card": lambda s: _card(s, percent=0.0, usage_known=False, temp_value=None, temp="?°C", mem_used_mb=0,
+                                 mem_total_mb=0, enc_percent=None, video_engine=None),
+    "two networks": lambda s: dict(s, net_ifaces=dict(s["net_ifaces"], wlan0={
+        "rx": 0.7, "tx": 0.4, "rx_history": [1, 2], "tx_history": [1, 2]})),
+    "no cpu power": lambda s: dict(s, cpu_power_w=None),
+    "no swap": lambda s: dict(s, swap_total_mb=0, swap_used_mb=0, swap_percent=0.0),
+}
+
+
+def built(stats, hardware):
+    for name in hardware:
+        stats = HARDWARE[name](stats)
+    return stats
 
 
 def telemetry(track):
@@ -116,11 +140,21 @@ def spans(job, call):
             for token in capture.NUMBER.finditer(call.text)]
 
 
-def readouts(theme_id, track=0):
+class Job(capture.Capture):
+    """A capture that remembers the widgets it kept, each with its own binding."""
+
+    def _theme(self, background, frames, candidates, kept, *rest):
+        self.kept = kept
+        return super()._theme(background, frames, candidates, kept, *rest)
+
+
+def readouts(theme_id, track=0, hardware=()):
     fields.set_date(datetime.date(2026, 5, 4))
     gkrellm.partitions = lambda: [("/", 14.0, 262.0, 1863.0), ("/home", 14.0, 262.0, 1863.0),
                                   ("/mnt/data", 50.0, 100.0, 200.0)]
-    job = capture.Capture(theme_id, dict(settings_mod.defaults(), theme=theme_id), telemetry(track))
+    values = dict(settings_mod.defaults(), theme=theme_id, std_clock_24h="12 h" not in hardware)
+    hardware = [name for name in hardware if name != "12 h"]
+    job = Job(theme_id, values, built(telemetry(track), hardware))
     theme, bindings, *_report = job.run()
     records = [r for r in imgdat.parse(imgdat.compile_theme(theme)) if r["type"] == imgdat.NUMBER]
     records = [r for r in records if bindings[str(r["channel"])].get("part") not in
@@ -146,15 +180,20 @@ def readouts(theme_id, track=0):
                     mine.append(record)
             if mine:
                 numbers.append((index, position, sorted(mine, key=lambda r: r["box"][0]), unit))
-    result = []
+    result, crossed = [], set()
     with job.recorder, tempfile.TemporaryDirectory() as job.scene.state_copy:
         for step in range(STEPS):
-            stats = sample(job.scene.base, step)
+            stats = built(sample(job.scene.base, step), hardware)
             when = fields.T0.replace(hour=HOURS[step][0], minute=HOURS[step][1], second=HOURS[step][2])
             _image, calls = job.scene.render(job.recorder, stats, when)
             pairs = dict(capture._match(job.base_calls, calls)[0])
             live = {channel: fields.binding_value(binding, stats, when.timestamp())
                     for channel, binding in bindings.items()}
+            for _priority, widget, own, _index in job.kept:
+                shared = bindings[str(widget.channel)]
+                value = fields.binding_value(dict(own, max=shared.get("max", 0xFFFF)), stats, when.timestamp())
+                if value != live[str(widget.channel)]:
+                    crossed.add(f"{own['cand']} {own.get('part')} on channel {widget.channel}")
             for index, position, mine, unit in numbers:
                 drawn = calls[pairs[index]].text if index in pairs else ""
                 tokens = list(capture.NUMBER.finditer(drawn))
@@ -175,8 +214,9 @@ def readouts(theme_id, track=0):
                     "panel": panel + ("kM"[live[str(unit["channel"])]] if unit else
                                       painted.group(1) if painted else "")})
     return {"numbers": result, "live": sorted({binding["cand"] for binding in bindings.values()}),
+            "crossed": sorted(crossed),
             "texts": [call.text for call in job.base_calls if call.method == "text"]}
 
 
 if __name__ == "__main__":
-    json.dump(readouts(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 0), sys.stdout)
+    json.dump(readouts(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 0, sys.argv[3:]), sys.stdout)
