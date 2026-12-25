@@ -1,8 +1,11 @@
 """Generated documentation stays in sync with the code."""
 
+import importlib.util
 import os
 import subprocess
 import sys
+
+import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -108,3 +111,42 @@ def test_foston_udev_rule_is_in_the_tree():
     page = read("docs", "foston-fs707dc", "09-instalacao-configuracao.md")
     rule = re.search(r"sudo install -m644 (\S+) /etc/udev/rules\.d/", page).group(1)
     assert "045e" in read(rule)
+
+
+@pytest.mark.parametrize("script, target", [
+    ("make_aur.py", ("pkgbuild", "aur", "PKGBUILD")), ("make_compat.py", ("docs", "compatibilidade.md"))])
+@pytest.mark.parametrize("argument", ["--chek", "--check=1", "check"])
+def test_generator_refuses_unknown_argument(tmp_path, script, target, argument):
+    """A mistyped --check used to rewrite the files: run on a copy of the tree they read."""
+    import shutil
+    for part in ("tools", "pkgbuild", "usr/share/big-screen-monitor-display/bsmd"):
+        shutil.copytree(os.path.join(ROOT, part), tmp_path / part,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.png"))
+    generated = tmp_path.joinpath(*target)
+    generated.parent.mkdir(exist_ok=True)
+    generated.write_text("stale\n", encoding="utf-8")
+    result = subprocess.run([sys.executable, str(tmp_path / "tools" / script), argument],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 2 and argument.partition("=")[0] in result.stderr
+    assert generated.read_text(encoding="utf-8") == "stale\n"
+
+
+@pytest.mark.parametrize("line, changed", [
+    ("pkgname=big-screen-monitor-display\n", "pkgname='big-screen-monitor-display'\n"),
+    ("pkgrel=$(date +%H%M)\n", "pkgrel=1\n"),
+    ('url="https://github.com/biglinux/$pkgname"\n', "url='https://github.com/biglinux/big-screen-monitor-display'\n"),
+    ('provides=("$pkgname")\n', "provides=($pkgname)\n"),
+    ('source=("git+https://github.com/biglinux/$pkgname.git")\n', "source=()\n"),
+    ('if [ -e "pkgbuild.install" ];then\n', "if [ -f pkgbuild.install ]; then\n")])
+def test_aur_recipe_refuses_unknown_shape(tmp_path, monkeypatch, line, changed):
+    """A line the generator does not find would leave the BigLinux value in the AUR recipe."""
+    spec = importlib.util.spec_from_file_location("make_aur_shape", os.path.join(ROOT, "tools", "make_aur.py"))
+    make_aur = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make_aur)
+    recipe = read("pkgbuild", "PKGBUILD")
+    assert line in recipe
+    source = tmp_path / "PKGBUILD"
+    source.write_text(recipe.replace(line, changed), encoding="utf-8")
+    monkeypatch.setattr(make_aur, "SRC", str(source))
+    with pytest.raises(SystemExit, match="make_aur.py"):
+        make_aur.render()
