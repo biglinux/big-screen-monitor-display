@@ -523,6 +523,10 @@ class Bigamp(Skin):
         if d.fraction is not None:
             tw = max(10, h * 1.6)
             tx = x0 + (x1 - x0 - tw) * d.fraction
+            if d.panel:
+                draw.rectangle((x0 + 1, groove[1] + 1, x0 + 1 + (x1 - x0 - 2) * d.fraction, groove[3] - 1),
+                               fill=(214, 170, 70))
+                return
             P.vgrad(img, (tx, y0 + h * 0.12, tx + tw, y1 - h * 0.12), None, None,
                     [(0, (250, 220, 120)), (0.5, (214, 170, 70)), (1, (150, 110, 40))])
             P.bevel(draw, (tx, y0 + h * 0.12, tx + tw, y1 - h * 0.12), (255, 240, 170), (90, 60, 20))
@@ -550,7 +554,8 @@ class Bigamp(Skin):
             draw.rectangle((groove[0] + gw * frac, groove[1], groove[2], groove[3]), fill=(18, 18, 26))
             P.bevel(draw, groove, (8, 8, 12), (90, 86, 120))
             tx = groove[0] + gw * frac
-            P.vgrad(img, (tx - 3, y0 + h * 0.15, tx + 3, y1 - h * 0.15), (240, 236, 250), (120, 116, 150))
+            if not d.panel:
+                P.vgrad(img, (tx - 3, y0 + h * 0.15, tx + 3, y1 - h * 0.15), (240, 236, 250), (120, 116, 150))
         if d.show_vol_percent:
             P.put_text(img, (x1, (y0 + y1) / 2), d.vol_text, label_size, self.pal["lcd_fg"], mono=True, anchor="rm")
 
@@ -652,6 +657,8 @@ class Bigmatch(Skin):
                 fill = self.c("fill", d)
                 P.chrome_panel(img, (tube[0], tube[1], fx, tube[3]), int(P.height(tube) / 2),
                                [(0, P.shade(fill, 1.5)), (0.5, fill), (1, P.shade(fill, 0.7))], gloss=0.3)
+            if d.panel:
+                return
             r = h * 0.42
             knob = (fx - r, (y0 + y1) / 2 - r, fx + r, (y0 + y1) / 2 + r)
             P.chrome_panel(img, knob, int(r), [(0, (255, 255, 255)), (1, (150, 164, 190))], outline=(70, 84, 110),
@@ -920,6 +927,8 @@ class Bigalplayer(Skin):
         if d.fraction is not None:
             fx = x0 + (x1 - x0) * d.fraction
             P.vgrad(img, (x0 + 1, track[1] + 1, max(x0 + 2, fx), track[3] - 1), (80, 150, 250), (20, 70, 180))
+            if d.panel:
+                return
             tw, th = max(8, h * 0.9), h * 0.86
             thumb = (fx - tw / 2, (y0 + y1) / 2 - th / 2, fx + tw / 2, (y0 + y1) / 2 + th / 2)
             P.chrome_panel(img, thumb, int(tw / 2), [(0, (255, 255, 255)), (1, (170, 178, 194))],
@@ -1009,6 +1018,10 @@ class BigMediaPlayer(Skin):
         if d.fraction is not None:
             tw = max(8, h * 0.6)
             tx = x0 + (x1 - x0 - tw) * d.fraction
+            if d.panel:
+                draw.rectangle((x0 + 1, groove[1] + 1, x0 + 1 + (x1 - x0 - 2) * d.fraction, groove[3] - 1),
+                               fill=self.c("fill", d))
+                return
             # Trackbar thumb with a pointed bottom.
             draw.polygon([(tx, y0 + 1), (tx + tw, y0 + 1), (tx + tw, y1 - h * 0.3), (tx + tw / 2, y1 - 1),
                           (tx, y1 - h * 0.3)], fill=(192, 192, 192))
@@ -1031,7 +1044,11 @@ class BigMediaPlayer(Skin):
         frac = 0 if d.vol_percent is None else min(1.0, d.vol_percent / d.vol_scale)
         tx = bx0 + (bx1 - bx0) * frac
         tw = max(5, h * 0.3)
-        P.win_bevel(draw, (tx - tw / 2, y0 + h * 0.12, tx + tw / 2, y1 - h * 0.12), (192, 192, 192))
+        if d.panel:
+            draw.polygon([(bx0, y1 - h * 0.25), (tx, y1 - h * 0.25), (tx, y1 - h * (0.25 + 0.5 * frac))],
+                         fill=self.c("fill", d))
+        else:
+            P.win_bevel(draw, (tx - tw / 2, y0 + h * 0.12, tx + tw / 2, y1 - h * 0.12), (192, 192, 192))
         if d.show_vol_percent:
             P.put_text(img, (x1, (y0 + y1) / 2), _("Mute") if d.vol_muted else d.vol_text, max(8, h * 0.46),
                        (0, 0, 0), anchor="rm")
@@ -1287,8 +1304,12 @@ class BigX(Skin):
                    rim_lo=(10, 12, 16))
         if d.fraction is not None:
             fx = x0 + 2 + (x1 - x0 - 4) * d.fraction
-            P.hgrad(img, (x0 + 2, y0 + h * 0.3, max(x0 + 3, fx), y1 - h * 0.3), (20, 70, 160), self.c("fill", d))
-            draw.rectangle((fx - 2, y0 + h * 0.1, fx + 2, y1 - h * 0.1), fill=(200, 236, 255))
+            end = x1 - 2 if d.panel else max(x0 + 3, fx)
+            P.hgrad(img, (x0 + 2, y0 + h * 0.3, end, y1 - h * 0.3), (20, 70, 160), self.c("fill", d))
+            if d.panel:                  # one picture, uncovered as the song goes on
+                draw.rectangle((fx, y0 + h * 0.3, end, y1 - h * 0.3), fill=self.pal["lcd_bg"])
+            else:
+                draw.rectangle((fx - 2, y0 + h * 0.1, fx + 2, y1 - h * 0.1), fill=(200, 236, 255))
         elif d.live:
             self.live_badge(img, box, d)
 

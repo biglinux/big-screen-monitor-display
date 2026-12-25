@@ -896,7 +896,7 @@ class ModernSkin(Skin):
                     fill_circle(img, bx0 + fw - t / 2, top + int(round(t)) / 2, t / 2, ramp(stops, fw / max(1, w)))
         else:
             fill_pill(img, bx0, max(bx0 + t, fx), cy, t, fill or pal["accent"])
-        if knob:
+        if knob and not d.panel:
             self.knob(img, fx, cy, knob_r or t * 1.6, knob, d)
         return fx
 
@@ -1046,7 +1046,7 @@ class ModernSkin(Skin):
         mid = y0 + h * 0.6
         played = d.fraction if d.fraction is not None else 0.0
         draw = ImageDraw.Draw(img)
-        if d.vis_blocks:
+        if d.panel:
             # One block of bars per band, flat colour, no reflection: each band is a
             # separate region a panel gauge can redraw on its own.
             for i in range(n):

@@ -61,8 +61,9 @@ class Frame:
         self.tele_icons = bool(settings.get("bmp_tele_icons", True))
         self.tele_sep = settings.get("bmp_tele_separator", "bar")
         self.vis_style = settings.get("bmp_vis_style", "bars")
-        # Panels that draw a flashed picture (SmartMonitor): one block per band, one colour.
-        self.vis_blocks = bool(settings.get("bmp_vis_blocks", False))
+        # A panel that draws a flashed picture with a few gauges (SmartMonitor): one block
+        # per band in one colour, bars that fill instead of a moving knob, a still disc.
+        self.panel = bool(settings.get("bmp_panel", False))
         self.compact_buttons = False
         self.status = "Stopped"
         self.title = self.artist = self.album = self.description = self.source = ""
@@ -421,7 +422,7 @@ class BigMediaPlayerTheme:
         d.motion = motion = self.motion(settings)
         playing = player is not None and player["status"] == "Playing"
         # Disc slide (eased) and rotation: only while playing, only when motion allows it.
-        target = 1.0 if playing else 0.0
+        target = 1.0 if playing or d.panel else 0.0
         if self._play_t is None or motion == "off" or not settings.get("bmp_transitions", True):
             self._play_t = target
         else:
