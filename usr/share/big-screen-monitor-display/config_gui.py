@@ -1288,7 +1288,8 @@ class ConfigWindow(Adw.ApplicationWindow):
             for row in self.diag_rows.values():
                 row.set_subtitle("—")
             self.worker.submit("is-active", lambda: diagnostics.systemctl_query("is-active"),
-                               lambda state, _e: self.diag_rows["service"].set_subtitle(state or "—"))
+                               lambda state, _e: self.diag_rows["service"].set_subtitle(
+                                   diagnostics.unit_state(state) or "—"))
             self._show_incidents([])
             return
         state = status.get("state")

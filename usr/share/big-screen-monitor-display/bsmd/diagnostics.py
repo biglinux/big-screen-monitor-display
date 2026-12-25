@@ -13,11 +13,20 @@ import time
 
 from . import SERVICE_NAME, control, runtime, settings
 from .displays import discovery
-from .i18n import _, ngettext
+from .i18n import N_, _, ngettext
 
 UDEV_RULE = "/usr/lib/udev/rules.d/70-big-screen-monitor-display.rules"
 HELPER = "/usr/lib/big-screen-monitor-display/bsm-helper"
 SERVICE_GROUP = "big-screen-monitor"
+# Names of what the service, systemd and the discovery report, the same in every window.
+STATE_TEXT = {"healthy": N_("Working"), "degraded": N_("Transient errors"), "recovering": N_("Reconnecting"),
+              "disconnected": N_("Not connected"), "retrying": N_("Retrying"), "failed": N_("Not responding"),
+              "starting": N_("Starting"), "stopped": N_("Stopped")}
+UNIT_STATE = {"active": N_("Running"), "inactive": N_("Stopped"), "failed": N_("Failed"),
+              "activating": N_("Starting"), "deactivating": N_("Stopping"), "enabled": N_("Enabled"),
+              "disabled": N_("Disabled"), "masked": N_("Blocked (masked)"), "not-found": N_("Not installed")}
+CONFIDENCE = {"confirmed": N_("Confirmed"), "probable": N_("Probable"), "ambiguous": N_("Ambiguous — choose the model"),
+              "unknown": N_("Unknown")}
 
 
 def systemctl_query(*args):
@@ -27,6 +36,11 @@ def systemctl_query(*args):
         return result.stdout.strip() or result.stderr.strip()
     except (OSError, subprocess.SubprocessError) as error:
         return f"error: {error}"
+
+
+def unit_state(answer):
+    """What :func:`systemctl_query` answered, in the user's words; an error stays as it is."""
+    return _(UNIT_STATE[answer]) if answer in UNIT_STATE else answer
 
 
 def find_usb_devices(sysfs=discovery.SYSFS):
@@ -67,12 +81,13 @@ def run_checks(status_file=None):
     active = systemctl_query("is-active")
     enabled = systemctl_query("is-enabled")
     checks.append(_check("service_active", _("Background service running"), active == "active",
-                         _("State: {state}").format(state=active), fix="restart"))
+                         _("State: {state}").format(state=unit_state(active)), fix="restart"))
     checks.append(_check("service_enabled", _("Service starts with the computer"), enabled == "enabled",
-                         _("State: {state}").format(state=enabled), severity="warning", fix="enable"))
+                         _("State: {state}").format(state=unit_state(enabled)), severity="warning",
+                         fix="enable"))
 
     devices = find_usb_devices()
-    names = ", ".join(f"{d['name']} ({d['id']}, {d['confidence']})" for d in devices)
+    names = ", ".join(f"{d['name']} ({d['id']}, {_(CONFIDENCE[d['confidence']])})" for d in devices)
     checks.append(_check("device_present", _("Display connected over USB"), bool(devices),
                          names or _("No supported display found. Check the cable and try another USB port."),
                          fix=None))
@@ -123,10 +138,10 @@ def run_checks(status_file=None):
     else:
         age = time.time() - os.path.getmtime(status_file or runtime.find_status_file())
         fresh = age < control.STATUS_STALE_AFTER
-        checks.append(_check("status", _("Service health report"), fresh,
-                             _("Updated {age:.0f}s ago, state: {state}").format(age=age, state=status.get("state")),
-                             fix="restart"))
         state = status.get("state")
+        checks.append(_check("status", _("Service health report"), fresh,
+                             _("Updated {age:.0f}s ago, state: {state}").format(
+                                 age=age, state=_(STATE_TEXT.get(state, str(state)))), fix="restart"))
         checks.append(_check("link", _("Communication with the display"), state in ("healthy",),
                              describe_state(status), severity="warning" if state == "degraded" else "error",
                              fix="recover" if state in ("degraded", "failed", "retrying") else None))
@@ -157,7 +172,8 @@ def describe_state(status):
     state = status.get("state")
     device = status.get("device") or {}
     texts = {
-        "healthy": _("Working normally ({model} {w}x{h})."),
+        "healthy": _("Working normally ({model} {w}x{h}).") if device.get("width")
+        else _("Working normally ({model})."),       # a cooler has no pixels
         "degraded": _("Transient errors; retrying automatically."),
         "recovering": _("Reconnecting to the display..."),
         "disconnected": _("Display not found; waiting for it to be connected."),

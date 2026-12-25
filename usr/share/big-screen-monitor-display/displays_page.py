@@ -23,19 +23,18 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from bsmd import HARDWARE_REPORT_URL, patterns, runtime, settings, themes  # noqa: E402
+from bsmd.diagnostics import CONFIDENCE, STATE_TEXT  # noqa: E402
 from bsmd.displays import discovery, registry  # noqa: E402
 from bsmd.displays.android import aoa  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 from gui import components as ui  # noqa: E402
 from gui import android_page, deepcool_page, smartmonitor_view  # noqa: E402
-from gui.display_names import STATE_KIND, STATE_TEXT, TRANSPORT, preview_badge  # noqa: E402
+from gui.display_names import STATE_KIND, TRANSPORT, preview_badge  # noqa: E402
 from gui.theme_gallery import render_theme  # noqa: E402
 
 GLOBAL = "__global__"
 # Defaults for all displays that a display's page names next to its own choices.
 SHARED = ("theme", "orientation", "brightness", "performance_profile")
-CONFIDENCE = {"confirmed": N_("Confirmed"), "probable": N_("Probable"), "ambiguous": N_("Ambiguous — choose the model"),
-              "unknown": N_("Unknown")}
 VALIDATION = {"A": N_("A — validated on real hardware"),
               "B": N_("B — implemented, verified against reference data; real hardware pending"),
               "C": N_("C — protocol known, implementation in progress"),

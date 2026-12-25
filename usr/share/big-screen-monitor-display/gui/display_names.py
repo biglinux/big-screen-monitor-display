@@ -1,10 +1,7 @@
-"""Names of the states and connections of a display, the same on every page."""
+"""Colors of the states and names of the connections of a display, the same on every page."""
 
 from bsmd.i18n import N_, _
 
-STATE_TEXT = {"healthy": N_("Working"), "degraded": N_("Transient errors"), "recovering": N_("Reconnecting"),
-              "disconnected": N_("Not connected"), "retrying": N_("Retrying"), "failed": N_("Not responding"),
-              "starting": N_("Starting"), "stopped": N_("Stopped")}
 STATE_KIND = {"healthy": "success", "degraded": "warning", "recovering": "warning", "retrying": "warning",
               "starting": "accent", "failed": "error", "disconnected": "error", "stopped": "error"}
 TRANSPORT = {"usb": N_("USB"), "hid": N_("USB HID"), "serial": N_("USB serial"), "memory": N_("Simulated"),

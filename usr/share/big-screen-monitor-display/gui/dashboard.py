@@ -14,10 +14,11 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from bsmd import settings, themes  # noqa: E402
+from bsmd.diagnostics import STATE_TEXT  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 
 from . import components as ui  # noqa: E402
-from .display_names import STATE_KIND, STATE_TEXT, TRANSPORT, preview_badge  # noqa: E402
+from .display_names import STATE_KIND, TRANSPORT, preview_badge  # noqa: E402
 
 PROFILE_TEXT = {"auto": N_("Automatic"), "economy": N_("Economy"), "balanced": N_("Balanced"), "fluid": N_("Fluid")}
 ORIENTATION_TEXT = {"horizontal": N_("Landscape"), "vertical": N_("Portrait"),
