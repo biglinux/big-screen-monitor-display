@@ -10,7 +10,8 @@ RemainAfterExit=yes
 # Only acts when a SmartMonitor HID panel is plugged in: stops the service,
 # parks the panel (see bsm-usb-guard) and, after waking up, brings both back.
 ExecStart=/usr/lib/big-screen-monitor-display/bsm-usb-guard sleep
-# Post: also when parking failed or took too long.
+# Runs when the unit stops, after the resume. If ExecStart failed or reached the
+# limit below it would run before the sleep, so the guard ends in time and with 0.
 ExecStopPost=/usr/lib/big-screen-monitor-display/bsm-usb-guard wake
 TimeoutSec=40
 ProtectHome=yes

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import tty
 
 import pytest
@@ -78,8 +79,8 @@ def test_unknown_verbs_and_non_root_are_refused(guard, monkeypatch):
 class Firmware:
     """A panel on a pseudo-terminal: acknowledges the upload mode and restarts after the empty block."""
 
-    def __init__(self, path, hub, acknowledges=True):
-        self.path, self.hub, self.acknowledges = path, hub, acknowledges
+    def __init__(self, path, hub, acknowledges=True, restarts=True):
+        self.path, self.hub, self.acknowledges, self.restarts = path, hub, acknowledges, restarts
         self.master, slave = os.openpty()
         tty.setraw(slave)
         self.node, self.slave = os.ttyname(slave), slave
@@ -98,6 +99,8 @@ class Firmware:
                         os.write(self.master, b"\x06\x43")
                     elif report[1:4] == b"\x01\x00\xff":             # SOH, block 0: the upload ends
                         self.default_during_restart = self.hub.read_text().strip()
+                        if not self.restarts:
+                            continue
                         (self.path / "authorized").write_text(self.default_during_restart)
                         (self.path / "devnum").write_text("8\n")
         except OSError:
@@ -161,6 +164,43 @@ def test_wake_starts_the_service_only_when_sleep_stopped_it(guard, tmp_path, mon
     guard.main(["wake"])
     guard.main(["wake"])                                  # systemd may run it again: nothing left to do
     assert calls == ["stop", "start"]
+
+
+def test_slow_panel_does_not_use_up_the_time_of_the_unit(guard, panel, monkeypatch):
+    """Past the unit's limit systemd would run "wake" before the computer sleeps, and nothing after it."""
+    firmware = panel(restarts=False)
+    monkeypatch.setattr(guard, "SLEEP_LIMIT", 2.5)
+    monkeypatch.setattr(guard, "APP_DIR", os.path.join(os.path.dirname(GUARD), "..", "..", "share",
+                                                       "big-screen-monitor-display"))
+    monkeypatch.setattr(guard, "service_active", lambda: False)
+    started = time.monotonic()
+    assert guard.main(["sleep"]) == 0
+    assert time.monotonic() - started < 6
+    assert firmware.default_during_restart == "0" and firmware.hub.read_text().strip() == "1"
+
+
+def test_failed_preparation_still_lets_wake_run_after_the_sleep(guard, tmp_path, monkeypatch):
+    device(tmp_path, "1-2", "0483", "0065")
+    calls = []
+
+    def systemctl(argv, **_kwargs):
+        calls.append(argv[1])
+        if argv[1] == "stop":
+            raise subprocess.TimeoutExpired(argv, 30)
+
+    monkeypatch.setattr(guard, "RESTART_MARK", str(tmp_path / "mark"))
+    monkeypatch.setattr(guard, "service_active", lambda: True)
+    monkeypatch.setattr(guard.subprocess, "run", systemctl)
+    assert guard.main(["sleep"]) == 0
+    assert guard.main(["wake"]) == 0
+    assert calls == ["stop", "start"]
+
+
+def test_sleep_ends_before_the_unit_gives_up(guard):
+    with open(os.path.join(os.path.dirname(GUARD), "..", "systemd", "system",
+                           "big-screen-monitor-display-sleep.service"), encoding="utf-8") as handle:
+        limit = next(int(line.partition("=")[2]) for line in handle if line.startswith("TimeoutSec="))
+    assert guard.SLEEP_LIMIT <= limit - 5
 
 
 def test_interrupted_park_restores_the_bus(tmp_path):
