@@ -817,3 +817,41 @@ def test_rebuilt_chips_leave_no_stale_layout_items(qt_env):
     assert window.mode_grid.count() == 1                    # the two old chips left the layout
     window.mode_grid.minimumSize()                          # walking the items is safe
     window.deleteLater()
+
+
+def test_second_launch_shows_the_first_one(qt_env, socket_dir, monkeypatch):
+    from traykit import base, session
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
+    monkeypatch.setattr(base, "setup_logging", lambda _app_id: None)
+    monkeypatch.setattr(base, "QApplication", lambda _argv: qt_env.app)         # one per process
+    made, shown = [], []
+
+    class Tray:
+        app_id, icon_name = session.SCREEN, "none"
+
+        def __init__(self, *_args, **_kwargs):
+            made.append(self)
+            raise RuntimeError("a second instance was started")
+
+    server = base.listen(session.SCREEN, lambda: shown.append(True), lambda: None)
+    try:
+        assert base.run(Tray, ["tray"]) == 0 and made == []
+        deadline = time.monotonic() + 3
+        while not shown and time.monotonic() < deadline:
+            qt_env.app.processEvents()
+        assert shown == [True]
+    finally:
+        server.close()
+
+
+def test_without_qt_no_tray_is_started(monkeypatch):
+    from traykit import session
+    monkeypatch.delenv("BSM_NO_TRAY_START", raising=False)
+    monkeypatch.setattr(session, "qt_available", lambda: False)
+    monkeypatch.setattr(session, "tray_host_available", lambda: True)
+    monkeypatch.setattr(session.autostart, "is_enabled", lambda _app_id: True)
+    monkeypatch.setattr(session, "running", lambda _app_id: False)
+    started = []
+    monkeypatch.setattr(session, "start", started.append)
+    assert session.ensure_trays({"displays": []}, dict, lambda _data: None, lambda _text: None) == []
+    assert started == []
