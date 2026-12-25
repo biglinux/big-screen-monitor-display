@@ -16,42 +16,42 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:515
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:519
 msgid "No media"
 msgstr "Κανένα μέσο"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:523
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:527
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:809
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:157
 #: usr/share/big-screen-monitor-display/media_player_page.py:712
 msgid "Unknown title"
 msgstr "Άγνωστος τίτλος"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:589
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:593
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1223
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:261
 #: usr/share/big-screen-monitor-display/media_player_page.py:738
 msgid "LIVE"
 msgstr "ΖΩΝΤΑΝΑ"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:859
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:863
 msgid "NO SIGNAL"
 msgstr "ΧΩΡΙΣ ΣΗΜΑ"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Playing"
 msgstr "Αναπαραγωγή"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:970
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:974
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Paused"
 msgstr "Σε παύση"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:971
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/displays_page.py:37
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:23
@@ -59,33 +59,33 @@ msgstr "Σε παύση"
 msgid "Stopped"
 msgstr "Διακόπηκε"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 msgid "Vol"
 msgstr "Έντ."
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1025
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1355
 msgid "muted"
 msgstr "σίγαση"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
 msgid "Media agent not running"
 msgstr "Ο πράκτορας πολυμέσων δεν εκτελείται"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:977
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:981
 msgid "No MPRIS player found"
 msgstr "Δεν βρέθηκε πρόγραμμα αναπαραγωγής MPRIS"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:983
 msgid "Waiting for playback"
 msgstr "Αναμονή για αναπαραγωγή"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:980
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:984
 msgid "No media playing"
 msgstr "Δεν αναπαράγεται κανένα μέσο"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1043
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1047
 #: usr/share/big-screen-monitor-display/config_gui.py:709
 msgid "Time"
 msgstr "Ώρα"
@@ -676,179 +676,179 @@ msgid_plural "{count} processes"
 msgstr[0] "{count} διεργασία"
 msgstr[1] "{count} διεργασίες"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:70
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
 msgid "Background service running"
 msgstr "Η υπηρεσία παρασκηνίου εκτελείται"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:71
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:73
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:80
 #, python-brace-format
 msgid "State: {state}"
 msgstr "Κατάσταση: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:72
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:79
 msgid "Service starts with the computer"
 msgstr "Η υπηρεσία ξεκινά μαζί με τον υπολογιστή"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:84
 msgid "Display connected over USB"
 msgstr "Οθόνη συνδεδεμένη μέσω USB"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:85
 msgid "No supported display found. Check the cable and try another USB port."
 msgstr "Δεν βρέθηκε υποστηριζόμενη οθόνη. Ελέγξτε το καλώδιο και δοκιμάστε άλλη θύρα USB."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:86
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
 msgid "Device node"
 msgstr "Κόμβος συσκευής"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:91
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:98
 #, python-brace-format
 msgid "{node}: mode {mode:o}, group {group}"
 msgstr "{node}: δικαιώματα {mode:o}, ομάδα {group}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
 msgid "world writable (old udev rule); reinstall the package or reconnect the display"
 msgstr "εγγράψιμο από όλους (παλιός κανόνας udev)· επανεγκαταστήστε το πακέτο ή επανασυνδέστε την οθόνη"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:94
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:101
 msgid "Display permissions"
 msgstr "Δικαιώματα οθόνης"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:99
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:106
 msgid "Service definition"
 msgstr "Ορισμός υπηρεσίας"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:107
 #, python-brace-format
 msgid "{path} overrides the packaged service; remove it to get the watchdog and the sandbox of this version."
 msgstr "Το {path} παρακάμπτει την υπηρεσία του πακέτου· αφαιρέστε το για να αποκτήσετε το watchdog και την απομόνωση (sandbox) αυτής της έκδοσης."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:102
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:109
 msgid "udev rule installed"
 msgstr "Ο κανόνας udev είναι εγκατεστημένος"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:104
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:111
 msgid "Administrative helper installed"
 msgstr "Το βοηθητικό πρόγραμμα διαχείρισης είναι εγκατεστημένο"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:112
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:116
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:119
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
 msgid "Settings file"
 msgstr "Αρχείο ρυθμίσεων"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:113
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:120
 #, python-brace-format
 msgid "Old per-user settings found in {path}; they can be imported."
 msgstr "Βρέθηκαν παλιές ρυθμίσεις ανά χρήστη στο {path}· μπορούν να εισαχθούν."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:117
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:124
 msgid "Using defaults (no file yet)"
 msgstr "Χρήση προεπιλογών (δεν υπάρχει ακόμα αρχείο)"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:122
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:127
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:129
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
 msgid "Service health report"
 msgstr "Αναφορά κατάστασης υπηρεσίας"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:130
 msgid "The service has not published a health report."
 msgstr "Η υπηρεσία δεν έχει δημοσιεύσει αναφορά κατάστασης."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:128
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
 #, python-brace-format
 msgid "Updated {age:.0f}s ago, state: {state}"
 msgstr "Ενημερώθηκε πριν από {age:.0f} δ, κατάσταση: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:131
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
 msgid "Communication with the display"
 msgstr "Επικοινωνία με την οθόνη"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:142
 msgid "Rendering and transfer pipeline"
 msgstr "Διοχέτευση σχεδίασης και μεταφοράς"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:143
 msgid "A pipeline thread stopped making progress."
 msgstr "Ένα νήμα της διοχέτευσης σταμάτησε να προχωρά."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:136
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
 msgid "All threads are progressing."
 msgstr "Όλα τα νήματα προχωρούν."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:147
 #, python-brace-format
 msgid "Display {name}"
 msgstr "Οθόνη {name}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:152
 msgid "Display waiting for a model choice"
 msgstr "Η οθόνη περιμένει επιλογή μοντέλου"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:145
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
 #, python-brace-format
 msgid "{ids} at {port}: choose its model in My Displays."
 msgstr "{ids} στη θύρα {port}: επιλέξτε το μοντέλο της στη σελίδα «Οι οθόνες μου»."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:149
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:157
 msgid "Recent errors"
 msgstr "Πρόσφατα σφάλματα"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:150
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:158
 #, python-brace-format
 msgid "{count} recent error; last: {message}"
 msgid_plural "{count} recent errors; last: {message}"
 msgstr[0] "{count} πρόσφατο σφάλμα· τελευταίο: {message}"
 msgstr[1] "{count} πρόσφατα σφάλματα· τελευταίο: {message}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:161
 msgid "No recent errors."
 msgstr "Δεν υπάρχουν πρόσφατα σφάλματα."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:162
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:170
 #, python-brace-format
 msgid "The picture could not be sent to the display. The next attempt is in {minutes} min; Reconnect tries now."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:173
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:181
 #, python-brace-format
 msgid "Working normally ({model} {w}x{h})."
 msgstr "Λειτουργεί κανονικά ({model} {w}x{h})."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:174
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:182
 msgid "Transient errors; retrying automatically."
 msgstr "Παροδικά σφάλματα· γίνεται αυτόματη επανάληψη."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:175
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:183
 msgid "Reconnecting to the display..."
 msgstr "Επανασύνδεση με την οθόνη..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:176
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:184
 msgid "Display not found; waiting for it to be connected."
 msgstr "Η οθόνη δεν βρέθηκε· αναμονή για σύνδεσή της."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:177
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:185
 msgid "Connection failed; retrying with increasing intervals."
 msgstr "Η σύνδεση απέτυχε· νέες προσπάθειες με αυξανόμενα διαστήματα."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:178
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:186
 #, fuzzy
 msgid "The display does not respond. A new attempt is made every minute."
 msgstr "Η οθόνη δεν αποκρίνεται. Η υπηρεσία θα επανεκκινηθεί αυτόματα."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:179
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:187
 msgid "Starting..."
 msgstr "Εκκίνηση..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:180
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:188
 msgid "Service stopped."
 msgstr "Η υπηρεσία διακόπηκε."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:192
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:200
 msgid "suggested action"
 msgstr "προτεινόμενη ενέργεια"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:201
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:209
 msgid "Note: the panels do not report what they display; a successful transfer means the device accepted the data."
 msgstr "Σημείωση: τα πάνελ δεν αναφέρουν τι εμφανίζουν· μια επιτυχής μεταφορά σημαίνει ότι η συσκευή δέχτηκε τα δεδομένα."
 
@@ -2044,8 +2044,8 @@ msgid "Fluid"
 msgstr "Ομαλό"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:245
-#: usr/share/big-screen-monitor-display/config_gui.py:1409
-#: usr/share/big-screen-monitor-display/config_gui.py:1457
+#: usr/share/big-screen-monitor-display/config_gui.py:1413
+#: usr/share/big-screen-monitor-display/config_gui.py:1461
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:64
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:113
 msgid "Big Screen Monitor Display"
@@ -2764,7 +2764,7 @@ msgid "Service restarted."
 msgstr "Η υπηρεσία επανεκκινήθηκε."
 
 #: usr/share/big-screen-monitor-display/config_gui.py:868
-#: usr/share/big-screen-monitor-display/config_gui.py:1353
+#: usr/share/big-screen-monitor-display/config_gui.py:1357
 msgid "Export diagnostics"
 msgstr "Εξαγωγή διαγνωστικών"
 
@@ -3041,46 +3041,55 @@ msgid "Enable"
 msgstr "Ενεργοποίηση"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:1310
+#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
+#: usr/share/big-screen-monitor-display/displays_page.py:534
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
+#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
+msgid "Reconnect"
+msgstr "Επανασύνδεση"
+
+#: usr/share/big-screen-monitor-display/config_gui.py:1310
 msgid "Import"
 msgstr "Εισαγωγή"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1314
+#: usr/share/big-screen-monitor-display/config_gui.py:1318
 msgid "Done."
 msgstr "Έγινε."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1320
+#: usr/share/big-screen-monitor-display/config_gui.py:1324
 msgid "No problems found."
 msgstr "Δεν βρέθηκαν προβλήματα."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1321
+#: usr/share/big-screen-monitor-display/config_gui.py:1325
 #, python-brace-format
 msgid "{count} item needs attention."
 msgid_plural "{count} items need attention."
 msgstr[0] "{count} στοιχείο χρειάζεται προσοχή."
 msgstr[1] "{count} στοιχεία χρειάζονται προσοχή."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1334
+#: usr/share/big-screen-monitor-display/config_gui.py:1338
 msgid "(journal not readable by this user)"
 msgstr "(το ημερολόγιο δεν είναι αναγνώσιμο από αυτόν τον χρήστη)"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1348
+#: usr/share/big-screen-monitor-display/config_gui.py:1352
 msgid "Report copied. Paste it into the form."
 msgstr "Η αναφορά αντιγράφηκε. Επικολλήστε την στη φόρμα."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1369
+#: usr/share/big-screen-monitor-display/config_gui.py:1373
 #, python-brace-format
 msgid "Report saved to {path}"
 msgstr "Η αναφορά αποθηκεύτηκε στο {path}"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1371
+#: usr/share/big-screen-monitor-display/config_gui.py:1375
 msgid "Could not save the report"
 msgstr "Δεν ήταν δυνατή η αποθήκευση της αναφοράς"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1461
+#: usr/share/big-screen-monitor-display/config_gui.py:1465
 msgid "Free hardware monitor for small USB displays, with themes, the Brother Away island, the Kojiro studio and the Big Media Player."
 msgstr "Δωρεάν πρόγραμμα παρακολούθησης υλικού για μικρές οθόνες USB, με θέματα, το νησί του Brother Away, το στούντιο Kojiro και το Big Media Player."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1463
+#: usr/share/big-screen-monitor-display/config_gui.py:1467
 msgid "Testing"
 msgstr "Δοκιμή"
 
@@ -3238,14 +3247,6 @@ msgstr "Διαμόρφωση…"
 #: usr/share/big-screen-monitor-display/screentray/app.py:246
 msgid "Open the complete configuration window"
 msgstr "Άνοιγμα του πλήρους παραθύρου διαμόρφωσης"
-
-#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
-#: usr/share/big-screen-monitor-display/displays_page.py:534
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
-#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
-msgid "Reconnect"
-msgstr "Επανασύνδεση"
 
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:273
 msgid "Close and reopen this cooler only"

@@ -16,42 +16,42 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n!=1);\n"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:515
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:519
 msgid "No media"
 msgstr "Meedia puudub"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:523
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:527
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:809
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:157
 #: usr/share/big-screen-monitor-display/media_player_page.py:712
 msgid "Unknown title"
 msgstr "Tundmatu pealkiri"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:589
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:593
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1223
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:261
 #: usr/share/big-screen-monitor-display/media_player_page.py:738
 msgid "LIVE"
 msgstr "OTSE"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:859
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:863
 msgid "NO SIGNAL"
 msgstr "SIGNAAL PUUDUB"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Playing"
 msgstr "Mängib"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:970
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:974
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Paused"
 msgstr "Paus"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:971
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/displays_page.py:37
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:23
@@ -59,33 +59,33 @@ msgstr "Paus"
 msgid "Stopped"
 msgstr "Peatatud"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 msgid "Vol"
 msgstr "Heli"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1025
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1355
 msgid "muted"
 msgstr "tumm"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
 msgid "Media agent not running"
 msgstr "Meediaagent ei tööta"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:977
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:981
 msgid "No MPRIS player found"
 msgstr "MPRIS-mängijat ei leitud"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:983
 msgid "Waiting for playback"
 msgstr "Taasesituse ootamine"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:980
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:984
 msgid "No media playing"
 msgstr "Meediat ei mängita"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1043
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1047
 #: usr/share/big-screen-monitor-display/config_gui.py:709
 msgid "Time"
 msgstr "Aeg"
@@ -676,179 +676,179 @@ msgid_plural "{count} processes"
 msgstr[0] "{count} protsess"
 msgstr[1] "{count} protsessi"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:70
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
 msgid "Background service running"
 msgstr "Taustateenus töötab"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:71
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:73
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:80
 #, python-brace-format
 msgid "State: {state}"
 msgstr "Olek: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:72
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:79
 msgid "Service starts with the computer"
 msgstr "Teenus käivitub koos arvutiga"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:84
 msgid "Display connected over USB"
 msgstr "Kuvar on USB kaudu ühendatud"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:85
 msgid "No supported display found. Check the cable and try another USB port."
 msgstr "Toetatud kuvarit ei leitud. Kontrolli kaablit ja proovi teist USB-porti."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:86
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
 msgid "Device node"
 msgstr "Seadmefail"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:91
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:98
 #, python-brace-format
 msgid "{node}: mode {mode:o}, group {group}"
 msgstr "{node}: režiim {mode:o}, grupp {group}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
 msgid "world writable (old udev rule); reinstall the package or reconnect the display"
 msgstr "kõigile kirjutatav (vana udev-reegel); paigalda pakett uuesti või ühenda kuvar uuesti"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:94
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:101
 msgid "Display permissions"
 msgstr "Kuvari õigused"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:99
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:106
 msgid "Service definition"
 msgstr "Teenuse definitsioon"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:107
 #, python-brace-format
 msgid "{path} overrides the packaged service; remove it to get the watchdog and the sandbox of this version."
 msgstr "{path} asendab paketiga kaasa tulnud teenuse; eemalda see, et saada selle versiooni valvetaimer ja liivakast."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:102
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:109
 msgid "udev rule installed"
 msgstr "udev-reegel on paigaldatud"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:104
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:111
 msgid "Administrative helper installed"
 msgstr "Haldusabiprogramm on paigaldatud"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:112
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:116
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:119
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
 msgid "Settings file"
 msgstr "Seadistusfail"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:113
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:120
 #, python-brace-format
 msgid "Old per-user settings found in {path}; they can be imported."
 msgstr "Asukohas {path} leiti vanad kasutajapõhised seadistused; neid saab importida."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:117
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:124
 msgid "Using defaults (no file yet)"
 msgstr "Kasutatakse vaikeväärtusi (faili veel pole)"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:122
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:127
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:129
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
 msgid "Service health report"
 msgstr "Teenuse tervisearuanne"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:130
 msgid "The service has not published a health report."
 msgstr "Teenus pole tervisearuannet avaldanud."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:128
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
 #, python-brace-format
 msgid "Updated {age:.0f}s ago, state: {state}"
 msgstr "Uuendatud {age:.0f} s tagasi, olek: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:131
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
 msgid "Communication with the display"
 msgstr "Suhtlus kuvariga"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:142
 msgid "Rendering and transfer pipeline"
 msgstr "Renderdus- ja edastuskonveier"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:143
 msgid "A pipeline thread stopped making progress."
 msgstr "Konveieri lõim ei liigu enam edasi."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:136
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
 msgid "All threads are progressing."
 msgstr "Kõik lõimed liiguvad edasi."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:147
 #, python-brace-format
 msgid "Display {name}"
 msgstr "Kuvar {name}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:152
 msgid "Display waiting for a model choice"
 msgstr "Kuvar ootab mudeli valimist"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:145
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
 #, python-brace-format
 msgid "{ids} at {port}: choose its model in My Displays."
 msgstr "{ids} pordis {port}: vali selle mudel lehel „Minu kuvarid“."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:149
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:157
 msgid "Recent errors"
 msgstr "Hiljutised vead"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:150
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:158
 #, python-brace-format
 msgid "{count} recent error; last: {message}"
 msgid_plural "{count} recent errors; last: {message}"
 msgstr[0] "{count} hiljutine viga; viimane: {message}"
 msgstr[1] "{count} hiljutist viga; viimane: {message}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:161
 msgid "No recent errors."
 msgstr "Hiljutisi vigu pole."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:162
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:170
 #, python-brace-format
 msgid "The picture could not be sent to the display. The next attempt is in {minutes} min; Reconnect tries now."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:173
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:181
 #, python-brace-format
 msgid "Working normally ({model} {w}x{h})."
 msgstr "Töötab normaalselt ({model} {w}x{h})."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:174
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:182
 msgid "Transient errors; retrying automatically."
 msgstr "Ajutised vead; proovitakse automaatselt uuesti."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:175
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:183
 msgid "Reconnecting to the display..."
 msgstr "Kuvariga taasühendumine..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:176
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:184
 msgid "Display not found; waiting for it to be connected."
 msgstr "Kuvarit ei leitud; oodatakse selle ühendamist."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:177
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:185
 msgid "Connection failed; retrying with increasing intervals."
 msgstr "Ühendus nurjus; proovitakse uuesti üha pikemate vahedega."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:178
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:186
 #, fuzzy
 msgid "The display does not respond. A new attempt is made every minute."
 msgstr "Kuvar ei vasta. Teenus taaskäivitatakse automaatselt."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:179
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:187
 msgid "Starting..."
 msgstr "Käivitamine..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:180
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:188
 msgid "Service stopped."
 msgstr "Teenus on peatatud."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:192
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:200
 msgid "suggested action"
 msgstr "soovitatav toiming"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:201
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:209
 msgid "Note: the panels do not report what they display; a successful transfer means the device accepted the data."
 msgstr "Märkus: paneelid ei teata, mida nad kuvavad; edukas edastus tähendab, et seade võttis andmed vastu."
 
@@ -2044,8 +2044,8 @@ msgid "Fluid"
 msgstr "Sujuv"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:245
-#: usr/share/big-screen-monitor-display/config_gui.py:1409
-#: usr/share/big-screen-monitor-display/config_gui.py:1457
+#: usr/share/big-screen-monitor-display/config_gui.py:1413
+#: usr/share/big-screen-monitor-display/config_gui.py:1461
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:64
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:113
 msgid "Big Screen Monitor Display"
@@ -2764,7 +2764,7 @@ msgid "Service restarted."
 msgstr "Teenus on taaskäivitatud."
 
 #: usr/share/big-screen-monitor-display/config_gui.py:868
-#: usr/share/big-screen-monitor-display/config_gui.py:1353
+#: usr/share/big-screen-monitor-display/config_gui.py:1357
 msgid "Export diagnostics"
 msgstr "Ekspordi diagnostika"
 
@@ -3041,46 +3041,55 @@ msgid "Enable"
 msgstr "Luba"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:1310
+#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
+#: usr/share/big-screen-monitor-display/displays_page.py:534
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
+#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
+msgid "Reconnect"
+msgstr "Ühenda uuesti"
+
+#: usr/share/big-screen-monitor-display/config_gui.py:1310
 msgid "Import"
 msgstr "Impordi"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1314
+#: usr/share/big-screen-monitor-display/config_gui.py:1318
 msgid "Done."
 msgstr "Valmis."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1320
+#: usr/share/big-screen-monitor-display/config_gui.py:1324
 msgid "No problems found."
 msgstr "Probleeme ei leitud."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1321
+#: usr/share/big-screen-monitor-display/config_gui.py:1325
 #, python-brace-format
 msgid "{count} item needs attention."
 msgid_plural "{count} items need attention."
 msgstr[0] "{count} element vajab tähelepanu."
 msgstr[1] "{count} elementi vajab tähelepanu."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1334
+#: usr/share/big-screen-monitor-display/config_gui.py:1338
 msgid "(journal not readable by this user)"
 msgstr "(see kasutaja ei saa journalit lugeda)"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1348
+#: usr/share/big-screen-monitor-display/config_gui.py:1352
 msgid "Report copied. Paste it into the form."
 msgstr "Aruanne kopeeritud. Kleebi see vormi."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1369
+#: usr/share/big-screen-monitor-display/config_gui.py:1373
 #, python-brace-format
 msgid "Report saved to {path}"
 msgstr "Aruanne on salvestatud: {path}"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1371
+#: usr/share/big-screen-monitor-display/config_gui.py:1375
 msgid "Could not save the report"
 msgstr "Aruande salvestamine nurjus"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1461
+#: usr/share/big-screen-monitor-display/config_gui.py:1465
 msgid "Free hardware monitor for small USB displays, with themes, the Brother Away island, the Kojiro studio and the Big Media Player."
 msgstr "Vaba riistvarajälgija väikestele USB-kuvaritele – teemade, Brother Away saare, Kojiro stuudio ja Big Media Playeriga."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1463
+#: usr/share/big-screen-monitor-display/config_gui.py:1467
 msgid "Testing"
 msgstr "Testimine"
 
@@ -3238,14 +3247,6 @@ msgstr "Seadistamine…"
 #: usr/share/big-screen-monitor-display/screentray/app.py:246
 msgid "Open the complete configuration window"
 msgstr "Ava täielik seadistusaken"
-
-#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
-#: usr/share/big-screen-monitor-display/displays_page.py:534
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
-#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
-msgid "Reconnect"
-msgstr "Ühenda uuesti"
 
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:273
 msgid "Close and reopen this cooler only"

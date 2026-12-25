@@ -16,42 +16,42 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:515
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:519
 msgid "No media"
 msgstr "Ingen medier"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:523
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:527
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:809
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:157
 #: usr/share/big-screen-monitor-display/media_player_page.py:712
 msgid "Unknown title"
 msgstr "Ukjent tittel"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:589
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:593
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1223
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:261
 #: usr/share/big-screen-monitor-display/media_player_page.py:738
 msgid "LIVE"
 msgstr "DIREKTE"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:859
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:863
 msgid "NO SIGNAL"
 msgstr "INGEN SIGNAL"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Playing"
 msgstr "Spiller"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:970
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:974
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Paused"
 msgstr "Pauset"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:971
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/displays_page.py:37
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:23
@@ -59,33 +59,33 @@ msgstr "Pauset"
 msgid "Stopped"
 msgstr "Stoppet"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 msgid "Vol"
 msgstr "Vol"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1025
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1355
 msgid "muted"
 msgstr "dempet"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
 msgid "Media agent not running"
 msgstr "Medieagenten kjører ikke"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:977
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:981
 msgid "No MPRIS player found"
 msgstr "Fant ingen MPRIS-spiller"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:983
 msgid "Waiting for playback"
 msgstr "Venter på avspilling"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:980
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:984
 msgid "No media playing"
 msgstr "Ingen medier spilles"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1043
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1047
 #: usr/share/big-screen-monitor-display/config_gui.py:709
 msgid "Time"
 msgstr "Tid"
@@ -676,179 +676,179 @@ msgid_plural "{count} processes"
 msgstr[0] "{count} prosess"
 msgstr[1] "{count} prosesser"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:70
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
 msgid "Background service running"
 msgstr "Bakgrunnstjenesten kjører"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:71
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:73
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:80
 #, python-brace-format
 msgid "State: {state}"
 msgstr "Tilstand: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:72
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:79
 msgid "Service starts with the computer"
 msgstr "Tjenesten starter sammen med datamaskinen"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:84
 msgid "Display connected over USB"
 msgstr "Skjerm tilkoblet via USB"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:85
 msgid "No supported display found. Check the cable and try another USB port."
 msgstr "Fant ingen støttet skjerm. Kontroller kabelen og prøv en annen USB-port."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:86
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
 msgid "Device node"
 msgstr "Enhetsnode"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:91
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:98
 #, python-brace-format
 msgid "{node}: mode {mode:o}, group {group}"
 msgstr "{node}: modus {mode:o}, gruppe {group}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
 msgid "world writable (old udev rule); reinstall the package or reconnect the display"
 msgstr "skrivbar for alle (gammel udev-regel); installer pakken på nytt eller koble til skjermen igjen"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:94
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:101
 msgid "Display permissions"
 msgstr "Skjermtillatelser"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:99
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:106
 msgid "Service definition"
 msgstr "Tjenestedefinisjon"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:107
 #, python-brace-format
 msgid "{path} overrides the packaged service; remove it to get the watchdog and the sandbox of this version."
 msgstr "{path} overstyrer tjenesten fra pakken; fjern den for å få vakthunden og sandkassen i denne versjonen."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:102
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:109
 msgid "udev rule installed"
 msgstr "udev-regel installert"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:104
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:111
 msgid "Administrative helper installed"
 msgstr "Administrativt hjelpeprogram installert"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:112
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:116
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:119
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
 msgid "Settings file"
 msgstr "Innstillingsfil"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:113
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:120
 #, python-brace-format
 msgid "Old per-user settings found in {path}; they can be imported."
 msgstr "Gamle innstillinger per bruker funnet i {path}; de kan importeres."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:117
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:124
 msgid "Using defaults (no file yet)"
 msgstr "Bruker standardverdier (ingen fil ennå)"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:122
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:127
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:129
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
 msgid "Service health report"
 msgstr "Helserapport for tjenesten"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:130
 msgid "The service has not published a health report."
 msgstr "Tjenesten har ikke publisert noen helserapport."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:128
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
 #, python-brace-format
 msgid "Updated {age:.0f}s ago, state: {state}"
 msgstr "Oppdatert for {age:.0f} s siden, tilstand: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:131
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
 msgid "Communication with the display"
 msgstr "Kommunikasjon med skjermen"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:142
 msgid "Rendering and transfer pipeline"
 msgstr "Rendrings- og overføringskjede"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:143
 msgid "A pipeline thread stopped making progress."
 msgstr "En tråd i rendringskjeden sluttet å gjøre framskritt."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:136
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
 msgid "All threads are progressing."
 msgstr "Alle tråder gjør framskritt."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:147
 #, python-brace-format
 msgid "Display {name}"
 msgstr "Skjerm {name}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:152
 msgid "Display waiting for a model choice"
 msgstr "Skjerm som venter på valg av modell"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:145
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
 #, python-brace-format
 msgid "{ids} at {port}: choose its model in My Displays."
 msgstr "{ids} på {port}: velg modellen i Mine skjermer."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:149
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:157
 msgid "Recent errors"
 msgstr "Nylige feil"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:150
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:158
 #, python-brace-format
 msgid "{count} recent error; last: {message}"
 msgid_plural "{count} recent errors; last: {message}"
 msgstr[0] "{count} nylig feil; siste: {message}"
 msgstr[1] "{count} nylige feil; siste: {message}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:161
 msgid "No recent errors."
 msgstr "Ingen nylige feil."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:162
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:170
 #, python-brace-format
 msgid "The picture could not be sent to the display. The next attempt is in {minutes} min; Reconnect tries now."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:173
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:181
 #, python-brace-format
 msgid "Working normally ({model} {w}x{h})."
 msgstr "Fungerer normalt ({model} {w}x{h})."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:174
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:182
 msgid "Transient errors; retrying automatically."
 msgstr "Forbigående feil; prøver igjen automatisk."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:175
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:183
 msgid "Reconnecting to the display..."
 msgstr "Kobler til skjermen igjen..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:176
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:184
 msgid "Display not found; waiting for it to be connected."
 msgstr "Fant ikke skjermen; venter på at den kobles til."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:177
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:185
 msgid "Connection failed; retrying with increasing intervals."
 msgstr "Tilkoblingen mislyktes; prøver igjen med økende intervaller."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:178
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:186
 #, fuzzy
 msgid "The display does not respond. A new attempt is made every minute."
 msgstr "Skjermen svarer ikke. Tjenesten startes automatisk på nytt."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:179
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:187
 msgid "Starting..."
 msgstr "Starter..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:180
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:188
 msgid "Service stopped."
 msgstr "Tjenesten er stoppet."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:192
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:200
 msgid "suggested action"
 msgstr "foreslått handling"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:201
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:209
 msgid "Note: the panels do not report what they display; a successful transfer means the device accepted the data."
 msgstr "Merk: panelene rapporterer ikke hva de viser; en vellykket overføring betyr at enheten tok imot dataene."
 
@@ -2044,8 +2044,8 @@ msgid "Fluid"
 msgstr "Flytende"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:245
-#: usr/share/big-screen-monitor-display/config_gui.py:1409
-#: usr/share/big-screen-monitor-display/config_gui.py:1457
+#: usr/share/big-screen-monitor-display/config_gui.py:1413
+#: usr/share/big-screen-monitor-display/config_gui.py:1461
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:64
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:113
 msgid "Big Screen Monitor Display"
@@ -2764,7 +2764,7 @@ msgid "Service restarted."
 msgstr "Tjenesten er startet på nytt."
 
 #: usr/share/big-screen-monitor-display/config_gui.py:868
-#: usr/share/big-screen-monitor-display/config_gui.py:1353
+#: usr/share/big-screen-monitor-display/config_gui.py:1357
 msgid "Export diagnostics"
 msgstr "Eksporter diagnostikk"
 
@@ -3041,46 +3041,55 @@ msgid "Enable"
 msgstr "Slå på"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:1310
+#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
+#: usr/share/big-screen-monitor-display/displays_page.py:534
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
+#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
+msgid "Reconnect"
+msgstr "Koble til igjen"
+
+#: usr/share/big-screen-monitor-display/config_gui.py:1310
 msgid "Import"
 msgstr "Importer"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1314
+#: usr/share/big-screen-monitor-display/config_gui.py:1318
 msgid "Done."
 msgstr "Ferdig."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1320
+#: usr/share/big-screen-monitor-display/config_gui.py:1324
 msgid "No problems found."
 msgstr "Fant ingen problemer."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1321
+#: usr/share/big-screen-monitor-display/config_gui.py:1325
 #, python-brace-format
 msgid "{count} item needs attention."
 msgid_plural "{count} items need attention."
 msgstr[0] "{count} element trenger oppmerksomhet."
 msgstr[1] "{count} elementer trenger oppmerksomhet."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1334
+#: usr/share/big-screen-monitor-display/config_gui.py:1338
 msgid "(journal not readable by this user)"
 msgstr "(journalen kan ikke leses av denne brukeren)"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1348
+#: usr/share/big-screen-monitor-display/config_gui.py:1352
 msgid "Report copied. Paste it into the form."
 msgstr "Rapporten er kopiert. Lim den inn i skjemaet."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1369
+#: usr/share/big-screen-monitor-display/config_gui.py:1373
 #, python-brace-format
 msgid "Report saved to {path}"
 msgstr "Rapporten er lagret i {path}"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1371
+#: usr/share/big-screen-monitor-display/config_gui.py:1375
 msgid "Could not save the report"
 msgstr "Klarte ikke å lagre rapporten"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1461
+#: usr/share/big-screen-monitor-display/config_gui.py:1465
 msgid "Free hardware monitor for small USB displays, with themes, the Brother Away island, the Kojiro studio and the Big Media Player."
 msgstr "Fri maskinvaremonitor for små USB-skjermer, med temaer, Brother Away-øya, Kojiro-studioet og Big Media Player."
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1463
+#: usr/share/big-screen-monitor-display/config_gui.py:1467
 msgid "Testing"
 msgstr "Testing"
 
@@ -3238,14 +3247,6 @@ msgstr "Oppsett…"
 #: usr/share/big-screen-monitor-display/screentray/app.py:246
 msgid "Open the complete configuration window"
 msgstr "Åpne hele oppsettsvinduet"
-
-#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
-#: usr/share/big-screen-monitor-display/displays_page.py:534
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
-#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
-msgid "Reconnect"
-msgstr "Koble til igjen"
 
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:273
 msgid "Close and reopen this cooler only"

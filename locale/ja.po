@@ -16,42 +16,42 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:515
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:519
 msgid "No media"
 msgstr "メディアなし"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:523
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:527
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:809
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:157
 #: usr/share/big-screen-monitor-display/media_player_page.py:712
 msgid "Unknown title"
 msgstr "不明なタイトル"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:589
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:593
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1223
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/skins.py:261
 #: usr/share/big-screen-monitor-display/media_player_page.py:738
 msgid "LIVE"
 msgstr "ライブ"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:859
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:863
 msgid "NO SIGNAL"
 msgstr "信号なし"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Playing"
 msgstr "再生中"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:970
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:974
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/media_player_page.py:49
 msgid "Paused"
 msgstr "一時停止"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:933
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:971
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:937
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/stage.py:78
 #: usr/share/big-screen-monitor-display/displays_page.py:37
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:23
@@ -59,33 +59,33 @@ msgstr "一時停止"
 msgid "Stopped"
 msgstr "停止"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 msgid "Vol"
 msgstr "音量"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:938
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:942
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1025
 #: usr/share/big-screen-monitor-display/bsmd/bigmedia/modern/base.py:1355
 msgid "muted"
 msgstr "ミュート"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:975
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
 msgid "Media agent not running"
 msgstr "メディアエージェントが実行されていません"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:977
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:981
 msgid "No MPRIS player found"
 msgstr "MPRIS プレーヤーが見つかりません"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:979
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:983
 msgid "Waiting for playback"
 msgstr "再生を待機中"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:980
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:984
 msgid "No media playing"
 msgstr "再生中のメディアはありません"
 
-#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1043
+#: usr/share/big-screen-monitor-display/bsmd/bigmedia/__init__.py:1047
 #: usr/share/big-screen-monitor-display/config_gui.py:709
 msgid "Time"
 msgstr "時刻"
@@ -675,178 +675,178 @@ msgid "{count} process"
 msgid_plural "{count} processes"
 msgstr[0] "{count} プロセス"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:70
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
 msgid "Background service running"
 msgstr "バックグラウンドサービスが実行中"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:71
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:73
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:80
 #, python-brace-format
 msgid "State: {state}"
 msgstr "状態: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:72
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:79
 msgid "Service starts with the computer"
 msgstr "コンピューターの起動時にサービスを開始"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:77
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:84
 msgid "Display connected over USB"
 msgstr "ディスプレイが USB で接続済み"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:78
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:85
 msgid "No supported display found. Check the cable and try another USB port."
 msgstr "対応するディスプレイが見つかりません。ケーブルを確認し、別の USB ポートを試してください。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:86
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
 msgid "Device node"
 msgstr "デバイスノード"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:91
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:98
 #, python-brace-format
 msgid "{node}: mode {mode:o}, group {group}"
 msgstr "{node}: モード {mode:o}、グループ {group}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:93
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
 msgid "world writable (old udev rule); reinstall the package or reconnect the display"
 msgstr "誰でも書き込み可能 (古い udev ルール)。パッケージを再インストールするか、ディスプレイを接続し直してください"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:94
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:101
 msgid "Display permissions"
 msgstr "ディスプレイの権限"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:99
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:106
 msgid "Service definition"
 msgstr "サービス定義"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:100
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:107
 #, python-brace-format
 msgid "{path} overrides the packaged service; remove it to get the watchdog and the sandbox of this version."
 msgstr "{path} がパッケージのサービスを上書きしています。このバージョンのウォッチドッグとサンドボックスを使うには削除してください。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:102
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:109
 msgid "udev rule installed"
 msgstr "udev ルールがインストール済み"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:104
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:111
 msgid "Administrative helper installed"
 msgstr "管理ヘルパーがインストール済み"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:112
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:116
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:119
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
 msgid "Settings file"
 msgstr "設定ファイル"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:113
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:120
 #, python-brace-format
 msgid "Old per-user settings found in {path}; they can be imported."
 msgstr "{path} に古いユーザー別設定が見つかりました。インポートできます。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:117
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:124
 msgid "Using defaults (no file yet)"
 msgstr "デフォルトを使用中 (ファイルはまだありません)"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:122
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:127
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:129
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
 msgid "Service health report"
 msgstr "サービスのヘルスレポート"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:123
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:130
 msgid "The service has not published a health report."
 msgstr "サービスはヘルスレポートを公開していません。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:128
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
 #, python-brace-format
 msgid "Updated {age:.0f}s ago, state: {state}"
 msgstr "{age:.0f} 秒前に更新、状態: {state}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:131
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
 msgid "Communication with the display"
 msgstr "ディスプレイとの通信"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:134
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:142
 msgid "Rendering and transfer pipeline"
 msgstr "レンダリングと転送のパイプライン"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:135
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:143
 msgid "A pipeline thread stopped making progress."
 msgstr "パイプラインのスレッドが進行を停止しました。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:136
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
 msgid "All threads are progressing."
 msgstr "すべてのスレッドが進行中です。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:139
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:147
 #, python-brace-format
 msgid "Display {name}"
 msgstr "ディスプレイ {name}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:144
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:152
 msgid "Display waiting for a model choice"
 msgstr "ディスプレイがモデルの選択を待っています"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:145
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
 #, python-brace-format
 msgid "{ids} at {port}: choose its model in My Displays."
 msgstr "{port} の {ids}: マイディスプレイでモデルを選択してください。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:149
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:157
 msgid "Recent errors"
 msgstr "最近のエラー"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:150
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:158
 #, python-brace-format
 msgid "{count} recent error; last: {message}"
 msgid_plural "{count} recent errors; last: {message}"
 msgstr[0] "最近のエラー {count} 件、最後: {message}"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:153
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:161
 msgid "No recent errors."
 msgstr "最近のエラーはありません。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:162
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:170
 #, python-brace-format
 msgid "The picture could not be sent to the display. The next attempt is in {minutes} min; Reconnect tries now."
 msgstr ""
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:173
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:181
 #, python-brace-format
 msgid "Working normally ({model} {w}x{h})."
 msgstr "正常に動作中 ({model} {w}x{h})。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:174
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:182
 msgid "Transient errors; retrying automatically."
 msgstr "一時的なエラー。自動的に再試行しています。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:175
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:183
 msgid "Reconnecting to the display..."
 msgstr "ディスプレイに再接続中..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:176
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:184
 msgid "Display not found; waiting for it to be connected."
 msgstr "ディスプレイが見つかりません。接続されるのを待っています。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:177
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:185
 msgid "Connection failed; retrying with increasing intervals."
 msgstr "接続に失敗しました。間隔を延ばしながら再試行しています。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:178
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:186
 #, fuzzy
 msgid "The display does not respond. A new attempt is made every minute."
 msgstr "ディスプレイが応答しません。サービスは自動的に再起動されます。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:179
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:187
 msgid "Starting..."
 msgstr "起動中..."
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:180
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:188
 msgid "Service stopped."
 msgstr "サービスは停止しています。"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:192
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:200
 msgid "suggested action"
 msgstr "推奨される対処"
 
-#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:201
+#: usr/share/big-screen-monitor-display/bsmd/diagnostics.py:209
 msgid "Note: the panels do not report what they display; a successful transfer means the device accepted the data."
 msgstr "注意: パネルは表示内容を報告しません。転送の成功は、デバイスがデータを受け入れたことを意味します。"
 
@@ -2040,8 +2040,8 @@ msgid "Fluid"
 msgstr "なめらか"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:245
-#: usr/share/big-screen-monitor-display/config_gui.py:1409
-#: usr/share/big-screen-monitor-display/config_gui.py:1457
+#: usr/share/big-screen-monitor-display/config_gui.py:1413
+#: usr/share/big-screen-monitor-display/config_gui.py:1461
 #: usr/share/big-screen-monitor-display/gui/dashboard.py:64
 #: usr/share/big-screen-monitor-display/gui/preferences_page.py:113
 msgid "Big Screen Monitor Display"
@@ -2760,7 +2760,7 @@ msgid "Service restarted."
 msgstr "サービスを再起動しました。"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:868
-#: usr/share/big-screen-monitor-display/config_gui.py:1353
+#: usr/share/big-screen-monitor-display/config_gui.py:1357
 msgid "Export diagnostics"
 msgstr "診断結果をエクスポート"
 
@@ -3035,45 +3035,54 @@ msgid "Enable"
 msgstr "有効にする"
 
 #: usr/share/big-screen-monitor-display/config_gui.py:1310
+#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
+#: usr/share/big-screen-monitor-display/displays_page.py:534
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
+#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
+#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
+msgid "Reconnect"
+msgstr "再接続"
+
+#: usr/share/big-screen-monitor-display/config_gui.py:1310
 msgid "Import"
 msgstr "インポート"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1314
+#: usr/share/big-screen-monitor-display/config_gui.py:1318
 msgid "Done."
 msgstr "完了しました。"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1320
+#: usr/share/big-screen-monitor-display/config_gui.py:1324
 msgid "No problems found."
 msgstr "問題は見つかりませんでした。"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1321
+#: usr/share/big-screen-monitor-display/config_gui.py:1325
 #, python-brace-format
 msgid "{count} item needs attention."
 msgid_plural "{count} items need attention."
 msgstr[0] "{count} 件の項目に注意が必要です。"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1334
+#: usr/share/big-screen-monitor-display/config_gui.py:1338
 msgid "(journal not readable by this user)"
 msgstr "(このユーザーはジャーナルを読み取れません)"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1348
+#: usr/share/big-screen-monitor-display/config_gui.py:1352
 msgid "Report copied. Paste it into the form."
 msgstr "レポートをコピーしました。フォームに貼り付けてください。"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1369
+#: usr/share/big-screen-monitor-display/config_gui.py:1373
 #, python-brace-format
 msgid "Report saved to {path}"
 msgstr "レポートを {path} に保存しました"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1371
+#: usr/share/big-screen-monitor-display/config_gui.py:1375
 msgid "Could not save the report"
 msgstr "レポートを保存できませんでした"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1461
+#: usr/share/big-screen-monitor-display/config_gui.py:1465
 msgid "Free hardware monitor for small USB displays, with themes, the Brother Away island, the Kojiro studio and the Big Media Player."
 msgstr "小型 USB ディスプレイ向けの無料ハードウェアモニター。テーマ、Brother Away の島、Kojiro スタジオ、Big Media Player を搭載。"
 
-#: usr/share/big-screen-monitor-display/config_gui.py:1463
+#: usr/share/big-screen-monitor-display/config_gui.py:1467
 msgid "Testing"
 msgstr "テスト中"
 
@@ -3231,14 +3240,6 @@ msgstr "設定…"
 #: usr/share/big-screen-monitor-display/screentray/app.py:246
 msgid "Open the complete configuration window"
 msgstr "完全な設定ウィンドウを開きます"
-
-#: usr/share/big-screen-monitor-display/deepcooltray/app.py:272
-#: usr/share/big-screen-monitor-display/displays_page.py:534
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:260
-#: usr/share/big-screen-monitor-display/gui/dashboard.py:267
-#: usr/share/big-screen-monitor-display/gui/deepcool_page.py:299
-msgid "Reconnect"
-msgstr "再接続"
 
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:273
 msgid "Close and reopen this cooler only"
