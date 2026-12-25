@@ -54,7 +54,7 @@ class MainActivity : Activity() {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(Ui.dp(c, 64), Ui.dp(c, 64)))
             addView(Ui.column(c).apply {
-                setPadding(Ui.dp(c, 16), 0, 0, 0)
+                setPaddingRelative(Ui.dp(c, 16), 0, 0, 0)
                 addView(Ui.text(c, getString(R.string.app_name), 22f, R.color.text, true))
                 addView(Ui.body(c, getString(R.string.tagline)))
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -78,13 +78,13 @@ class MainActivity : Activity() {
         val status = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(c, 4), 0, 0, Ui.dp(c, 8))
+            setPaddingRelative(Ui.dp(c, 4), 0, 0, Ui.dp(c, 8))
         }
         foundProgress = ProgressBar(c, null, android.R.attr.progressBarStyleSmall)
         foundStatus = Ui.body(c, "")
         status.addView(foundProgress)
         status.addView(foundStatus, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            leftMargin = Ui.dp(c, 12)
+            marginStart = Ui.dp(c, 12)
         })
         root.addView(status)
         foundBox = Ui.card(c).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 4)) }
@@ -178,7 +178,7 @@ class MainActivity : Activity() {
                 try {
                     startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
                 } catch (error: ActivityNotFoundException) {
-                    // no camera app
+                    Ui.toast(this, R.string.no_camera)
                 }
             }
             .setNegativeButton(R.string.close, null).show()
@@ -191,18 +191,19 @@ class MainActivity : Activity() {
             setSingleLine()
         }
         val box = Ui.column(this, 20).apply { addView(input) }
-        AlertDialog.Builder(this).setTitle(R.string.manual_title).setView(box)
-            .setPositiveButton(R.string.connect) { _, _ ->
-                val text = input.text.toString().trim()
-                val host = text.substringBefore(':')
-                val port = text.substringAfter(':', "").toIntOrNull() ?: DEFAULT_PORT
-                if (host.isEmpty() || host.any { it.isWhitespace() } || port !in 1..65535) {
-                    info(R.string.manual_title, R.string.manual_invalid)
-                } else {
-                    startActivity(DisplayActivity.forAddress(this, listOf(host), port, null, null))
-                }
-            }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.manual_title).setView(box)
+            .setPositiveButton(R.string.connect, null)
             .setNegativeButton(android.R.string.cancel, null).show()
+        // Replaces the dialog's own listener, which would close it with the wrong text inside.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val typed = Net.parse(input.text.toString())
+            if (typed == null) {
+                input.error = getString(R.string.manual_invalid)
+            } else {
+                dialog.dismiss()
+                startActivity(DisplayActivity.forAddress(this, listOf(typed.host), typed.port, null, null))
+            }
+        }
     }
 
     private fun transportLabel(transport: String): String = when {

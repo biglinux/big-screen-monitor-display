@@ -44,6 +44,25 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   apague essas pastas e atualize de novo.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
+- **Pareamento do celular Android por código:** o código de 6 dígitos passa a
+  impedir um intermediário na rede, e é confirmado no computador **e no celular**:
+  sem os dois, nada é guardado, e cancelar ou sair da tela do código no celular
+  desfaz o que o computador já permitiu. **Atualize o app e o programa juntos:** com um dos dois antigo, só
+  o pareamento por código é recusado; o QR Code e os celulares já pareados
+  continuam funcionando.
+- **App Android:** reconecta pelo cabo USB sem religá-lo, também quando o serviço
+  reinicia, e, se o cabo não responde, tenta a rede; diz por que não
+  conectou; permite esquecer um computador cuja identidade mudou; a imagem
+  respeita o recorte da câmera; as opções do próprio celular mudam também sem
+  conexão; melhor uso com leitor de tela; um link que leva a um computador
+  desconhecido pede confirmação antes de conectar.
+- **Serviço, Android:** um aparelho na rede não consegue mais ocupar todas as
+  conexões nem a fila de pedidos de pareamento, e códigos demais em um minuto são
+  recusados, assim como conexões sem parar que nunca autenticam; um celular que só
+  tenta de novo não é bloqueado; um
+  computador falso no cabo não consegue mais repassar a resposta de um celular com
+  o app novo; certificado ou lista de celulares danificados não impedem mais o
+  serviço de aceitar conexões, e uma cópia deles é guardada.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

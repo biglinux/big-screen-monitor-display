@@ -2854,7 +2854,7 @@ msgstr "Todas as opções de temas, displays e desempenho voltam ao valor origin
 
 #: usr/share/big-screen-monitor-display/config_gui.py:1041
 #: usr/share/big-screen-monitor-display/displays_page.py:650
-#: usr/share/big-screen-monitor-display/gui/android_page.py:255
+#: usr/share/big-screen-monitor-display/gui/android_page.py:258
 #: usr/share/big-screen-monitor-display/kojiro_page.py:435
 #: usr/share/big-screen-monitor-display/kojiro_page.py:1217
 msgid "Cancel"
@@ -3079,7 +3079,7 @@ msgid "Testing"
 msgstr "Testes"
 
 #: usr/share/big-screen-monitor-display/deepcooltray/app.py:39
-#: usr/share/big-screen-monitor-display/gui/android_page.py:235
+#: usr/share/big-screen-monitor-display/gui/android_page.py:238
 #: usr/share/big-screen-monitor-display/screentray/states.py:42
 msgid "Connected"
 msgstr "Conectado"
@@ -3498,7 +3498,7 @@ msgid "Simulated"
 msgstr "Simulado"
 
 #: usr/share/big-screen-monitor-display/displays_page.py:52
-#: usr/share/big-screen-monitor-display/gui/android_page.py:228
+#: usr/share/big-screen-monitor-display/gui/android_page.py:231
 msgid "Android"
 msgstr "Android"
 
@@ -3876,7 +3876,7 @@ msgid "Model chosen. Press Apply to start using the display."
 msgstr "Modelo escolhido. Pressione Aplicar para começar a usar o display."
 
 #: usr/share/big-screen-monitor-display/displays_page.py:665
-#: usr/share/big-screen-monitor-display/gui/android_page.py:414
+#: usr/share/big-screen-monitor-display/gui/android_page.py:417
 msgid "Touchscreen"
 msgstr "Tela sensível ao toque"
 
@@ -4049,7 +4049,7 @@ msgid "Status"
 msgstr "Estado"
 
 #: usr/share/big-screen-monitor-display/gui/android_page.py:155
-#: usr/share/big-screen-monitor-display/gui/android_page.py:347
+#: usr/share/big-screen-monitor-display/gui/android_page.py:350
 msgid "Phone"
 msgstr "Celular"
 
@@ -4111,62 +4111,66 @@ msgid "Code {code} · {model} · {transport} {address}"
 msgstr "Código {code} · {model} · {transport} {address}"
 
 #: usr/share/big-screen-monitor-display/gui/android_page.py:215
+msgid "If the phone shows the same code, confirm it there first, then allow it here."
+msgstr "Se o celular mostrar o mesmo código, confirme primeiro nele e depois permita aqui."
+
+#: usr/share/big-screen-monitor-display/gui/android_page.py:218
 msgid "Refuse"
 msgstr "Recusar"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:217
+#: usr/share/big-screen-monitor-display/gui/android_page.py:220
 msgid "Allow"
 msgstr "Permitir"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:219
+#: usr/share/big-screen-monitor-display/gui/android_page.py:222
 msgid "Only if the phone shows the same code"
 msgstr "Só se o celular mostrar o mesmo código"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:227
+#: usr/share/big-screen-monitor-display/gui/android_page.py:230
 msgid "not connected"
 msgstr "desconectado"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:231
+#: usr/share/big-screen-monitor-display/gui/android_page.py:234
 #, python-brace-format
 msgid "last seen {when}"
 msgstr "visto {when}"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:237
-#: usr/share/big-screen-monitor-display/gui/android_page.py:239
-#: usr/share/big-screen-monitor-display/gui/android_page.py:422
+#: usr/share/big-screen-monitor-display/gui/android_page.py:240
+#: usr/share/big-screen-monitor-display/gui/android_page.py:242
+#: usr/share/big-screen-monitor-display/gui/android_page.py:425
 msgid "Remove pairing"
 msgstr "Remover pareamento"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:252
+#: usr/share/big-screen-monitor-display/gui/android_page.py:255
 #, python-brace-format
 msgid "Remove {name}?"
 msgstr "Remover {name}?"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:252
+#: usr/share/big-screen-monitor-display/gui/android_page.py:255
 msgid "this phone"
 msgstr "este celular"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:253
+#: usr/share/big-screen-monitor-display/gui/android_page.py:256
 msgid "The phone disconnects now and has to be added again to show the themes. Its settings on this computer are kept."
 msgstr "O celular desconecta agora e precisará ser adicionado de novo para mostrar os temas. As configurações dele neste computador são mantidas."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:256
+#: usr/share/big-screen-monitor-display/gui/android_page.py:259
 msgid "Remove"
 msgstr "Remover"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:265
+#: usr/share/big-screen-monitor-display/gui/android_page.py:268
 msgid "The service is not running"
 msgstr "O serviço não está em execução"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:266
+#: usr/share/big-screen-monitor-display/gui/android_page.py:269
 msgid "Start the monitoring service, then add the phone."
 msgstr "Inicie o serviço de monitoramento e depois adicione o celular."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:282
+#: usr/share/big-screen-monitor-display/gui/android_page.py:285
 msgid "Add Android"
 msgstr "Adicionar Android"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:288
+#: usr/share/big-screen-monitor-display/gui/android_page.py:291
 #, python-brace-format
 msgid ""
 "1. Install the Big Screen Monitor Display app on the phone ({url}).\n"
@@ -4177,135 +4181,135 @@ msgstr ""
 "2. Conecte o celular à mesma rede deste computador.\n"
 "3. Aponte a câmera do celular para este código e abra o link, ou abra o aplicativo e toque em \"Ler o código\"."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:298
+#: usr/share/big-screen-monitor-display/gui/android_page.py:301
 msgid "Pairing QR code"
 msgstr "QR Code de pareamento"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:302
+#: usr/share/big-screen-monitor-display/gui/android_page.py:305
 msgid "Connections over the network are off."
 msgstr "As conexões pela rede estão desligadas."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:303
+#: usr/share/big-screen-monitor-display/gui/android_page.py:306
 msgid "Switch on"
 msgstr "Ligar"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:307
+#: usr/share/big-screen-monitor-display/gui/android_page.py:310
 msgid "Without the camera"
 msgstr "Sem a câmera"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:308
+#: usr/share/big-screen-monitor-display/gui/android_page.py:311
 msgid "In the app, choose this computer in the list (or add it by address). This window then shows a code: allow it only if the phone shows the same code."
 msgstr "No aplicativo, escolha este computador na lista (ou adicione-o pelo endereço). Esta janela mostra então um código: permita somente se o celular mostrar o mesmo código."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:310
+#: usr/share/big-screen-monitor-display/gui/android_page.py:313
 msgid "Address of this computer"
 msgstr "Endereço deste computador"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:313
+#: usr/share/big-screen-monitor-display/gui/android_page.py:316
 msgid "Certificate fingerprint"
 msgstr "Impressão digital do certificado"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:347
+#: usr/share/big-screen-monitor-display/gui/android_page.py:350
 #, python-brace-format
 msgid "{name} added"
 msgstr "{name} adicionado"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:348
+#: usr/share/big-screen-monitor-display/gui/android_page.py:351
 msgid "It now appears in My Displays. Another phone can use the new code."
 msgstr "Ele já aparece em Meus Displays. Outro celular pode usar o novo código."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:357
+#: usr/share/big-screen-monitor-display/gui/android_page.py:360
 msgid "Not on a network (switch the network connection on)"
 msgstr "Fora da rede (ligue a conexão pela rede)"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:368
+#: usr/share/big-screen-monitor-display/gui/android_page.py:371
 msgid "Install python-qrcode to see the QR code; the manual way below works without it."
 msgstr "Instale o python-qrcode para ver o QR Code; o caminho manual abaixo funciona sem ele."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:380
+#: usr/share/big-screen-monitor-display/gui/android_page.py:383
 #, python-brace-format
 msgid "This code changes in {minutes}:{seconds:02d}"
 msgstr "Este código muda em {minutes}:{seconds:02d}"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:386
+#: usr/share/big-screen-monitor-display/gui/android_page.py:389
 msgid "Press Apply to let phones connect over the network."
 msgstr "Toque em Aplicar para permitir celulares pela rede."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:398
+#: usr/share/big-screen-monitor-display/gui/android_page.py:401
 msgid "Picture quality"
 msgstr "Qualidade da imagem"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:400
+#: usr/share/big-screen-monitor-display/gui/android_page.py:403
 msgid "Charts and text are always sent without loss; this affects photos and wallpapers."
 msgstr "Gráficos e textos são sempre enviados sem perdas; isto afeta fotos e papéis de parede."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:401
+#: usr/share/big-screen-monitor-display/gui/android_page.py:404
 msgid "Drawing size"
 msgstr "Tamanho do desenho"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:405
+#: usr/share/big-screen-monitor-display/gui/android_page.py:408
 msgid "Themes are drawn at this size and scaled to the screen: smaller is lighter for the computer and the network."
 msgstr "Os temas são desenhados neste tamanho e ampliados para a tela: menor pesa menos para o computador e para a rede."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:408
+#: usr/share/big-screen-monitor-display/gui/android_page.py:411
 msgid "Rotate with the phone"
 msgstr "Girar com o celular"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:409
+#: usr/share/big-screen-monitor-display/gui/android_page.py:412
 msgid "Follow the phone's sensor instead of the orientation chosen above."
 msgstr "Seguir o sensor do celular em vez da orientação escolhida acima."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:410
+#: usr/share/big-screen-monitor-display/gui/android_page.py:413
 msgid "Keep the screen on"
 msgstr "Manter a tela ligada"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:411
+#: usr/share/big-screen-monitor-display/gui/android_page.py:414
 msgid "While the theme is shown (permanent display)."
 msgstr "Enquanto o tema aparece (display permanente)."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:412
+#: usr/share/big-screen-monitor-display/gui/android_page.py:415
 msgid "Burn-in protection"
 msgstr "Proteção contra burn-in"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:413
+#: usr/share/big-screen-monitor-display/gui/android_page.py:416
 msgid "Moves the picture by a few pixels from time to time (OLED screens)."
 msgstr "Desloca a imagem alguns pixels de vez em quando (telas OLED)."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:415
+#: usr/share/big-screen-monitor-display/gui/android_page.py:418
 msgid "Swipe to change theme, hold for the menu; nothing reaches the computer's mouse or keyboard."
 msgstr "Deslize para trocar de tema, segure para o menu; nada chega ao mouse ou ao teclado do computador."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:416
+#: usr/share/big-screen-monitor-display/gui/android_page.py:419
 msgid "Media controls on the touchscreen"
 msgstr "Controles de mídia no toque"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:417
+#: usr/share/big-screen-monitor-display/gui/android_page.py:420
 msgid "Big Media Player: play, pause, next and volume on the phone (only what the player offers)."
 msgstr "Big Media Player: reproduzir, pausar, próxima e volume no celular (só o que o reprodutor oferece)."
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:422
+#: usr/share/big-screen-monitor-display/gui/android_page.py:425
 msgid "The phone has to be added again"
 msgstr "O celular precisará ser adicionado de novo"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:435
+#: usr/share/big-screen-monitor-display/gui/android_page.py:438
 #, python-brace-format
 msgid "BSDP {version} · {security}"
 msgstr "BSDP {version} · {security}"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:436
+#: usr/share/big-screen-monitor-display/gui/android_page.py:439
 msgid "TLS, paired device"
 msgstr "TLS, aparelho pareado"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:436
+#: usr/share/big-screen-monitor-display/gui/android_page.py:439
 msgid "USB cable, paired device"
 msgstr "Cabo USB, aparelho pareado"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:439
+#: usr/share/big-screen-monitor-display/gui/android_page.py:442
 #, python-brace-format
 msgid "Android {version} · app {app}"
 msgstr "Android {version} · aplicativo {app}"
 
-#: usr/share/big-screen-monitor-display/gui/android_page.py:441
+#: usr/share/big-screen-monitor-display/gui/android_page.py:444
 #, python-brace-format
 msgid "Screen {screen} · {dpi} dpi"
 msgstr "Tela {screen} · {dpi} dpi"
@@ -7593,35 +7597,35 @@ msgstr "Todos os displays funcionando"
 msgid "Attention needed on a display"
 msgstr "Um display precisa de atenção"
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:193
+#: usr/share/big-screen-monitor-display/traykit/base.py:194
 msgid "The settings file could not be read"
 msgstr "Não foi possível ler o arquivo de configurações"
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:194
+#: usr/share/big-screen-monitor-display/traykit/base.py:195
 msgid "Changes cannot be saved. The configuration window shows how to repair it."
 msgstr "Não dá para salvar mudanças. A janela de configuração mostra como reparar."
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:230
+#: usr/share/big-screen-monitor-display/traykit/base.py:231
 msgid "Could not save the settings"
 msgstr "Não foi possível salvar as configurações"
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:296
+#: usr/share/big-screen-monitor-display/traykit/base.py:297
 msgid "Service restarted"
 msgstr "Serviço reiniciado"
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:296
+#: usr/share/big-screen-monitor-display/traykit/base.py:297
 msgid "The displays reconnect in a few seconds."
 msgstr "Os displays se reconectam em alguns segundos."
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:298
+#: usr/share/big-screen-monitor-display/traykit/base.py:299
 msgid "Could not restart the service"
 msgstr "Não foi possível reiniciar o serviço"
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:307
+#: usr/share/big-screen-monitor-display/traykit/base.py:308
 msgid "Could not reconnect"
 msgstr "Não foi possível reconectar"
 
-#: usr/share/big-screen-monitor-display/traykit/base.py:318
+#: usr/share/big-screen-monitor-display/traykit/base.py:319
 msgid "Could not change the session start"
 msgstr "Não foi possível alterar o início com a sessão"
 

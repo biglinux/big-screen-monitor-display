@@ -68,20 +68,21 @@ object Discovery {
                 } catch (timeout: SocketTimeoutException) {
                     continue
                 }
-                parse(packet)?.let { if (!found.containsKey(it.serverId)) found[it.serverId] = it }   // putIfAbsent: API 24
+                val data = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
+                parse(data, packet.address.hostAddress ?: continue, nonce)?.let { if (!found.containsKey(it.serverId)) found[it.serverId] = it }   // putIfAbsent: API 24
             }
         }
         return found.values.toList()
     }
 
-    private fun parse(packet: DatagramPacket): Found? {
-        val data = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
+    /** The computer in an answer to the request that carried [nonce]; null for anything else. */
+    internal fun parse(data: ByteArray, address: String, nonce: String): Found? {
         if (data.size < REPLY.size || !data.copyOfRange(0, REPLY.size).contentEquals(REPLY)) return null
         return try {
             val obj = JSONObject(String(data, REPLY.size, data.size - REPLY.size, Charsets.UTF_8))
             val id = obj.optString("server_id")
-            if (obj.optInt("proto") != Bsdp.VERSION || id.length != 32) return null
-            Found(id, obj.optString("name", "Linux").take(40), packet.address.hostAddress ?: return null,
+            if (obj.optInt("proto") != Bsdp.VERSION || id.length != 32 || obj.optString("nonce") != nonce) return null
+            Found(id, obj.optString("name", "Linux").take(40), address,
                 obj.optInt("port", DEFAULT_PORT), obj.optString("fp"), obj.optBoolean("pairing"))
         } catch (error: Exception) {
             null

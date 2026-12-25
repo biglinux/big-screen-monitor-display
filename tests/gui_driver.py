@@ -396,6 +396,7 @@ def run_android(window):
     check("android_card_title", card.title.get_label() if card else "")
     check("android_card_subtitle", card.subtitle.get_label() if card else "")
     check("android_request_rows", len(group.dynamic))
+    check("android_request_text", group.dynamic[0].get_subtitle())
     check("android_state", group.state_row.get_subtitle())
     spool = os.path.join(os.path.dirname(os.environ["BSM_STATUS"]), "commands")
     group._decide("0011223344556677", True)
