@@ -866,6 +866,7 @@ class DisplaySession:
         self.last_io = self.last_full = self.clock()
         took = None if self.recovery_started is None else round(self.clock() - self.recovery_started, 2)
         self.link.to(HEALTHY, "display ready")
+        self.picture_waits = False
         self._link_works("display ready")
         if not first or self.recovery_started is not None:
             self.recoveries += 1

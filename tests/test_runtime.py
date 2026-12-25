@@ -365,6 +365,11 @@ def test_a_picture_that_waits_keeps_the_link_degraded(env):
     panel.waits = None                                        # the next attempt went well
     assert wait_for(lambda: app.link.state == health.HEALTHY)
     assert kinds(app).count("recovered") == 1 and session.status()["upload_retry_s"] is None
+    panel.waits, panel.faults = 1200.0, [drivers.DISCONNECTED]
+    assert wait_for(lambda: app.link.state == health.DEGRADED and session.picture_waits)
+    session.request("reconnect", "requested from the configuration window")
+    assert wait_for(lambda: panel.forgotten == 1 and app.link.state == health.HEALTHY)
+    assert kinds(app).count("recovered") == 2
 
 
 def test_only_the_person_makes_a_picture_be_sent_again(env):
