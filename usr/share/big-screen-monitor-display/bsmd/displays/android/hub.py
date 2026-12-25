@@ -335,7 +335,8 @@ class AndroidHub:
                 except OSError:
                     stop.wait(0.2)            # out of descriptors: the listener stays readable
                     continue
-                address = addr[0]
+                # Any program of this computer has all of 127.0.0.0/8, and it is one address here.
+                address = "127.0.0.1" if ipaddress.ip_address(addr[0]).is_loopback else addr[0]
                 slot = self._take_slot(address, sock)
                 if slot is None:
                     self.counters["rejected"] += 1

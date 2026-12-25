@@ -24,7 +24,7 @@ from android_client import Client, decode, discover, free_port_pair
 from bsmd import health, settings, touch
 from bsmd.displays.android import protocol as bsdp
 from bsmd.displays.android.driver import AndroidDisplay, render_size
-from bsmd.displays.android.hub import FAILURES_BEFORE_BAN, MAX_HANDSHAKES, AndroidHub
+from bsmd.displays.android.hub import FAILURES_BEFORE_BAN, MAX_HANDSHAKES, MAX_HANDSHAKES_PER_ADDRESS, AndroidHub
 from bsmd.displays.android.link import Link
 from bsmd.displays.android.security import CODES_PER_MINUTE, MAX_PAIRED, DeviceStore, PairingRefused, PairingWindow
 from bsmd.displays.base import DisplayError
@@ -194,7 +194,8 @@ def test_render_size_follows_profile_and_choice():
 # ------------------------------------------------------------------ hub
 
 class LanListener:
-    """The hub's listener as it would be on a home network: 127.0.0.7 connects as 192.168.0.7."""
+    """The hub's listener as it would be on a home network: 127.0.0.7 connects as 192.168.0.7.
+    The rest of 127.0.0.0/8 stays what it is, programs of this computer."""
 
     def __init__(self, sock):
         self.sock = sock
@@ -660,6 +661,35 @@ def test_only_connections_make_no_room_for_more(hub):
     pair = [made._take_slot("10.0.0.50", None) for _ in range(2)]
     assert made._take_slot("10.0.0.50", None) is None and made._take_slot("10.0.0.7", None) is None
     assert not any(slot.evicted for slot in singles + pair)
+
+
+def test_all_of_loopback_is_one_address(hub):
+    """A local program has 127.0.0.0/8 for itself: eight connections keep no phone out, and one
+    pairing request is all it shows."""
+    made = hub(lan=True)
+    phone = Client(made.port, source="127.0.0.7")
+    assert phone.login(*open_ticket(made))
+    phone.close()
+    idle = [socket.create_connection(("127.0.0.1", made.port), source_address=(f"127.0.1.{last}", 0))
+            for last in range(20, 28)]
+    try:
+        assert wait_for(lambda: made.counters["accepted"] + made.counters["rejected"] == 1 + len(idle))
+        assert len(made.slots) == MAX_HANDSHAKES_PER_ADDRESS
+        again = Client(made.port, source="127.0.0.7", device_id=phone.device_id, token=phone.token)
+        assert again.login()
+        again.close()
+    finally:
+        for sock in idle:
+            sock.close()
+    assert wait_for(lambda: not made.slots)
+    asking = [Client(made.port, transport="usb-adb", source=f"127.0.1.{last}").connect() for last in (30, 31)]
+    for client in asking:
+        client.hello()
+    thread, _result = ask_to_pair(made, asking[0])
+    assert asking[1].pair_confirm() is False and asking[1].reject["reason"] == bsdp.R_BUSY
+    for client in asking:
+        client.close()
+    thread.join(5)
 
 
 @contextlib.contextmanager
