@@ -22,7 +22,8 @@ FULL = {"valid": True, "cpu_percent": 100.0, "cpu_user": 70.0, "cpu_system": 30.
         "disk_total_gb": 1906.0, "disk_percent": 100.0, "net_rx_mbps": 7992.0, "net_tx_mbps": 7992.0,
         "load_avg": (100.25, 100.25, 100.25), "proc_count": 1800, "hostname": "workstation-desktop",
         "kernel": "6.18.68-1-generic", "gpus": [GPU], "active_gpu_idx": 0, "power_profile": "performance",
-        "cpu_cores_percent": [100.0] * 16, "procs": [], "procs_mem": []}
+        "cpu_cores_percent": [100.0] * 16, "procs": [], "procs_mem": [],
+        "net_ifaces": {name: {"rx": 7992.0, "tx": 7992.0} for name in ("enp7s0", "tailscale0")}}
 MACHINES = {"full": {}, "no_gpu": {"gpus": []}, "no_gpu_no_swap": {"gpus": [], "swap_total_mb": 0},
             "intel": {"gpus": [dict(GPU, usage_known=False, percent=0.0, mem_used_mb=0, mem_total_mb=0)]},
             "starting": dict.fromkeys(FULL, 0) | {"valid": False, "gpus": [], "load_avg": (0, 0, 0),
