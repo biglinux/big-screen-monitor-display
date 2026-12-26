@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Does the BigLinux package repository carry the latest release?
 
-Reads the public pacman databases (biglinux-testing and biglinux-stable), finds
-the build date of the package and compares it with the date of the latest
-GitHub release. A build older than the release, past a grace period, means the
-delivery is stuck (it was, unnoticed, from March to November 2026).
+Reads the public pacman databases (biglinux-testing and biglinux-stable) and finds
+the build date of the package. The package is built from biglinux/main: the commit
+that branch held on that date tells which releases the package carries. One missing
+past a grace period means the delivery is stuck (it was, unnoticed, from March to
+November 2026).
 
     tools/check_delivery.py                 report; exit 1 when a repository is behind
     tools/check_delivery.py --json          machine-readable report (the workflow uses it)
@@ -16,6 +17,7 @@ needs a manual promotion by the BigLinux team, so it gets STABLE_GRACE.
 import argparse
 import datetime
 import io
+import itertools
 import json
 import os
 import sys
@@ -26,6 +28,8 @@ PACKAGE = "big-screen-monitor-display"
 MIRROR = "https://packages.biglinux.com.br/{repo}/x86_64/{repo}.db"
 REPOS = ("biglinux-testing", "biglinux-stable")
 RELEASES = "https://api.github.com/repos/{project}/releases?per_page=50"
+PUSHES = f"https://api.github.com/repos/biglinux/{PACKAGE}/activity?ref=refs/heads/main&per_page=100"
+COMPARE = "https://api.github.com/repos/{project}/compare/{tag}...biglinux:{commit}?per_page=1"
 TESTING_GRACE = datetime.timedelta(days=2)
 STABLE_GRACE = datetime.timedelta(days=21)
 
@@ -52,36 +56,65 @@ def read_package(db_bytes, package=PACKAGE):
     return None
 
 
-def assess(releases, packages, now):
-    """Report per repository: ok / waiting / behind / missing.
+def timestamp(text):
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
-    ``releases`` is [(tag, published datetime)], newest first. A repository is behind
-    when the oldest release it does not carry yet (published after its build) is
+
+def published(listing):
+    """[(tag, published datetime)], newest first, of the releases people can download."""
+    return sorted(((r["tag_name"], timestamp(r["published_at"]))
+                   for r in listing if not r.get("draft") and not r.get("prerelease") and r.get("published_at")),
+                  key=lambda item: item[1], reverse=True)
+
+
+def source_at(pushes, when):
+    """The commit biglinux/main held at ``when``, from its pushes; None when they do not reach back so far."""
+    earlier = [push for push in pushes if timestamp(push["timestamp"]) <= when]
+    return max(earlier, key=lambda push: push["timestamp"])["after"] if earlier else None
+
+
+def missed_releases(releases, built, source, holds):
+    """The releases a package does not carry, newest first: those its source commit does not
+    hold, or, when that commit is unknown, only those published after the build."""
+    if source is None:
+        return [(tag, date) for tag, date in releases if date > built]
+    return list(itertools.takewhile(lambda release: not holds(source, release[0]), releases))
+
+
+def assess(releases, packages, now, sources, holds):
+    """Report per repository: ok / waiting / behind / missing / unknown.
+
+    ``releases`` comes from :func:`published`, ``sources`` has the commit each package was
+    built from (:func:`source_at`) and ``holds(commit, tag)`` tells whether it contains a
+    release. A repository is behind when the oldest release it does not carry yet is
     older than the grace period: the delay counts from the first missed release.
+    Without the source commit it is never ok.
     """
     latest_tag, latest_date = releases[0]
     report = {"release": latest_tag, "release_date": latest_date.isoformat(), "repos": {}, "ok": True}
     for repo in REPOS:
         grace = TESTING_GRACE if repo.endswith("testing") else STABLE_GRACE
         package = packages.get(repo)
-        missed = [] if package is None else [(t, d) for t, d in releases if d > package["builddate"]]
+        source = sources.get(repo)
+        missed = [] if package is None else missed_releases(releases, package["builddate"], source, holds)
+        first_tag, first_date = missed[-1] if missed else releases[0]
         if package is None:
             state, detail = "missing", "package not in the repository"
-        elif not missed:
-            state, detail = "ok", f"carries {latest_tag}"
+        elif missed and now - first_date > grace:
+            state = "behind"
+            detail = (f"built {package['builddate']:%Y-%m-%d}; missing {len(missed)} release(s) "
+                      f"since {first_tag} ({first_date:%Y-%m-%d}, {(now - first_date).days} days)")
+        elif source is None:
+            state, detail = "unknown", "what biglinux/main held when the package was built is not known"
+        elif missed:
+            state, detail = "waiting", f"{first_tag} is younger than the {grace.days}-day grace period"
         else:
-            first_tag, first_date = missed[-1]
-            if now - first_date <= grace:
-                state, detail = "waiting", f"{first_tag} is younger than the {grace.days}-day grace period"
-            else:
-                state = "behind"
-                detail = (f"built {package['builddate']:%Y-%m-%d}; missing {len(missed)} release(s) "
-                          f"since {first_tag} ({first_date:%Y-%m-%d}, {(now - first_date).days} days)")
+            state, detail = "ok", f"built from a source with {latest_tag}"
         report["repos"][repo] = {"state": state, "detail": detail,
                                  "version": package and package["version"],
                                  "builddate": package and package["builddate"].isoformat()}
         # stable missing is expected when only testing gets builds; testing missing is not
-        if state == "behind" or (state == "missing" and repo.endswith("testing")):
+        if state in ("behind", "unknown") or (state == "missing" and repo.endswith("testing")):
             report["ok"] = False
     return report
 
@@ -99,12 +132,17 @@ def main(argv=None):
     parser.add_argument("--project", default=os.environ.get("GITHUB_REPOSITORY", "ruscher/big-screen-monitor-display"))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    listing = json.loads(fetch(RELEASES.format(project=args.project), os.environ.get("GITHUB_TOKEN")))
-    releases = sorted(((r["tag_name"], datetime.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00")))
-                       for r in listing if not r.get("draft") and not r.get("prerelease") and r.get("published_at")),
-                      key=lambda item: item[1], reverse=True)
+    token = os.environ.get("GITHUB_TOKEN")
+    releases = published(json.loads(fetch(RELEASES.format(project=args.project), token)))
+    pushes = json.loads(fetch(PUSHES, token))
     packages = {repo: read_package(fetch(MIRROR.format(repo=repo))) for repo in REPOS}
-    report = assess(releases, packages, datetime.datetime.now(datetime.timezone.utc))
+    sources = {repo: source_at(pushes, package["builddate"]) for repo, package in packages.items() if package}
+
+    def holds(commit, tag):
+        compared = json.loads(fetch(COMPARE.format(project=args.project, tag=tag, commit=commit), token))
+        return compared["status"] in ("ahead", "identical")
+
+    report = assess(releases, packages, datetime.datetime.now(datetime.timezone.utc), sources, holds)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

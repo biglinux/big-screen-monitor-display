@@ -197,6 +197,22 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **`--benchmark`:** compara desenhos feitos com um segundo de telemetria entre
   eles, estima o Turing rev. A pela vazão medida, e tamanho, contagem ou tema
   inválido na linha de comando é recusado com o motivo.
+- **Clientes caseiros e Palm:** *volume +* não passa mais de 100 %; sem música o
+  cliente BSMD-lite recebe `-` em vez de guardar a última; as bridges só medem o
+  computador enquanto há um cliente conectado, e um endereço Bluetooth ou uma porta
+  impossível é recusado na hora.
+- **Publicação:** `tools/release.sh` só publica sem argumentos, e o app Android só sai
+  assinado com a chave oficial.
+- **App ZireMon (Palm), para quem recompila:** deixa a tela apagar enquanto espera o
+  computador, apaga os números quando os dados param, não desenha por cima do menu e
+  reconecta com um toque; "Pick Device" sai do menu, igual a "Connect BT".
+- **App FOSTON 1.2.2 (Windows CE), para quem recompila:** depois de um silêncio volta
+  com a imagem inteira, só segura o aparelho aceso com o computador ligado no cabo e
+  usa o brilho máximo certo.
+- **Linha de comando:** `--render --set` aceita qualquer texto, como `ba_humor=family`,
+  em vez de terminar com erro.
+- **Desinstalação manual:** apaga também o `.new` que uma atualização deixou ao lado de
+  um arquivo que você mudou.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

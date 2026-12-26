@@ -77,6 +77,117 @@ def test_commands_are_a_closed_list():
     assert len(calls) == 1
 
 
+def test_volume_up_stops_at_full(monkeypatch):
+    """The step reaches every channel, so it is the loudest one that must not pass 100 %."""
+    pactl = ["pactl", "set-sink-volume", "@DEFAULT_SINK@"]
+    wpctl = ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@"]
+    stereo = "Volume: front-left: 1 / {} / 0.00 dB,   front-right: 1 / {} / 0.00 dB\n"
+    for tool, told, wanted in (
+            ("pactl", stereo.format("80%", "40%"), [*pactl, "+5%"]),
+            ("pactl", stereo.format("40%", "98%"), [*pactl, "+2%"]),
+            ("pactl", stereo.format("100%", "60%"), None), ("pactl", stereo.format("140%", "140%"), None),
+            ("wpctl", "Volume: 0.40\n", [*wpctl, "5%+"]), ("wpctl", "Volume: 0.98 [MUTED]\n", [*wpctl, "2%+"]),
+            ("wpctl", "Volume: 1.40\n", None)):
+        calls = []
+
+        def run(argv, told=told, calls=calls, **kw):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=told)
+        monkeypatch.setattr(lite.shutil, "which", lambda name, tool=tool: f"/usr/bin/{name}" if name == tool else None)
+        assert lite.handle_command("CMD|VOL_UP", run=run, log=lambda *_: None) == "VOL_UP"
+        assert calls[1:] == ([wanted] if wanted else []), told
+
+
+def test_volume_up_needs_the_current_level(monkeypatch):
+    monkeypatch.setattr(lite.shutil, "which", lambda name: "/usr/bin/" + name)
+    calls, said = [], []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 1, stdout="")
+    assert lite.handle_command("CMD|VOL_UP", run=run, log=said.append) == "VOL_UP"
+    assert [argv[1] for argv in calls] == ["get-sink-volume"] and "volume" in said[-1]
+
+
+class Clock:
+    now = 100.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+@pytest.fixture
+def sampler(monkeypatch):
+    """A Sampler on a clock the test moves, with a collector that records its calls."""
+    clock = Clock()
+    monkeypatch.setattr(lite, "time", clock)
+    sampler = lite.Sampler(1.0, lambda snap: f"line {len(sampler.calls)}")
+    sampler.calls, sampler.clock = [], clock
+    sampler.collector.prime = lambda: sampler.calls.append("prime")
+    sampler.collector.sample_once = lambda: sampler.calls.append("sample")
+    return sampler
+
+
+def test_nothing_is_measured_until_a_sender_asks(sampler):
+    assert sampler.calls == []
+    first = sampler.line()
+    sampler.clock.now += 0.5
+    assert sampler.line() == first and sampler.calls == ["prime", "sample"]     # a second client shares the line
+    sampler.clock.now += 0.5
+    assert sampler.line() != first and sampler.calls == ["prime", "sample", "sample"]
+
+
+def test_rates_start_again_after_a_pause(sampler):
+    sampler.line()
+    sampler.clock.now += 600                                    # no client for ten minutes
+    sampler.line()
+    assert sampler.calls == ["prime", "sample"] * 2
+
+
+def test_failing_sensor_keeps_the_bridge_alive(sampler, capsys):
+    def broken():
+        raise RuntimeError("sensor gone")
+    sampler.collector.sample_once = broken
+    assert sampler.line() == "line 1"
+    assert "sensor gone" in capsys.readouterr().err
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """What main() hands to a transport, without opening one or touching the signal handlers."""
+    seen = {}
+    monkeypatch.setattr(bridge.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(bridge, "run_tcp", lambda sampler, stop, port, bind: seen.update(
+        sampler=sampler, port=port, bind=bind))
+    monkeypatch.setattr(bridge, "run_serial", lambda sampler, stop, port, baud: seen.update(serial=port))
+    return seen
+
+
+def test_tcp_stays_on_this_computer_by_default(started):
+    assert bridge.main(["--tcp", "7720", "--interval", "0"]) == 0
+    assert started["bind"] == "127.0.0.1" and started["port"] == 7720
+    assert started["sampler"].interval == 0.2                   # a client cannot be flooded
+    bridge.main(["--tcp", "7720", "--bind", "0.0.0.0"])
+    assert started["bind"] == "0.0.0.0"
+
+
+@pytest.mark.parametrize("port", ["0", "-1", "65536", "99999", "http"])
+def test_impossible_port_is_refused(started, capsys, port):
+    with pytest.raises(SystemExit) as stopped:
+        bridge.main([f"--tcp={port}"])
+    assert stopped.value.code == 2 and "--tcp" in capsys.readouterr().err and started == {}
+
+
+def test_no_player_is_a_dash_and_no_media_leaves_the_field_out(started, monkeypatch):
+    monkeypatch.setattr(lite, "media_text", lambda: None)
+    for arguments, media in (([], "-"), (["--no-media"], None)):
+        bridge.main(["--tcp", "7720", *arguments])
+        assert lite.decode(started["sampler"].render(SNAP)).get("media") == media
+
+
 def test_line_reader_splits_and_bounds_the_buffer():
     seen = []
     reader = bridge.LineReader(handle=seen.append)

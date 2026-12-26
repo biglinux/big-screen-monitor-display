@@ -15,6 +15,7 @@ O Palm responde com linhas "CMD|<ação>\\n" (controle de mídia e volume).
 """
 
 import argparse
+import contextlib
 import os
 import re
 import signal
@@ -23,7 +24,6 @@ import struct
 import subprocess
 import sys
 import threading
-import time
 
 SPP_UUID = "00001101-0000-1000-8000-00805f9b34fb"
 PROFILE_PATH = "/org/bsmd/palm/spp"
@@ -45,7 +45,7 @@ for _path in _app_dir_candidates():
         sys.path.insert(0, _path)
         break
 
-from bsmd import lite, telemetry  # noqa: E402
+from bsmd import lite  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from palm_bt import resolve_palm  # noqa: E402
@@ -93,38 +93,6 @@ def encode_packet(line):
     return line.encode("cp1252", errors="replace")
 
 
-class Sampler:
-    """Coleta telemetria e mídia num só thread; os clientes só leem o último pacote."""
-
-    def __init__(self, interval, gpu_index=None):
-        self.interval = interval
-        self.gpu_index = gpu_index
-        self.collector = telemetry.Collector()
-        self.collector.want_processes = False     # a lista de processos não vai para o Palm
-        self.collector.prime()
-        self._media = "-"
-        self._lock = threading.Lock()
-
-    def sample(self):
-        try:
-            self.collector.sample_once()
-        except Exception as exc:  # um sensor quebrado não pode derrubar a bridge
-            print(f"[TELEMETRY] erro: {exc}", file=sys.stderr)
-        media = media_text()
-        with self._lock:
-            self._media = media
-
-    def packet(self):
-        with self._lock:
-            media = self._media
-        return build_packet(telemetry.snapshot(), media, self.gpu_index)
-
-    def run(self, stop_ev):
-        while not stop_ev.is_set():
-            self.sample()
-            stop_ev.wait(self.interval)
-
-
 # --- Comandos vindos do Palm ----------------------------------------------------
 
 COMMANDS = lite.COMMANDS
@@ -165,7 +133,7 @@ def serve_socket(sock, sampler, stop_ev, label):
     threading.Thread(target=_rx, daemon=True).start()
     try:
         while not (stop_ev.is_set() or conn_ev.is_set()):
-            sock.sendall(encode_packet(sampler.packet()))
+            sock.sendall(encode_packet(sampler.line()))
             stop_ev.wait(sampler.interval)
     except OSError as exc:
         print(f"[SPP] Cliente desconectado ({label}): {exc}")
@@ -232,6 +200,13 @@ def run_listen(sampler, stop_ev, channel):
     import dbus.service
     from gi.repository import GLib
 
+    connected = {}
+
+    def serve(device, sock):
+        serve_socket(sock, sampler, stop_ev, device)
+        if connected.get(device) is sock:
+            del connected[device]
+
     class PalmSPPProfile(dbus.service.Object):
         @dbus.service.method("org.bluez.Profile1", in_signature="", out_signature="")
         def Release(self):
@@ -241,17 +216,22 @@ def run_listen(sampler, stop_ev, channel):
         def NewConnection(self, device, fd, properties):
             raw_fd = fd.take()
             sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM, fileno=raw_fd)
-            if not _is_paired(bus, device):     # só o Palm pareado manda comandos de mídia/volume
+            if not _is_paired(bus, device):     # só um aparelho pareado lê e manda comandos
                 print(f"[SPP] Recusado (não pareado): {device}")
                 sock.close()
                 return
             print(f"[SPP] Conectado: {device}")
             sock.settimeout(2.0)
-            threading.Thread(target=serve_socket, args=(sock, sampler, stop_ev, str(device)), daemon=True).start()
+            connected[str(device)] = sock
+            threading.Thread(target=serve, args=(str(device), sock), daemon=True).start()
 
         @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
         def RequestDisconnection(self, device):
             print(f"[SPP] Desconexão solicitada: {device}")
+            sock = connected.get(str(device))
+            if sock:
+                with contextlib.suppress(OSError):      # já caiu
+                    sock.shutdown(socket.SHUT_RDWR)     # acorda quem lê e quem envia; serve_socket fecha
 
     def _is_paired(bus, device):
         try:
@@ -280,9 +260,16 @@ def run_listen(sampler, stop_ev, channel):
     print("[SPP] Aguardando conexão Bluetooth do Palm...")
 
     loop = GLib.MainLoop()
-    GLib.timeout_add(250, lambda: (loop.quit() if stop_ev.is_set() else True))
+
+    def finish(*_):
+        stop_ev.set()
+        loop.quit()
+
+    signal.signal(signal.SIGINT, finish)        # o MainLoop do PyGObject acorda com um sinal
+    signal.signal(signal.SIGTERM, finish)
     try:
-        loop.run()
+        if not stop_ev.is_set():
+            loop.run()
     finally:
         try:
             manager.UnregisterProfile(PROFILE_PATH)
@@ -309,21 +296,18 @@ def main(argv=None):
 
     target = None if args.stdout or args.target == "listen" else resolve_palm(args.target)
 
-    sampler = Sampler(args.interval, args.gpu)
-    time.sleep(0.25)
+    sampler = lite.Sampler(args.interval, lambda snap: build_packet(snap, media_text(), args.gpu))
 
     if args.stdout:
         try:
             while not stop_ev.is_set():
-                sampler.sample()
-                sys.stdout.write(sampler.packet())
+                sys.stdout.write(sampler.line())
                 sys.stdout.flush()
                 stop_ev.wait(args.interval)
         except BrokenPipeError:
             pass
         return
 
-    threading.Thread(target=sampler.run, args=(stop_ev,), daemon=True).start()
     if target:
         run_rfcomm_client(target, sampler, stop_ev)
     else:

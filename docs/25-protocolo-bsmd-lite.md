@@ -10,7 +10,7 @@ Cliente de referência: `device-clients/lite/lite_client.py`.
 O ZireMon (Palm, PR #19) trouxe a sua própria leitura da telemetria e errou as
 chaves da GPU (sempre 0 %). Cada cliente novo reimplementando a leitura repetiria
 o erro. Agora `bsmd.lite.metrics()` é o único lugar que lê o *snapshot*, e a bridge
-do Palm também usa essa função.
+do Palm também usa essa função. A leitura só acontece enquanto há um cliente conectado.
 
 ## Formato
 
@@ -37,6 +37,8 @@ BSMD1|cpu=13|cpu_t=61|cpu_mhz=4120|gpu=77|gpu_t=66|gpu_mhz=2400|ram=33|ram_used=
 | `gpu_t` | °C | `host` | texto |
 | `gpu_mhz` | MHz | `media` | "Artista - Título" (`-` sem música) |
 
+Com `--no-media` o campo `media` não é enviado.
+
 A GPU é a de mais VRAM (a dedicada), ou `--gpu N`. O serviço alterna a GPU ativa a
 cada 3 s para os temas dele; um display que só escreve "GPU" misturaria as duas.
 
@@ -47,15 +49,15 @@ O cliente pode responder com uma linha por comando:
 `CMD|PLAY_PAUSE` · `CMD|NEXT` · `CMD|PREV` · `CMD|VOL_UP` · `CMD|VOL_DOWN`
 
 A lista é fechada (`bsmd.lite.COMMANDS`): qualquer outra coisa é ignorada e
-nada vindo do cliente chega a um shell. O volume usa `pactl` ou `wpctl` (com
-limite de 100 %).
+nada vindo do cliente chega a um shell. O volume usa `pactl` ou `wpctl`, e
+`VOL_UP` não passa de 100 %.
 
 ## Transportes
 
 | Modo | Comando | Segurança |
 | --- | --- | --- |
 | Serial (USB) | `bsmd_lite_bridge.py --serial /dev/ttyUSB0 --baud 115200` | só o aparelho no cabo |
-| TCP | `bsmd_lite_bridge.py --tcp 7720` | **só loopback por padrão**; `--bind 0.0.0.0` expõe à rede, de propósito |
+| TCP | `bsmd_lite_bridge.py --tcp 7720` | **só loopback por padrão**; com `--bind 0.0.0.0`, qualquer aparelho da rede lê a telemetria e a música e manda os comandos acima, **sem senha nem criptografia** |
 | Terminal | `bsmd_lite_bridge.py --stdout` | teste |
 
 A bridge roda como o seu usuário (precisa da sessão para `playerctl`), não dentro

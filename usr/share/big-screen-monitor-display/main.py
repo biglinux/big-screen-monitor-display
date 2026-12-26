@@ -162,7 +162,10 @@ def cmd_render(args):
         current["orientation"] = args.orientation
     for item in args.set or []:
         key, _, value = item.partition("=")
-        current[key] = json.loads(value) if value[:1] in "0123456789tf[{\"-" else value
+        try:
+            current[key] = settings.parse_json(value)
+        except ValueError:          # plain text: --set ba_humor=family
+            current[key] = value
     current, problems = settings.validate(current)
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)

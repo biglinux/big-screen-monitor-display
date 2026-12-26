@@ -2,7 +2,7 @@
 
 ## Testes físicos (FOSTON real, 18/11/2026)
 
-Logs brutos: `foston-monitor/bench-2026-11-18-*.jsonl`, `foston-monitor/lab/run1.log`.
+Os logs brutos ficaram fora do repositório.
 
 | Teste | Resultado |
 |---|---|

@@ -16,10 +16,15 @@
 `big-screen-monitor` vem de `usr/lib/sysusers.d/` e a regra udev o aplica
 apenas aos nós dos painéis conhecidos (doc 14), inclusive as portas
 seriais — por isso o serviço não precisa mais de `uucp` e não alcança
-outras portas seriais. Dispositivos permitidos no cgroup: apenas
-`char-usb_device`, `char-ttyACM` e `char-ttyUSB`, e mesmo nesses só abre os
-nós com o grupo certo. Nada além disso é necessário:
-psutil lê `/proc` e `/sys`. O serviço não acessa o socket do Docker de
+outras portas seriais. Dispositivos permitidos no cgroup:
+
+- `char-usb_device`, `char-ttyACM` e `char-ttyUSB`: displays USB e seriais;
+- `char-hidraw`: coolers DeepCool e o painel SmartMonitor;
+- `char-nvidia-frontend` e `char-nvidia`: uso, temperatura e memória das placas
+  NVIDIA com o driver proprietário (NVML).
+
+Nos quatro primeiros o serviço só abre os nós com o grupo certo. O resto da
+telemetria vem de `/proc` e `/sys`. O serviço não acessa o socket do Docker de
 propósito (dar acesso ao Docker equivale a dar root); por isso o tema GKrellM
 não conta contêineres. A música que ele mostra vem do agente de mídia da sessão.
 
@@ -37,11 +42,16 @@ funcionando com a AX206.
 | `service start\|stop\|restart\|enable\|disable` | `systemctl` só para `big-screen-monitor-display.service` (`enable` usa `--now`) |
 | `recover` | `systemctl kill --signal=SIGUSR1 --kill-whom=main` |
 | `migrate` | importa uma única vez o arquivo da série 3.x (ver abaixo) e devolve os modos 0755 ao diretório das configurações e 0644 ao arquivo (nunca através de um link) |
-| `display-command` | JSON validado (≤ 4 KiB; ações `identify`, `pattern`, `clear_pattern`, `reconnect`) gravado no spool do serviço em execução; recusa link simbólico, cria com `O_EXCL\|O_NOFOLLOW` e só então dá o nome definitivo |
+| `import-wallpaper` | imagem PNG pela entrada padrão (≤ 8 MiB), só com a estrutura conferida, gravada na pasta `wallpapers` ao lado das configurações; devolve o identificador |
+| `remove-wallpaper <id>` | apaga um papel de parede dessa pasta |
+| `display-command` | JSON validado (≤ 4 KiB; ações `reconnect`, `pattern`, `identify`, `clear_pattern`, `calibrate`, `touch_test`, `quit_client`, `android_pair_open`, `android_pair_close`, `android_approve`, `android_deny` e `android_revoke`) gravado no spool do serviço em execução; recusa link simbólico, cria com `O_EXCL\|O_NOFOLLOW` e só então dá o nome definitivo |
 
 Nenhum argumento chega a um shell; o interpretador roda com `python3 -I`;
-`pkexec` limpa o ambiente. A ação `br.com.biglinux.big-screen-monitor-display.manage`
-exige `auth_admin_keep`; a regra `50-big-screen-monitor-display.rules` libera
+`pkexec` limpa o ambiente. A política tem cinco ações, com o prefixo
+`br.com.biglinux.big-screen-monitor-display.`: `apply-settings`, `display-command`,
+`import-wallpaper` e `remove-wallpaper`, uma para cada um desses verbos, e `manage`
+para os outros. Todas pedem a senha de um administrador (`auth_admin_keep` na sessão
+ativa, `auth_admin` nas demais); a regra `50-big-screen-monitor-display.rules` libera
 sem senha **apenas** membros de `wheel` em sessão local ativa — o mesmo
 alcance do sudoers anterior, mas restrito às operações validadas.
 
@@ -81,6 +91,6 @@ sistema opcional (`ui_sound_feedback`, desligado por padrão).
 - `udevadm verify` nas regras (passa; o grupo só existe após o sysusers).
 - `systemd-sysusers --dry-run` no arquivo de grupo.
 - `xmllint` na política Polkit.
-- 11 testes do helper: verbos inválidos, JSON inválido, entrada grande,
-  somente esta unit, `recover` com SIGUSR1.
+- `tests/test_helper.py`: verbos inválidos, JSON inválido, entrada grande,
+  somente esta unit, `recover` com SIGUSR1, spool e papéis de parede.
 - O arquivo sudoers foi removido do pacote; não há regra `NOPASSWD: ALL`.
