@@ -30,7 +30,6 @@ PRESETS = {
     "minimal": (N_("CPU Minimal"), N_("Only the temperature.")),
     "custom": (N_("CPU Custom"), N_("You choose what the configurable field shows.")),
 }
-PRESET_IDS = ("auto",) + tuple(PRESETS)
 
 # How each existing theme is represented on a numeric cooler (Theme Capability Adapter).
 THEME_ADAPTER = {

@@ -290,9 +290,6 @@ SCHEMA = {
 for _key in GK_KEYS:
     SCHEMA[_key] = (*BOOL, _key not in GK_DEFAULT_OFF)
 
-# Keys whose change needs the driver to be reopened (no process restart).
-DEVICE_KEYS = ("model",)
-
 # Per-display entries ("displays": {"usb-5-1.4.4": {...}}): these keys plus
 # any SCHEMA key a display may override (theme, orientation, brightness,
 # theme options...). Global-only keys cannot be overridden.

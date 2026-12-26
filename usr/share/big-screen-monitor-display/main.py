@@ -85,17 +85,6 @@ def setup_logging(verbose=False):
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
 
 
-def get_settings():
-    """3.x compatible helper."""
-    return settings.load()
-
-
-def render_dashboard(width, height, settings_):
-    """3.x compatible helper: render one frame of the configured theme."""
-    theme = themes.create(settings_.get("theme"), runtime.RenderContext(preview=True))
-    return theme.render(width, height, settings_, runtime.RenderContext(preview=True))
-
-
 MIN_SIDE = 80                      # the short side of the smallest panels (160x80)
 
 

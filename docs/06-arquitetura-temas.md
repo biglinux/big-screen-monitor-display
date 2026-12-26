@@ -77,5 +77,5 @@ mesmo objeto de tema do serviço.
 
 ## Compatibilidade
 
-`main.py` mantém `get_settings()`, `render_dashboard()`,
-`get_theme_colors()` e `SYSTEM_STATS` para scripts que importavam o módulo 3.x.
+`main.py` mantém `get_theme_colors()` e `SYSTEM_STATS` para scripts que importavam o
+módulo 3.x.
