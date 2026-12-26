@@ -6,7 +6,7 @@ _refresh_system() {
 	systemd-sysusers big-screen-monitor-display.conf 2>/dev/null || true
 	udevadm control --reload-rules 2>/dev/null || true
 	# Apply the new permissions to panels that are already plugged in.
-	for _vendor in 1908 1cbe 1a86 454d 3633 0483; do
+	for _vendor in 1908 1cbe 1a86 454d 3633 0483 045e 0525; do
 		udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=${_vendor} 2>/dev/null || true
 	done
 	udevadm trigger --action=add --subsystem-match=tty 2>/dev/null || true

@@ -10,8 +10,8 @@
   rotation, screen options, touch, media controls, remove pairing).
 
 The pairing secret is generated here and reaches the service only through
-the root-owned command spool (bsm-helper display-command); it is never
-written to the world-readable status file.
+the private command spool of the service (bsm-helper display-command); it is
+never written to the world-readable status file.
 """
 
 import secrets

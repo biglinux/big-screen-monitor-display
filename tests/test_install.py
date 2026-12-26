@@ -140,6 +140,29 @@ def test_purge_removes_the_service_state(tmp_path):
     assert not state.exists() and not link.is_symlink() and other.exists()
 
 
+def test_unverified_settings_copy_stops_the_purge(tmp_path):
+    dest = tmp_path / "root"
+    settings = dest / "etc/big-screen-monitor-display/settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"theme": "planet"}\n')
+    short_copy = f'case "$3" in -czf) echo short > "$4" ;; *) exec {shutil.which("tar")} "$@" ;; esac'
+    tools = stubs(tmp_path / "bin", tar=short_copy)
+    result = subprocess.run(["bash", UNINSTALL, "--destdir", str(dest), "--purge"], capture_output=True, text=True,
+                            timeout=120, check=False, env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"))
+    assert result.returncode != 0 and settings.read_text() == '{"theme": "planet"}\n'
+
+
+def test_uninstall_keeps_another_program_under_an_old_name(tmp_path):
+    dest = tmp_path / "root"
+    names = {"usr/bin/deepcool-digital": "exec /opt/deepcool/app\n",
+             "usr/bin/screen-monitor-tray": "exec /usr/share/big-screen-monitor-display/tray\n"}
+    (dest / "usr/bin").mkdir(parents=True)
+    for name, text in names.items():
+        (dest / name).write_text(text)
+    run(UNINSTALL, "--destdir", str(dest))
+    assert [name for name in names if (dest / name).exists()] == ["usr/bin/deepcool-digital"]
+
+
 def test_uninstall_never_leaves_the_installed_places(tmp_path):
     dest = tmp_path / "root"
     run(INSTALL, "--destdir", str(dest))

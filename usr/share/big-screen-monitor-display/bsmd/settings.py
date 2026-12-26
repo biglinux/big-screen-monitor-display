@@ -408,8 +408,8 @@ def validate_command(command):
         clean["seconds"] = _seconds(command.get("seconds"), 2, 60, 10)
     elif action == "android_pair_open":
         # The window generates the pairing secret and shows it as a QR code; it
-        # reaches the service only through this root-owned spool, never the
-        # world-readable status file.
+        # reaches the service only through the spool, a directory only the service
+        # account opens, never the world-readable status file.
         secret, ticket = command.get("secret"), command.get("ticket")
         if not (_valid_secret(secret) and isinstance(ticket, str) and ANDROID_REQUEST.fullmatch(ticket)):
             return None

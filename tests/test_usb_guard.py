@@ -287,3 +287,12 @@ def test_interrupted_park_restores_the_bus(tmp_path):
     assert child.wait(10) == 1
     child.stdout.close()
     assert hub.read_text() == "1"
+
+
+def test_unit_wakes_the_panel_even_after_a_failed_start():
+    """Guards: recovery. ExecStop would be skipped when ExecStart failed, and the panel would stay parked."""
+    unit = os.path.join(os.path.dirname(GUARD), "..", "systemd", "system")
+    with open(os.path.join(unit, "big-screen-monitor-display-sleep.service"), encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    guard_path = "/usr/lib/big-screen-monitor-display/bsm-usb-guard"
+    assert f"ExecStart={guard_path} sleep" in lines and f"ExecStopPost={guard_path} wake" in lines

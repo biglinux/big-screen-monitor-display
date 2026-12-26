@@ -1,7 +1,9 @@
 """End-to-end pipeline tests against the simulated panel with fault injection."""
 
 import dataclasses
+import os
 import signal
+import stat
 import threading
 import time
 from types import SimpleNamespace
@@ -77,6 +79,14 @@ def env(tmp_path):
 
 def kinds(app):
     return [incident["kind"] for incident in app.incidents.recent(100)]
+
+
+def test_only_the_service_opens_the_command_spool(env):
+    """Guards: security refusal. The pairing secret passes through this directory."""
+    start, _config = env
+    app, _panel, _ = start()
+    assert wait_for(lambda: os.path.isdir(app.spool_dir))
+    assert stat.S_IMODE(os.stat(app.spool_dir).st_mode) == 0o700
 
 
 def test_connects_and_delivers_frames(env):

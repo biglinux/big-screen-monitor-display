@@ -292,8 +292,11 @@ def test_privileged_writes_need_an_administrator():
     with open(os.path.join(root, "actions", "br.com.biglinux.big-screen-monitor-display.policy"),
               encoding="utf-8") as fh:
         policy = fh.read()
-    actions = dict(re.findall(r'<action id="([^"]+)">.*?<allow_active>([^<]+)</allow_active>', policy, re.S))
-    assert actions and all(value == "auth_admin_keep" for value in actions.values()), actions
+    actions = re.findall(r'<action id="([^"]+)">(.*?)</action>', policy, re.S)
+    assert len(actions) == 5
+    for action, body in actions:
+        assert dict(re.findall(r"<allow_(\w+)>([^<]+)</allow_", body)) == {
+            "any": "auth_admin", "inactive": "auth_admin", "active": "auth_admin_keep"}, action
     with open(os.path.join(root, "rules.d", "50-big-screen-monitor-display.rules"), encoding="utf-8") as fh:
         rule = fh.read()
     assert 'action.id.indexOf("br.com.biglinux.big-screen-monitor-display.") == 0' in rule

@@ -286,7 +286,7 @@ refresh_system() {
     systemd-sysusers "${PKGNAME}.conf" 2>/dev/null || true
     udevadm control --reload-rules 2>/dev/null || true
     local vendor
-    for vendor in 1908 1cbe 1a86 454d 3633 0483; do
+    for vendor in 1908 1cbe 1a86 454d 3633 0483 045e 0525; do
         udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor="${vendor}" 2>/dev/null || true
     done
     udevadm trigger --action=add --subsystem-match=tty 2>/dev/null || true

@@ -1,4 +1,6 @@
 import itertools
+import os
+import re
 import threading
 import time
 import types
@@ -303,3 +305,33 @@ def test_ax206_busy_device_is_classified():
         driver.set_brightness(10)
     assert error.value.kind == drivers.BUSY
     assert drivers.BUSY in drivers.EXTERNAL_KINDS
+
+
+def test_udev_opens_only_the_supported_devices():
+    """Guards: security refusal. Who gets a device node, pinned by everything its rule compares."""
+    path = os.path.join(os.path.dirname(__file__), "..", "usr", "lib", "udev", "rules.d",
+                        "70-big-screen-monitor-display.rules")
+    with open(path, encoding="utf-8") as handle:
+        rules = handle.read().replace("\\\n", " ").splitlines()
+    granted = set()
+    for rule in rules:
+        if "MODE=" in rule and not rule.startswith("#"):
+            assert 'MODE="0660"' in rule and 'GROUP="big-screen-monitor"' in rule
+            pins = dict(re.findall(r'ATTRS?\{(\w+)\}=="([^"]+)"', rule))
+            granted.add((re.search(r'SUBSYSTEM=="(\w+)"', rule).group(1), pins.get("idVendor"),
+                         pins.get("idProduct"), pins.get("serial") or pins.get("product")))
+    assert granted == {
+        ("usb", "1908", "0102", None),
+        ("usb", "1cbe", "0028|0046|0050|0080|0088|0092|0123", None),
+        ("usb", "3633", "0009", None),
+        ("usb", "18d1", "2d00|2d01", None),
+        ("tty", "1a86", "5722", None),
+        ("tty", "1a86", "fe0c", None),
+        ("tty", "1a86", "ca21", None),
+        ("tty", "454d", "4e41", None),
+        ("tty", None, None, "CT21INCH|CT88INCH|USB7INCH"),
+        ("tty", "0525", "a4a7", "20080411"),
+        ("tty", "1d6b", "0121|0106", "20080411"),
+        ("tty", "045e", "00ce", "Generic Serial (PROTOTYPE--Remember to change idVendor)"),
+        ("hidraw", "0483", "0065", None),
+        ("hidraw", "3633", "0001|0002|0003|0004|0006|0008|000a|0010|0011|0012", None)}
