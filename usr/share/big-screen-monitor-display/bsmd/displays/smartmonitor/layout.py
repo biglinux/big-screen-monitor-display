@@ -658,7 +658,7 @@ def _capture(theme_spec, settings, stats, progress):
                 proc.stdin.close()
                 while proc.poll() is None:
                     if progress is not None and progress():
-                        raise TimeoutError("capture stopped")
+                        raise DisplayError(PROTOCOL, "theme capture interrupted (service stopping)")
                     if time.monotonic() - started > CAPTURE_TIMEOUT:
                         raise TimeoutError("capture took too long")
                     time.sleep(0.2)

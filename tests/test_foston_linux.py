@@ -119,6 +119,22 @@ def test_tcp_transport_reports_missing_app():
         raise AssertionError("connecting to a closed port must fail")
 
 
+def test_goodbye_never_waits_for_a_full_socket():
+    ours, theirs = socket.socketpair()
+    ours.setblocking(False)
+    with pytest.raises(BlockingIOError):
+        while True:
+            ours.send(bytes(65536))
+    ours.settimeout(5.0)
+    link = TcpTransport("127.0.0.1", 1)
+    link.sock = ours
+    started = time.monotonic()
+    link.write_now(b"bye")
+    assert time.monotonic() - started < 1.0
+    ours.close()
+    theirs.close()
+
+
 def test_connection_closed_by_the_device_is_reported():
     server = socket.socket()
     server.bind(("127.0.0.1", 0))

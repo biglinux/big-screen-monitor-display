@@ -208,8 +208,10 @@ class TcpTransport:
     def write_now(self, data):
         """Send ``data`` if there is room for it; never waits."""
         try:
-            self._check().send(data, socket.MSG_DONTWAIT)
-        except (OSError, DisplayError):
+            sock = self._check()
+            if select.select([], [sock], [], 0)[1]:          # MSG_DONTWAIT alone waits for the socket's timeout
+                sock.send(data, socket.MSG_DONTWAIT)
+        except (OSError, ValueError, DisplayError):
             pass
 
     def _recv(self, size, timeout):

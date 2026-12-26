@@ -810,6 +810,15 @@ def test_a_ready_picture_does_not_wait_for_a_capture(stats):
             layout.compiled(dict(layout.spec(values, stats), date="2001-01-01"), values, stats, lambda: True)
 
 
+def test_a_capture_stopped_halfway_is_not_remembered(stats, tmp_path, monkeypatch):
+    monkeypatch.setenv("CACHE_DIRECTORY", str(tmp_path))
+    values = dict(settings.defaults(), theme="planet")
+    planet = dict(layout.spec(values, stats), date="2001-01-02")
+    with pytest.raises(DisplayError, match="interrupted"):
+        layout.compiled(planet, values, stats, lambda: True)
+    assert layout._cached(planet) is None
+
+
 def test_bindings_turn_telemetry_into_panel_integers():
     from bsmd.displays.smartmonitor import fields
     stats = {"ram_used_mb": 11571, "net_rx_mbps": 2.9}
@@ -1382,6 +1391,26 @@ def test_one_capture_runs_at_a_time_and_waits_for_its_data(make_driver, stats, m
         drv.present(drv.build_frame(dict(base, theme=theme_id), stats))
     release.set()
     assert drv._job["done"].wait(10) and started == ["gkrellm"]
+
+
+def test_a_computer_without_fans_gets_the_themes_that_have_one(make_driver, stats, monkeypatch):
+    clock, asked = [1000.0], []
+    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
+    drv = make_driver(FakePanel())
+    drv.precapture = False
+    base, stats = settings.defaults(), dict(stats, fans=[])
+    drv.present(drv.build_frame(base, stats))
+    drv.background_capture = True
+    dashboard = layout.compiled
+    monkeypatch.setattr(layout, "compiled", lambda spec, *rest: asked.append(spec["theme"]) or dashboard(spec, *rest))
+    clock[0] += 60.0
+    for _second in range(int(sm_driver.DATA_WAIT) - 1):
+        drv.present(drv.build_frame(dict(base, theme="kojiro"), stats))
+        clock[0] += 1.0
+    assert asked == []                                                 # the fans may still be on their way
+    clock[0] += 2.0
+    drv.present(drv.build_frame(dict(base, theme="kojiro"), stats))
+    assert drv._job["done"].wait(30) and asked == ["kojiro"]
 
 
 def test_media_hub_starts_once_when_sessions_ask_together(tmp_path, monkeypatch):
