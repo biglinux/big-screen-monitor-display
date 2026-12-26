@@ -1538,6 +1538,7 @@ def test_disabled_phone_is_turned_away(android_runtime):
     settings.save(data, str(config))
     assert wait_for(lambda: display not in app.sessions, timeout=8)
     assert wait_for(lambda: client.bye is not None, timeout=5) and client.bye["reason"] == "disabled"
+    assert [(entry["id"], entry["source"]) for entry in app.status()["disabled"]] == [(display, {"profile": "android"})]
 
 
 def test_spool_commands_reach_the_hub(android_runtime, tmp_path):

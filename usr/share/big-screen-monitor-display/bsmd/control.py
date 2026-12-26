@@ -178,6 +178,11 @@ class ServiceStatus:
     def displays(self):
         return [entry for entry in self.data.get("displays") or [] if isinstance(entry, dict)]
 
+    @property
+    def disabled(self):
+        """Connected displays that are switched off in the settings."""
+        return [dict(entry, enabled=False) for entry in self.data.get("disabled") or [] if isinstance(entry, dict)]
+
     def display(self, display_id):
         for entry in self.displays:
             if entry.get("id") == display_id:

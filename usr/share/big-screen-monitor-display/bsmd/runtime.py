@@ -1117,6 +1117,7 @@ class Runtime:
         self._leaving = []              # removed sessions whose threads still run
         self.candidates = {}            # display id -> discovery.Candidate (latest scan)
         self.pending = []               # candidates that need a manual family choice
+        self.disabled = []              # candidates switched off in the settings
         self.last_seen = {}
         self.exit_code = 0
         self.stalled_since = None
@@ -1427,20 +1428,21 @@ class Runtime:
         self.last_seen.update(dict.fromkeys(self.candidates, now))      # there until this scan
         self.candidates = {candidate.id: candidate for candidate in found}
         settings = self._settings()
-        pending = []
+        pending, disabled = [], []
         for candidate in found:
             self.last_seen[candidate.id] = now
             entry = settings_mod.merged(settings, candidate.id)
             if not entry.get("enabled", True):
                 if candidate.id in self.sessions:
                     self._remove_session(candidate.id, "display disabled in the settings")
+                disabled.append(candidate)
                 continue
             if self.profile_for(candidate) is None:
                 pending.append(candidate)
                 continue
             if candidate.id not in self.sessions:
                 self._add_session(candidate.id, UsbSource(self, candidate.id))
-        self.pending = pending
+        self.pending, self.disabled = pending, disabled
         for display_id in list(self.sessions):
             if display_id.startswith("android-"):
                 continue                  # managed by _supervise_android
@@ -1633,6 +1635,18 @@ class Runtime:
             self.request("pattern", command["pattern"], float(command["seconds"]), display=display)
 
     # ------------------------------------------------------------ status
+    def _switched_off(self, settings, android):
+        """What the trays call the displays nobody drives because the settings say so."""
+        shown = []
+        for candidate in self.disabled:
+            profile = self.profile_for(candidate)
+            shown.append((candidate.id, profile.name if profile else candidate.device.product,
+                          profile.id if profile else ""))
+        shown += [(phone["display_id"], phone["name"], "android") for phone in (android or {}).get("paired", ())
+                  if not settings_mod.merged(settings, phone["display_id"]).get("enabled", True)]
+        return [{"id": display_id, "name": settings_mod.merged(settings, display_id).get("name") or name,
+                 "source": {"profile": profile}} for display_id, name, profile in shown]
+
     def status(self):
         if self._proc is None:
             import psutil
@@ -1648,6 +1662,7 @@ class Runtime:
         displays = [session.status() for session in sessions]
         primary = displays[0] if displays else None
         link = self.link
+        android = self.android.status() if self.android is not None else None
         return {
             "version": __version__,
             "pid": os.getpid(),
@@ -1669,6 +1684,7 @@ class Runtime:
             "displays": displays,
             "pending": [dict(candidate.describe(), reason="needs a manual family choice")
                         for candidate in self.pending],
+            "disabled": self._switched_off(settings, android),
             "sensor_errors": dict(self.collector.sensor_errors),
             "process": {"cpu_percent": round(cpu, 1), "rss_mb": round(rss, 1), "threads": threads},
             "watchdog": bool(self.notifier and self.notifier.watchdog_usec),
@@ -1677,7 +1693,7 @@ class Runtime:
             "sound_events": next((list(s.theme.sound_events) for s in sessions
                                   if getattr(s.theme, "sound_events", None)), []),
             "media": self.media_hub.status() if self.media_hub is not None else None,
-            "android": self.android.status() if self.android is not None else None,
+            "android": android,
         }
 
     def write_status(self):
