@@ -30,5 +30,5 @@
 1. Configurações → Caminho da navegação → apontar de novo para o navegador original.
 2. Apagar a pasta `BigScreen` do volume (opcional).
 3. Para voltar aos arquivos originais, copie de volta a cópia do volume feita antes de
-   instalar o cliente ([Instalação](09-instalacao-configuracao.md), passo 2). O pacote
+   instalar o cliente ([Instalação](09-instalacao-configuracao.md), seção 2, passo 1). O pacote
    não traz os arquivos do fabricante.
