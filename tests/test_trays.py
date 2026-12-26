@@ -201,11 +201,13 @@ def test_thumbnail_renderer(tmp_path, monkeypatch):
     monkeypatch.setenv("BSM_CONFIG", str(tmp_path / "settings.json"))
     job = {"size": [480, 320], "out": str(tmp_path / "thumbs"),
            "items": [{"key": "a", "theme": "standard", "values": {"std_scheme": "nord"}},
+                     {"key": "broken", "theme": "standard", "values": 5},
                      {"key": "b", "theme": "planet", "values": {}}]}
     env = dict(os.environ, PYTHONPATH=APP_DIR)
     result = subprocess.run([sys.executable, "-m", "traykit.thumbs"], input=json.dumps(job), text=True,
                             capture_output=True, cwd=APP_DIR, env=env, timeout=120, check=False)
-    assert result.stdout.split() == ["done", "a", "done", "b"], result.stderr
+    assert [line.split()[:2] for line in result.stdout.splitlines()] == \
+        [["done", "a"], ["fail", "broken"], ["done", "b"]], result.stderr
     from PIL import Image
     with Image.open(tmp_path / "thumbs" / "a.png") as image:
         assert image.size == (240, 160)
