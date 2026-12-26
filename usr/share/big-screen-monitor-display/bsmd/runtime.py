@@ -944,7 +944,7 @@ class DisplaySession:
 
     def _record_connect_failure(self, error):
         """One incident per kind of open failure, then a summary every CONNECT_LOG_EVERY
-        seconds while the same failure repeats (it used to log every attempt)."""
+        seconds while the same failure repeats."""
         kind, now, state = f"connect_{error.kind}", self.clock(), self._connect_log
         if kind == state["kind"] and now - state["at"] < self.runtime.CONNECT_LOG_EVERY:
             state["suppressed"] += 1

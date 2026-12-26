@@ -15,14 +15,14 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402  # after gi.require_version
 
-from bsmd import runtime, settings, themes  # noqa: E402
-from bsmd.bigmedia import skins  # noqa: E402
-from bsmd.bigmedia.modern import base as modern_base  # noqa: E402
-from bsmd.i18n import N_, _, ngettext  # noqa: E402
-from bsmd.media import agent as media_agent, artwork, hub, model  # noqa: E402
-from gui import components as ui  # noqa: E402
+from bsmd import runtime, settings, themes  # noqa: E402  # after gi.require_version
+from bsmd.bigmedia import skins  # noqa: E402  # after gi.require_version
+from bsmd.bigmedia.modern import base as modern_base  # noqa: E402  # after gi.require_version
+from bsmd.i18n import N_, _, ngettext  # noqa: E402  # after gi.require_version
+from bsmd.media import agent as media_agent, artwork, hub, model  # noqa: E402  # after gi.require_version
+from gui import components as ui  # noqa: E402  # after gi.require_version
 
 THEME_ID = "big_media_player"
 SKIN_INSPIRATION = {

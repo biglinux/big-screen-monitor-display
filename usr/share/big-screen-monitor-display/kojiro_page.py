@@ -979,8 +979,12 @@ class KojiroPage:
         self._syncing = True
         try:
             self._start("background")
-            wp = lambda key: (lambda: self.state.config["wallpaper"][key])   # noqa: E731
-            setw = lambda key: (lambda value: self.state.set_section("wallpaper", key, value))  # noqa: E731
+            def wp(key):
+                return lambda: self.state.config["wallpaper"][key]
+
+            def setw(key):
+                return lambda value: self.state.set_section("wallpaper", key, value)
+
             gallery = self._group(_("Wallpaper"),
                                   _("Built-in art, your own images, a colour or a gradient."))
             self.gallery = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
@@ -1181,8 +1185,12 @@ class KojiroPage:
         self._syncing = True
         try:
             self._start("appearance")
-            theme = lambda key: (lambda: self.state.config["theme"][key])    # noqa: E731
-            sett = lambda key: (lambda value: self.state.set_section("theme", key, value))  # noqa: E731
+            def theme(key):
+                return lambda: self.state.config["theme"][key]
+
+            def sett(key):
+                return lambda value: self.state.set_section("theme", key, value)
+
             gallery = self._group(_("Presets"),
                                   _("Replaces the widgets with a ready-made composition (Ctrl+Z undoes it). "
                                     "An imported wallpaper is kept."))

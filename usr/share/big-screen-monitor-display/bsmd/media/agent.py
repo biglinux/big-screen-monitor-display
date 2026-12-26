@@ -370,8 +370,7 @@ class Agent:
     name, watches MPRIS and feeds the service. *Dormant* otherwise: no D-Bus
     name, no MPRIS, no socket, only a cheap settings check every few seconds,
     so the display gets the music again as soon as the theme is applied, from
-    the window or any other way (the agent used to exit here, and nothing
-    brought it back until the next login)."""
+    the window or any other way: nothing would start it again before the next login."""
 
     def __init__(self, keep=False):
         self.keep = keep

@@ -66,7 +66,7 @@ class ArtError(Exception):
 
 
 def art_id(url):
-    return hashlib.sha1(url.encode("utf-8", "replace")).hexdigest()[:20]
+    return hashlib.sha1(url.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:20]
 
 
 def cache_dir():
