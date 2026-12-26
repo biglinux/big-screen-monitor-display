@@ -60,9 +60,9 @@ display pode ter o seu em `displays.<id>.kojiro`.
 
 O serviço relê o arquivo em até 1 s e redesenha sem reiniciar. Nenhuma
 alteração do Kojiro exige reinício. Aplicar configurações, enviar comandos ao
-display, importar/remover papéis de parede e iniciar/parar/habilitar o serviço
-usam ações Polkit que pedem a senha de um administrador; quem é do grupo `wheel` e
-está na sessão **local e ativa** não precisa digitá-la.
+display e importar/remover papéis de parede usam ações Polkit liberadas para o
+usuário **local e ativo** (sem senha); iniciar/parar/habilitar o serviço
+continua exigindo administrador.
 
 ## Predefinições e compartilhamento
 
