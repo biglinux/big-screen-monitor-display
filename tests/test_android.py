@@ -1707,6 +1707,22 @@ def test_disabled_phone_is_turned_away(android_runtime):
     assert [(entry["id"], entry["source"]) for entry in app.status()["disabled"]] == [(display, {"profile": "android"})]
 
 
+def test_a_failing_android_pass_does_not_end_the_supervisor(android_runtime, monkeypatch):
+    app, _hub, _config = android_runtime()
+    real, errors = app._supervise_android, [RuntimeError("boom")]
+
+    def fail_once():
+        if errors:
+            raise errors.pop()
+        passes.append(True)
+        real()
+
+    passes = []
+    monkeypatch.setattr(app, "_supervise_android", fail_once)
+    assert wait_for(lambda: passes)
+    assert "android_error" in [incident["kind"] for incident in app.incidents.recent(100)]
+
+
 def test_spool_commands_reach_the_hub(android_runtime, tmp_path):
     app, made, _config = android_runtime()
     ticket, secret = secrets.token_hex(8), bsdp.b64e(secrets.token_bytes(16))
