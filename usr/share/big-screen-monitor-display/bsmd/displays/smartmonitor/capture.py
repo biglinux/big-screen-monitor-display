@@ -1279,9 +1279,9 @@ class Capture:
         cells, colours, lit_counts = bytearray(), [], []
         for level in self.LEVELS:
             shot = shots.get(level)
-            if shot is None:
-                shot = np.asarray(self._render_planned(plan, changes=setter(self.scene.base, level), settings=calm),
-                                  dtype=np.int16)
+            if shot is None:                  # kept for the other gauges of this field
+                shot = shots[level] = np.asarray(self._render_planned(plan, changes=setter(self.scene.base, level),
+                                                                      settings=calm), dtype=np.int16)
             crop = shot[y0:y1, x0:x1]
             lit = np.abs(crop - base).sum(axis=2) > 24
             lit_counts.append(int(lit.sum()))
