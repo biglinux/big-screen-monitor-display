@@ -179,11 +179,6 @@ object Ui {
         return view
     }
 
-    fun divider(context: Context): View = View(context).apply {
-        setBackgroundColor(color(context, R.color.outline))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
-    }
-
     fun scroll(context: Context, content: View, maxWidthDp: Int = 640): ScrollView = ScrollView(context).apply {
         isFillViewport = true
         // Drawn under the system bars and the camera cutout (Android 15+): only the content keeps clear.
