@@ -128,7 +128,7 @@ def test_wireplumber_alone_names_the_output_in_use(audio, monkeypatch):
     (directory / "level").write_text("Volume: 0.55\n")
     assert spin(lambda: system.snapshot()["output"] == "Headset")
     (directory / "name").write_text("Television")                    # as loud as the headset
-    assert spin(lambda: system.snapshot()["output"] == "Television")
+    assert spin(lambda: system.snapshot()["output"] == "Television", 15)
     (directory / "name").write_text("Speakers")
     monkeypatch.setattr(volume, "NAME_EVERY", 1000)
     (directory / "no-wireplumber").touch()

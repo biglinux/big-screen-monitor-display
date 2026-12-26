@@ -839,7 +839,7 @@ def test_a_ready_picture_does_not_wait_for_a_capture(stats):
 
 
 def test_a_capture_stopped_halfway_leaves_nothing(stats, tmp_path, monkeypatch):
-    monkeypatch.setenv("CACHE_DIRECTORY", str(tmp_path / "cache"))
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path / "state"))
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setenv("TMPDIR", str(scratch))
