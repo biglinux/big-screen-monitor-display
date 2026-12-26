@@ -238,7 +238,7 @@ def _slug(name):
 
 def find_user_preset(name, directory=None):
     """File of the user preset with this name, or None."""
-    return next((path for stored, path in list_user_presets(directory) if stored == name[:40]), None)
+    return next((path for stored, path in read_user_presets(directory)[0] if stored == name[:40]), None)
 
 
 def _free_preset_path(name, directory):
@@ -260,20 +260,22 @@ def save_user_preset(name, config, directory=None):
     return path
 
 
-def list_user_presets(directory=None):
+def read_user_presets(directory=None):
+    """([(name, path)] of the presets, file names of those that cannot be read)."""
     directory = directory or presets_dir()
-    result = []
+    presets, damaged = [], []
     try:
         names = sorted(os.listdir(directory))
     except OSError:
-        return []
+        return presets, damaged
     for name in names:
         if name.endswith(".json"):
+            path = os.path.join(directory, name)
             try:
-                result.append((load_preset_file(os.path.join(directory, name))[0], os.path.join(directory, name)))
+                presets.append((load_preset_file(path)[0], path))
             except StoreError:
-                continue
-    return result
+                damaged.append(name)
+    return presets, damaged
 
 
 def delete_user_preset(path, directory=None):

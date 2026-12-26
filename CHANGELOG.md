@@ -50,7 +50,16 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Janela mais leve:** minimizada, ela para de trabalhar (de 1 % ou mais para cerca de
   0,1 % de um núcleo), e em Desempenho também quase não gasta. Abrir muitas vezes o
   diálogo do Android não acumula mais memória, e a página de um display acumula menos.
-- **Kojiro:** o botão que volta à fonte padrão funciona.
+- **Kojiro, layout de cada display:** criar um layout próprio não altera mais o de todos
+  os displays, cancelar volta ao que estava aberto, e *Usar o layout comum* (em Geral)
+  desfaz a escolha. Um display conectado depois aparece na lista com o seu nome.
+- **Kojiro, editor:** desfazer e refazer valem em toda a página e atualizam todas as abas;
+  um elemento bloqueado não se move nem pelos campos; *Ao vivo* não perde a última mudança;
+  em janelas estreitas o painel de opções tem espaço, e o leitor de tela diz o que está
+  selecionado. O botão que volta à fonte padrão funciona.
+- **Kojiro, arquivos:** remover um papel de parede ou substituir uma predefinição pergunta
+  antes, excluir uma predefinição pode ser desfeito, e uma falha ao importar ou exportar
+  é avisada, em vez de sumir.
 - **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
   não tinham efeito. Arquivos antigos continuam abrindo.
 - **Mais leve:** sem display conectado o serviço para de medir o sistema (de

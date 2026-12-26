@@ -814,7 +814,7 @@ def test_oversized_images_refused_before_decoding(tmp_path, monkeypatch):
 
 def test_user_presets_and_json_export(tmp_path):
     path = store.save_user_preset("Meu Layout", presets.build("glass"), str(tmp_path))
-    listed = store.list_user_presets(str(tmp_path))
+    listed = store.read_user_presets(str(tmp_path))[0]
     assert listed and listed[0][0] == "Meu Layout"
     config = presets.build("glass")
     config["wallpaper"]["source"] = "user:" + "a" * 32
@@ -832,10 +832,10 @@ def test_presets_with_equal_file_names_are_kept_apart(tmp_path):
     names = ["Ночь", "День", "夜", "Ação!", "a-o"]
     for name in names:
         store.save_user_preset(name, presets.build("glass"), str(tmp_path))
-    assert sorted(name for name, _path in store.list_user_presets(str(tmp_path))) == sorted(names)
+    assert sorted(name for name, _path in store.read_user_presets(str(tmp_path))[0]) == sorted(names)
     first = store.find_user_preset("День", str(tmp_path))
     assert store.save_user_preset("День", presets.build("retro"), str(tmp_path)) == first
-    assert len(store.list_user_presets(str(tmp_path))) == len(names)
+    assert len(store.read_user_presets(str(tmp_path))[0]) == len(names)
     assert store.load_preset_file(first)[1]["layouts"] == model.validate(presets.build("retro"))[0]["layouts"]
     assert store.find_user_preset("Other", str(tmp_path)) is None
 

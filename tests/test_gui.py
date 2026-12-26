@@ -511,6 +511,58 @@ def test_pairing_asks_only_on_a_click_and_shows_the_result(tmp_path):
     assert checks["dialogs_freed"] == 0 and checks["open_ticket_closed"] == 4
 
 
+def kojiro_panels():
+    return [dict(simulated("wide", (480, 320)), name="Wide"), dict(simulated("tall", (600, 1024)), name="Tall")]
+
+
+@needs_gui
+def test_kojiro_layout_of_each_display(tmp_path):
+    checks = drive(tmp_path, "kojiro_targets", kojiro_panels())
+    assert checks["listed"] == [["All displays", "Tall (uses the common layout)", "Wide (uses the common layout)"],
+                                ["Wide — 480x320", "Tall — 600x1024"]]
+    assert checks["cancelled"] == [None, 0, {}]
+    assert checks["created"] == ["wide", 2, [480, 320]]
+    assert checks["only_that_display"] is True
+    assert checks["cancel_keeps_the_canvas"] == ["wide", 2, 250]
+    assert checks["back_to_common"] == [True, False, None, {}, 100]
+    assert checks["own_layout_again"] == ["wide", 250]
+    assert checks["plugged_later"] == [True, True, "wide"]
+    assert checks["restored"] == [None, {}, 100]
+
+
+@needs_gui
+def test_kojiro_tabs_follow_the_layout(tmp_path):
+    checks = drive(tmp_path, "kojiro_tabs", kojiro_panels())
+    assert checks["undo_moves_the_slider"] == [300, 100, 300]
+    assert checks["hidden_and_locked"] == [False, False, "view-conceal-symbolic", True, False]
+    assert checks["layers_keep_their_rows"] is True
+    assert checks["canvas"] == ["application", True]
+    assert checks["preset_undone"] is True
+    assert checks["full"] == [64, "Widget limit reached."]
+
+
+@needs_gui
+def test_kojiro_files_are_not_lost_in_silence(tmp_path):
+    checks = drive(tmp_path, "kojiro_files", kojiro_panels())
+    assert checks["damaged_named"] == "broken.json"
+    assert checks["not_replaced"] == 100
+    assert checks["preset_deleted_and_back"] == [True, "R&D <1>"]
+    assert checks["errors"] == ["Could not export", "This file is not on this computer",
+                                "This file is not on this computer", "The image could not be imported"]
+    assert checks["wallpaper"] == [True, True, False, False]
+
+
+@needs_gui
+def test_kojiro_live_sends_the_last_change(tmp_path):
+    assert drive(tmp_path, "kojiro_live", kojiro_panels())["last_change_saved"] == 180
+
+
+@needs_gui
+def test_kojiro_inspector_has_room_when_narrow(tmp_path):
+    for canvas, inspector in drive(tmp_path, "kojiro_narrow", kojiro_panels())["heights"].values():
+        assert canvas >= 180 and inspector >= 200
+
+
 def test_thumbnails_wait_for_the_first_readings(config_gui):
     readings, drawn = threading.Event(), threading.Event()
     thumbnailer = config_gui.ui.Thumbnailer(readings)

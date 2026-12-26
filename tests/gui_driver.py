@@ -1070,6 +1070,222 @@ def run_closing(window):
     check("saved_and_closed", window._closed and saved_value("std_scheme") == "nord")
 
 
+def answer(window, response):
+    """Close the open question with one of its answers."""
+    dialog = window.get_visible_dialog()
+    dialog.set_close_response(response)
+    dialog.close()
+    pump(0.4)
+
+
+def tab(page, name):
+    page.inspector.set_visible_child_name(name)
+    return page._tabs[name][0]
+
+
+def options(combo):
+    return [combo.get_model().get_string(index) for index in range(combo.get_model().get_n_items())]
+
+
+def toasts(window):
+    """The confirmations shown from here on: (text, button's callback)."""
+    shown = []
+    window.toast = lambda text, action=None: shown.append((text, action and action[1]))
+    return shown
+
+
+def run_kojiro_targets(window):
+    window.show_section("kojiro")
+    pump(0.8)
+    page, values = window.kojiro_page, window.values
+    shown = toasts(window)
+    common = copy.deepcopy(values["kojiro"])
+    check("listed", (options(page.target_combo), options(page.size_combo)[:2]))
+
+    page.target_combo.set_selected(1)
+    pump(0.4)
+    answer(window, "cancel")
+    check("cancelled", (page.target_id, page.target_combo.get_selected(), values["displays"]))
+    page.target_combo.set_selected(2)
+    pump(0.4)
+    answer(window, "copy")
+    check("created", (page.target_id, page.target_combo.get_selected(), page.preview_size))
+    page.state.set_section("wallpaper", "zoom", 250)
+    check("only_that_display", values["kojiro"] == common
+          and values["displays"]["wide"]["kojiro"]["wallpaper"]["zoom"] == 250)
+
+    page.target_combo.set_selected(1)
+    pump(0.4)
+    answer(window, "cancel")
+    check("cancel_keeps_the_canvas", (page.target_id, page.target_combo.get_selected(),
+                                      page.state.config["wallpaper"]["zoom"]))
+
+    general = tab(page, "general")
+    back = row(general, "Use the common layout")
+    offered = back.get_visible()
+    back.emit("activated")
+    pump(0.2)
+    check("back_to_common", (offered, back.get_visible(), page.target_id, values["displays"],
+                             page.state.config["wallpaper"]["zoom"]))
+    shown[-1][1]()
+    pump(0.2)
+    check("own_layout_again", (page.target_id, values["displays"]["wide"]["kojiro"]["wallpaper"]["zoom"]))
+
+    def plug(status):
+        status["displays"].append(dict(status["displays"][0], id="late", name="Late",
+                                       device={"model": "Late", "width": 1920, "height": 480}))
+    report(plug)
+    check("plugged_later", ("Late (uses the common layout)" in options(page.target_combo),
+                            any(size.startswith("Late") for size in options(page.size_combo)), page.target_id))
+
+    page.canvas.grab_focus()
+    window._restore()
+    page.state.select("cpu-1")
+    pump(0.2)
+    check("restored", (page.target_id, window.values["displays"], page.state.config["wallpaper"]["zoom"]))
+
+
+def run_kojiro_tabs(window):
+    window.show_section("kojiro")
+    pump(0.8)
+    page, state = window.kojiro_page, window.kojiro_page.state
+    shown = toasts(window)
+    background = tab(page, "background")
+    zoom = next(w for w in widgets(row(background, "Zoom (%)")) if isinstance(w, Gtk.Scale))
+    zoom.set_value(300)
+    followed = [state.config["wallpaper"]["zoom"]]
+    state.undo()
+    followed += [zoom.get_value()]
+    state.redo()
+    check("undo_moves_the_slider", followed + [zoom.get_value()])
+
+    state.select("cpu-1")
+    element = tab(page, "element")
+    visible, width = row(element, "Visible"), row(element, "Width")
+    layers = [page._layer_rows["cpu-1"], page._layer_rows["gpu-1"]]
+    layers[0].eye.emit("clicked")
+    layers[0].lock.emit("clicked")
+    check("hidden_and_locked", (state.widget("cpu-1")["visible"], visible.get_active(), layers[0].eye.get_icon_name(),
+                                row(element, "Lock position").get_active(), width.get_sensitive()))
+    layers[1].emit("activated")
+    check("layers_keep_their_rows", [page._layer_rows["cpu-1"], page._layer_rows["gpu-1"]] == layers
+          and layers[1].mark.get_visible() and not layers[0].mark.get_visible())
+    check("canvas", (page.canvas.get_accessible_role().value_nick, "gpu-1" in page._selection_text()))
+
+    before = copy.deepcopy(state.config)
+    page._apply_preset("matrix")
+    shown[-1][1]()
+    check("preset_undone", state.config == before)
+    while len(state.widgets()) < 64:
+        state.add("text")
+    page._act("duplicate")
+    check("full", (len(state.widgets()), shown[-1][0]))
+
+
+def run_kojiro_files(window):
+    from bsmd.kojiro import store
+    window.show_section("kojiro")
+    pump(0.8)
+    page, state = window.kojiro_page, window.kojiro_page.state
+    shown, errors = toasts(window), []
+    window._error = lambda heading, body: errors.append(heading)
+
+    os.makedirs(store.presets_dir(), exist_ok=True)
+    with open(os.path.join(store.presets_dir(), "broken.json"), "w", encoding="utf-8") as handle:
+        handle.write("{")
+    page._write_preset("R&D <1>")
+    general = tab(page, "general")
+    saved = row(general, "R&D <1>")
+    check("damaged_named", row(general, "Files that could not be read").get_subtitle())
+    page._confirm_replace_preset("R&D <1>")
+    pump(0.4)
+    state.set_section("wallpaper", "zoom", 222)
+    answer(window, "cancel")
+    _presets, _damaged = store.read_user_presets()
+    path = _presets[0][1]
+    check("not_replaced", store.load_preset_file(path)[1]["wallpaper"]["zoom"])
+    next(w for w in widgets(saved) if w.get_tooltip_text() == "Delete preset").emit("clicked")
+    gone = not os.path.exists(path)
+    shown[-1][1]()
+    check("preset_deleted_and_back", (gone, store.load_preset_file(path)[0]))
+
+    class Picked:
+        """What a file dialog hands over."""
+        def __init__(self, path):
+            self.path = path
+
+        def save_finish(self, _result):
+            return self
+
+        open_finish = save_finish
+
+        def get_path(self):
+            return self.path
+
+    page._export_to(Picked("/proc/nothing/layout.json"), None, False)
+    page._export_to(Picked(None), None, False)
+    page._import_chosen(Picked(None), None)
+    real, store.normalize_image = store.normalize_image, lambda path: (_ for _ in ()).throw(OSError(28, "full"))
+    page._import_chosen(Picked("/any.png"), None)
+    pump_until(lambda: len(errors) == 4)
+    store.normalize_image = real
+    check("errors", errors)
+
+    from PIL import Image
+    picture = os.path.join(os.environ["XDG_CACHE_HOME"], "mine.png")
+    os.makedirs(os.path.dirname(picture), exist_ok=True)
+    Image.new("RGB", (64, 64), "red").save(picture)
+    page._import_chosen(Picked(picture), None)
+    pump_until(lambda: state.config["wallpaper"]["source"].startswith("user:"))
+    source = state.config["wallpaper"]["source"]
+    kept = store.wallpaper_path(source[5:])
+    page._confirm_delete_wallpaper(source[5:])
+    pump(0.4)
+    named = "All displays" in window.get_visible_dialog().get_body()
+    answer(window, "cancel")
+    still = os.path.exists(kept)
+    page._confirm_delete_wallpaper(source[5:])
+    pump(0.4)
+    answer(window, "remove")
+    pump_until(lambda: state.config["wallpaper"]["source"] != source)
+    while state.undo():
+        if state.config["wallpaper"]["source"] == source:
+            break
+    check("wallpaper", (named, still, os.path.exists(kept), state.config["wallpaper"]["source"] == source))
+
+
+def run_kojiro_live(window):
+    window.show_section("kojiro")
+    pump(0.8)
+    page = window.kojiro_page
+    release, save = [], config_gui.save_changes
+
+    def slow(*args, **kwargs):
+        while not release:
+            time.sleep(0.02)
+        return save(*args, **kwargs)
+    config_gui.save_changes = slow
+    page.live_switch.set_active(True)
+    page.state.set_section("wallpaper", "zoom", 120)
+    pump_until(window.apply_spinner.get_visible)
+    page.state.set_section("wallpaper", "zoom", 180)
+    pump(1.6)
+    release.append(True)
+    pump_until(lambda: saved_value("kojiro")["wallpaper"]["zoom"] == 180)
+    check("last_change_saved", saved_value("kojiro")["wallpaper"]["zoom"])
+
+
+def run_kojiro_narrow(window):
+    window.show_section("kojiro")
+    page = window.kojiro_page
+    heights = {}
+    for width in (360, 700):
+        window.set_default_size(width, 720)
+        pump(1.5)
+        heights[width] = (page.canvas.get_height(), page.inspector.get_height())
+    check("heights", heights)
+
+
 def run_discarding(window):
     pump(1.0)
     window._set("std_scheme", "nord")

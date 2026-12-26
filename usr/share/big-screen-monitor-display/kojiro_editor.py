@@ -12,6 +12,7 @@ keyboard.
 """
 
 import copy
+import math
 import threading
 import time
 
@@ -40,7 +41,7 @@ class EditorState:
 
     def __init__(self, config, on_change):
         self.config = copy.deepcopy(config)
-        self.on_change = on_change          # callback(kind) kind: "layout" | "style" | "selection" | "all"
+        self.on_change = on_change          # callback("selection"), or callback("edit") when the config changed
         self.selection = []
         self.undo_stack = []
         self.redo_stack = []
@@ -102,7 +103,7 @@ class EditorState:
         self.redo_stack.append((copy.deepcopy(self.config), list(self.selection)))
         self.config, self.selection = self.undo_stack.pop()
         self._coalesce = (None, 0.0)
-        self.on_change("all")
+        self.on_change("edit")
         return True
 
     def redo(self):
@@ -111,15 +112,22 @@ class EditorState:
         self.undo_stack.append((copy.deepcopy(self.config), list(self.selection)))
         self.config, self.selection = self.redo_stack.pop()
         self._coalesce = (None, 0.0)
-        self.on_change("all")
+        self.on_change("edit")
         return True
 
-    def replace(self, config, kind="all"):
+    def replace(self, config):
         self.snapshot()
         self.config = copy.deepcopy(config)
         ids = {w["id"] for w in self.widgets()}
         self.selection = [i for i in self.selection if i in ids]
-        self.on_change(kind)
+        self.on_change("edit")
+
+    def forget_wallpaper(self, source):
+        """The image is gone: neither the layout nor undo and redo may name it again."""
+        for config in (self.config, *(config for config, _selection in self.undo_stack + self.redo_stack)):
+            if config["wallpaper"]["source"] == source:
+                config["wallpaper"]["source"] = model.WALLPAPER["source"][2]
+        self.on_change("edit")
 
     # ---------------------------------------------------------- selection
     def select(self, widget_id, toggle=False):
@@ -151,46 +159,42 @@ class EditorState:
         for widget in self.editable_widgets():
             if widget["id"] in boxes:
                 widget.update(layout.from_pixels(widget, boxes[widget["id"]], self.target, self.ref()))
-        self.on_change("layout")
+        self.on_change("edit")
 
     def set_prop(self, widget_id, key, value):
-        widget = next((w for w in self.editable_widgets() if w["id"] == widget_id), None)
-        if widget is None or widget.get(key) == value:
-            return
-        self.snapshot((widget_id, key))
-        widget[key] = value
-        self.on_change("layout" if key in ("anchor", "rotation", "visible") else "style")
+        self._set([widget_id], (widget_id, key), key, value)
 
     def set_props_selected(self, key, value):
-        ids = set(self.selection)
-        changed = [w for w in self.editable_widgets() if w["id"] in ids and w.get(key) != value]
-        if not changed:
-            return
-        self.snapshot(("selection", key))
-        for widget in changed:
-            widget[key] = value
-        self.on_change("style")
+        self._set(self.selection, ("selection", key), key, value)
 
     def set_opt(self, widget_id, key, value):
-        widget = next((w for w in self.editable_widgets() if w["id"] == widget_id), None)
-        if widget is None or widget["opts"].get(key) == value:
+        self._set([widget_id], (widget_id, "opts", key), key, value, lambda widget: widget["opts"])
+
+    def _set(self, ids, step, key, value, part=lambda widget: widget):
+        """Compares before it changes: an edit that changes nothing must not make an
+        automatic portrait layout a customised one."""
+        changed = {w["id"] for w in self.widgets() if w["id"] in ids and part(w).get(key) != value}
+        if not changed:
             return
-        self.snapshot((widget_id, "opts", key))
-        widget["opts"][key] = value
-        self.on_change("style")
+        self.snapshot(step)
+        for widget in self.editable_widgets():
+            if widget["id"] in changed:
+                part(widget)[key] = value
+        self.on_change("edit")
 
     def set_section(self, section, key, value):
         if self.config[section].get(key) == value:
             return
         self.snapshot((section, key))
         self.config[section][key] = value
-        self.on_change("style")
+        self.on_change("edit")
 
     def add(self, widget_type):
-        widgets = self.editable_widgets()
-        if len(widgets) >= model.MAX_WIDGETS:
+        """The new widget, or None when the layout is full."""
+        if len(self.widgets()) >= model.MAX_WIDGETS:
             return None
         self.snapshot()
+        widgets = self.editable_widgets()
         ref = self.ref()
         widget = model.new_widget(widget_type, model.next_id(widgets, widget_type))
         # Default sizes are designed for 800x480: keep their proportion to the short side.
@@ -200,15 +204,18 @@ class EditorState:
         widget["x"], widget["y"] = 0.5 - widget["w"] / 2, 0.5 - widget["h"] / 2
         widgets.append(widget)
         self.selection = [widget["id"]]
-        self.on_change("all")
+        self.on_change("edit")
         return widget
 
     def duplicate(self):
-        widgets = self.editable_widgets()
-        chosen = [w for w in widgets if w["id"] in self.selection]
-        if not chosen or len(widgets) + len(chosen) > model.MAX_WIDGETS:
-            return
+        """False when the layout has no room for the copies."""
+        chosen = self.selected()
+        if not chosen:
+            return True
+        if len(self.widgets()) + len(chosen) > model.MAX_WIDGETS:
+            return False
         self.snapshot()
+        widgets = self.editable_widgets()
         new_ids = []
         shift = 12 / max(1, self.target[0])
         for widget in chosen:
@@ -221,7 +228,8 @@ class EditorState:
             widgets.append(clone)
             new_ids.append(clone["id"])
         self.selection = new_ids
-        self.on_change("all")
+        self.on_change("edit")
+        return True
 
     def delete(self):
         if not self.selection:
@@ -231,15 +239,15 @@ class EditorState:
         widgets = self.editable_widgets()
         widgets[:] = [w for w in widgets if w["id"] not in ids]
         self.selection = []
-        self.on_change("all")
+        self.on_change("edit")
 
     def restack(self, how):
         """how: up, down, top, bottom (list order is the z-order)."""
-        widgets = self.editable_widgets()
         ids = set(self.selection)
         if not ids:
             return
         self.snapshot()
+        widgets = self.editable_widgets()
         chosen = [w for w in widgets if w["id"] in ids]
         rest = [w for w in widgets if w["id"] not in ids]
         if how == "top":
@@ -255,7 +263,7 @@ class EditorState:
                 if 0 <= j < len(order) and order[j]["id"] not in ids:
                     order[i], order[j] = order[j], order[i]
             widgets[:] = order
-        self.on_change("all")
+        self.on_change("edit")
 
     def align(self, mode):
         chosen = [w for w in self.selected() if not w.get("locked")]
@@ -289,14 +297,14 @@ class EditorState:
         for widget in self.editable_widgets():
             if widget["id"] in self.selection:
                 widget["group"] = name
-        self.on_change("style")
+        self.on_change("edit")
 
     def ungroup(self):
         self.snapshot()
         for widget in self.editable_widgets():
             if widget["id"] in self.selection:
                 widget["group"] = ""
-        self.on_change("style")
+        self.on_change("edit")
 
     STYLE_KEYS = ("color", "color2", "text_color", "bg", "bg_opacity", "frost", "border", "border_color", "radius",
                   "opacity", "glow", "shadow", "font", "bold", "font_scale", "text_style", "align")
@@ -313,7 +321,7 @@ class EditorState:
         for widget in self.editable_widgets():
             if widget["id"] in self.selection:
                 widget.update(self.style_clipboard)
-        self.on_change("style")
+        self.on_change("edit")
 
     def reset_widget(self):
         widget = self.primary()
@@ -326,7 +334,7 @@ class EditorState:
         target = next(w for w in self.editable_widgets() if w["id"] == widget["id"])
         target.clear()
         target.update(fresh)
-        self.on_change("style")
+        self.on_change("edit")
 
     def apply_preset(self, name):
         config = presets.build(name)
@@ -341,12 +349,12 @@ class EditorState:
         for index, widget in enumerate(self.editable_widgets()):
             widget["color"] = palette[index % len(palette)]
             widget["border_color"] = widget["color"]
-        self.on_change("style")
+        self.on_change("edit")
 
     def reset_portrait(self):
         self.snapshot()
         self.config["layouts"]["portrait"] = None
-        self.on_change("all")
+        self.on_change("edit")
 
     def rebase(self):
         """Make the current preview size the reference (geometry recomputed exactly)."""
@@ -358,7 +366,7 @@ class EditorState:
         for widget in widgets:
             widget["anchor"] = widget.get("anchor", "auto")
             widget.update(layout.from_pixels(widget, boxes[widget["id"]], self.target, self.target))
-        self.on_change("all")
+        self.on_change("edit")
 
 
 def pil_to_surface(image):
@@ -434,7 +442,9 @@ class DesignCanvas(Gtk.DrawingArea):
     """The editing surface."""
 
     def __init__(self, state, on_commit):
-        super().__init__(hexpand=True, vexpand=True, focusable=True, can_focus=True)
+        # A drawing area has the role "generic", which has no name for a screen reader.
+        super().__init__(hexpand=True, vexpand=True, focusable=True, can_focus=True,
+                         accessible_role=Gtk.AccessibleRole.APPLICATION)
         self.state = state
         self.on_commit = on_commit
         self.surface = None
@@ -599,7 +609,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.rectangle(ox + x * scale, oy + y * scale, w * scale, h * scale)
             cr.stroke()
             if widget and widget.get("locked"):
-                self._badge(cr, ox + x * scale + 3, oy + y * scale + 3, "🔒")
+                self._padlock(cr, ox + x * scale + 3, oy + y * scale + 3)
             elif primary and len(self.state.selection) == 1:
                 for hx, hy in self._handles(x, y, w, h).values():
                     cx, cy = ox + hx * scale, oy + hy * scale
@@ -633,14 +643,17 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.stroke()
 
     @staticmethod
-    def _badge(cr, x, y, text):
-        cr.set_source_rgba(0, 0, 0, 0.6)
-        cr.rectangle(x, y, 18, 16)
+    @staticmethod
+    def _padlock(cr, x, y):
+        cr.set_source_rgba(0, 0, 0, 0.7)
+        cr.rectangle(x, y, 14, 16)
         cr.fill()
         cr.set_source_rgb(1, 1, 1)
-        cr.set_font_size(11)
-        cr.move_to(x + 2, y + 12)
-        cr.show_text(text)
+        cr.rectangle(x + 3, y + 7, 8, 6)
+        cr.fill()
+        cr.set_line_width(1.5)
+        cr.arc(x + 7, y + 6, 2.5, math.pi, 0)
+        cr.stroke()
 
     # ---------------------------------------------------------- interaction
     def _set_hover(self, widget_id):
@@ -801,8 +814,7 @@ class DesignCanvas(Gtk.DrawingArea):
             self.on_commit()
             return True
         if ctrl and name.lower() == "d":
-            self.state.duplicate()
-            self.on_commit()
+            self.activate_action("canvas.duplicate")
             return True
         if ctrl and name.lower() == "a":
             self.state.select_many([w["id"] for w in self.state.widgets() if w.get("visible", True)])
@@ -857,4 +869,6 @@ class DesignCanvas(Gtk.DrawingArea):
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         popover.set_pointing_to(rect)
         popover.set_has_arrow(False)
+        # From an idle: the chosen action runs after "closed" and still needs the parent.
+        popover.connect("closed", lambda p: GLib.idle_add(p.unparent))
         popover.popup()

@@ -556,6 +556,13 @@ SPECIAL = {"fan": fan, "clock": clock, "distro": distro, "cores": cores, "proces
            "separator": separator, "frame": frame}
 
 
+def uses_align(widget):
+    """Whether the chosen style has room to align its text."""
+    if widget["type"] in ("clock", "distro"):
+        return widget["style"] != "logo"
+    return widget["style"] == "text" and widget["type"] not in ("fan", "net_down", "net_up")
+
+
 # ---------------------------------------------------------------- composition
 
 def glow_radius(widget, size):

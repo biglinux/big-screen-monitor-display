@@ -9,7 +9,7 @@ fora da thread da interface) e desenha por cima as ajudas de edição.
 
 | Controle | Função |
 | --- | --- |
-| Display | *Todos os displays* (layout comum) ou um display específico — na primeira vez, oferece criar um layout próprio a partir do comum |
+| Display | *Todos os displays* (layout comum) ou um display específico — na primeira vez, oferece criar um layout próprio a partir do comum; **Geral → Usar o layout comum** desfaz isso |
 | ＋ | adicionar elemento (agrupados: hardware, informação, decoração) |
 | Desfazer / refazer | até 100 passos; edições rápidas da mesma propriedade viram um passo |
 | Duplicar / excluir | sobre a seleção |
@@ -29,9 +29,13 @@ fora da thread da interface) e desenha por cima as ajudas de edição.
 - Linhas-guia magenta mostram o encaixe; áreas vermelhas mostram sobreposição
   da seleção com outros elementos.
 - Botão direito: duplicar, excluir, frente/trás, bloquear, ocultar, copiar/colar
-  estilo, agrupar/desagrupar. Elementos bloqueados mostram 🔒 e não se movem.
+  estilo, agrupar/desagrupar. Elementos bloqueados mostram um cadeado e não se movem,
+  nem pelos campos de posição e tamanho.
 
 ## Teclado
+
+Desfazer, refazer e aplicar valem em toda a página; os outros atalhos, com o foco no
+editor.
 
 | Tecla | Ação |
 | --- | --- |
@@ -52,9 +56,9 @@ fora da thread da interface) e desenha por cima as ajudas de edição.
 | --- | --- |
 | **Elemento** | visível, bloqueio, estilo; posição/tamanho numéricos (px), âncora, rotação, centralizar; cores e efeitos; texto; painel de fundo; dados (sensor, GPU, ponto de montagem, interface, ventoinha…); intervalo; alertas |
 | **Camadas** | lista na ordem Z com visibilidade, bloqueio e reordenação |
-| **Fundo** | galeria (arte incluída e importadas, com remover), importar, cor/degradê, ajuste e posição, ajustes de imagem |
+| **Fundo** | galeria (arte incluída e importadas; remover pergunta antes e diz quem usa a imagem), importar, cor/degradê, ajuste e posição, ajustes de imagem |
 | **Aparência** | predefinições com miniaturas, paletas, fonte geral, efeito de fundo, painéis de legibilidade, animações e alertas |
-| **Geral** | minhas predefinições, exportar/importar, restaurar padrão, resolução de referência, layout retrato, grade, margem, atalhos |
+| **Geral** | minhas predefinições (com os arquivos que não puderam ser lidos), exportar/importar, restaurar padrão, voltar ao layout comum, resolução de referência, layout retrato, grade, margem, atalhos |
 | **Avançado** | sensores deste computador, tempo do último quadro, camadas em cache, coletores em uso, tamanho das configurações |
 
 ## Responsividade

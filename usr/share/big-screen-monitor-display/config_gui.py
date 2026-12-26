@@ -1232,6 +1232,8 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._reread(self.saved)
         self.status = self._read_status()
         self.displays_page.follow_status()
+        if hasattr(self, "kojiro_page"):
+            self.kojiro_page.status_changed()
         for entry in self._previews:
             self._update_preview(entry)
         self._update_sidebar_status()

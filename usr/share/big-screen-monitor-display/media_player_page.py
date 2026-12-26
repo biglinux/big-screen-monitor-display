@@ -8,7 +8,6 @@ interface when the agent runs, so window and display always agree on the
 player. Options are edited like every other tab and saved with "Apply".
 """
 
-import threading
 import time
 
 import gi
@@ -622,35 +621,21 @@ class MediaPlayerPage:
         dialog.open(self.window, None, self._logo_chosen)
 
     def _logo_chosen(self, dialog, result):
-        try:
-            path = dialog.open_finish(result).get_path()
-        except GLib.Error:
-            return
         from bsmd.kojiro import store
-        from kojiro_page import _store_writable
-
-        def worker():
-            try:
-                png = store.normalize_image(path)
-                if _store_writable():
-                    image_id, error = store.save_wallpaper(png), None
-                else:
-                    ok, message = self.run_helper(["import-wallpaper"], png)
-                    image_id, error = (message, None) if ok else (None, message)
-            except store.StoreError as exc:
-                image_id, error = None, str(exc)
-            GLib.idle_add(self._logo_imported, image_id, error)
-        threading.Thread(target=worker, daemon=True).start()
+        from kojiro_page import chosen_path, import_image
+        path = chosen_path(self.window, dialog.open_finish, result)
+        if path is not None:
+            self.window.run_busy(lambda: import_image(self.run_helper, lambda: store.normalize_image(path)),
+                                 self._logo_imported)
 
     def _logo_imported(self, image_id, error):
         if error or not image_id:
             self.window._error(_("The image could not be imported"), error or _("Unknown error"))
-            return False
+            return
         self.window.values["bmp_logo_custom"] = image_id
         self.window.values["bmp_logo"] = "custom"
         self.window._reload_widgets()
         self.window.toast(_("Logo imported. Press Apply to use it on the display."))
-        return False
 
     def _clear_cache(self):
         artwork.ArtCache().clear()
