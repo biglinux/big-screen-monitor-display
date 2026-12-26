@@ -14,7 +14,7 @@
 | `clock` | moldura futurista, simples, digital | 12/24 h, segundos, data (formato automático pelo idioma ou escolhido), dia da semana, dois-pontos piscando (sem deslocar os dígitos) |
 | `distro` | logotipo e nome, só logotipo, só nome | `/etc/os-release` (NAME, ID, LOGO) + ícones instalados; nome curto ("BigLinux"); fallback genérico |
 | `cores` | barras, grade de calor | uso por núcleo |
-| `processes` | lista | mais ativos por CPU ou memória |
+| `processes` | lista | mais ativos por CPU (parte do processador inteiro, como no elemento CPU) ou memória |
 | `uptime`, `hostname`, `kernel`, `ip`, `power`, `battery` | texto (bateria: barra/anel) | sistema |
 | `text`, `separator`, `frame` | decorativos | texto livre, linha/linha luminosa/pontos, cantoneiras/caixa/HUD |
 
@@ -32,8 +32,10 @@ unidade, painel de fundo (cor, opacidade, vidro fosco, borda, cantos),
 intervalo de atualização, transições suaves, alertas (aviso/crítico,
 piscar).
 
-Texto nunca fica abaixo de 8 px: se a caixa é pequena demais, linhas
-secundárias são omitidas. Indicadores circulares usam sempre o menor lado da
+Títulos nunca ficam abaixo de 8 px e são cortados com "…" quando não cabem; se a
+caixa é pequena demais, linhas secundárias são omitidas. Valores, datas e nomes
+encolhem até 5 px antes disso, porque cortados diriam outra coisa. Abaixo de 22 px,
+o estilo pixel usa a fonte comum. Indicadores circulares usam sempre o menor lado da
 caixa — não ficam ovais.
 
 ## Criar um novo tipo de elemento

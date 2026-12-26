@@ -9,13 +9,17 @@ service re-processes the wallpaper only when something about it changes.
 
 import collections
 import functools
+import logging
 import math
+import os
 import random
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from .draw import font, rgb
+
+log = logging.getLogger("bsmd.kojiro")
 
 _CACHE = collections.OrderedDict()
 CACHE_SIZE = 4
@@ -331,13 +335,24 @@ def source_image(settings, size, store_dir=None):
         from . import store
         path = store.wallpaper_path(source[5:], store_dir)
         if path:
-            import os
             try:
                 return _user_image(path, os.path.getmtime(path))
-            except OSError:
-                pass
-        return None          # missing file: fall back to a built-in
+            except Exception as error:  # noqa: BLE001 - the decoder raises any type for a damaged file
+                log.warning("wallpaper %s cannot be read: %s", path, error)
+        return None          # fall back to a built-in
     return None
+
+
+def _place(canvas, image, scaled, position):
+    """Paste ``image``, enlarged to ``scaled``, at ``position``: only the visible part is resized."""
+    (rw, rh), (x, y) = scaled, position
+    left, top = max(0, x), max(0, y)
+    right, bottom = min(canvas.width, x + rw), min(canvas.height, y + rh)
+    if right <= left or bottom <= top:
+        return
+    fx, fy = image.width / rw, image.height / rh
+    box = ((left - x) * fx, (top - y) * fy, min(image.width, (right - x) * fx), min(image.height, (bottom - y) * fy))
+    canvas.paste(image.resize((right - left, bottom - top), Image.Resampling.LANCZOS, box), (left, top))
 
 
 def _fit(image, size, settings, background):
@@ -348,24 +363,19 @@ def _fit(image, size, settings, background):
     canvas = Image.new("RGB", size, background)
     iw, ih = image.size
     if fit == "tile":
-        tile = image.resize((max(1, int(iw * zoom)), max(1, int(ih * zoom))), Image.Resampling.LANCZOS)
-        shift_x, shift_y = int(ox * tile.width), int(oy * tile.height)
-        for x in range(-tile.width + shift_x % tile.width, width, tile.width):
-            for y in range(-tile.height + shift_y % tile.height, height, tile.height):
-                canvas.paste(tile, (x, y))
+        tw, th = max(1, int(iw * zoom)), max(1, int(ih * zoom))
+        if tw * th <= width * height:
+            image = image.resize((tw, th), Image.Resampling.LANCZOS)
+        for x in range(-tw + int(ox * tw) % tw, width, tw):
+            for y in range(-th + int(oy * th) % th, height, th):
+                _place(canvas, image, (tw, th), (x, y))
         return canvas
-    if fit == "cover":
-        factor = max(width / iw, height / ih) * zoom
-    elif fit == "contain":
-        factor = min(width / iw, height / ih) * zoom
-    elif fit == "stretch":
-        resized = image.resize((max(1, int(width * zoom)), max(1, int(height * zoom))), Image.Resampling.LANCZOS)
-        factor = None
-    else:            # center / original: 1:1
-        factor = zoom
-    if factor is not None:
-        resized = image.resize((max(1, int(iw * factor)), max(1, int(ih * factor))), Image.Resampling.LANCZOS)
-    rw, rh = resized.size
+    if fit == "stretch":
+        rw, rh = width * zoom, height * zoom
+    else:
+        factor = {"cover": max(width / iw, height / ih), "contain": min(width / iw, height / ih)}.get(fit, 1) * zoom
+        rw, rh = iw * factor, ih * factor
+    rw, rh = max(1, int(rw)), max(1, int(rh))
     if fit == "original":
         x, y = int(ox * width / 2), int(oy * height / 2)
     else:
@@ -373,7 +383,7 @@ def _fit(image, size, settings, background):
         span_y = abs(height - rh) if fit != "contain" else height
         x = int((width - rw) / 2 + ox * span_x / 2)
         y = int((height - rh) / 2 + oy * span_y / 2)
-    canvas.paste(resized, (x, y))
+    _place(canvas, image, (rw, rh), (x, y))
     return canvas
 
 
@@ -507,11 +517,10 @@ def _render(settings, theme, size, store_dir):
             image = _fit(_transform(user, settings), size, settings, background)
         else:
             name = source[8:] if source.startswith("builtin:") else "cyberpunk"
-            zoom = settings.get("zoom", 100) / 100
             portrait = settings.get("rotation", 0) in (90, 270)
             gw, gh = (height, width) if portrait else (width, height)
-            generated = _generated(name, max(16, int(gw * zoom)), max(16, int(gh * zoom)))
-            image = _fit(_transform(generated, settings), size, dict(settings, fit="cover", zoom=100), background)
+            generated = _generated(name, max(16, gw), max(16, gh))
+            image = _fit(_transform(generated, settings), size, dict(settings, fit="cover"), background)
     image = adjust(image, settings)
     return effect_overlay(image, theme)
 

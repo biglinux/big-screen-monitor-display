@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 
 from . import draw as d
 
+SHRINK = 0.6        # of the readable minimum: how small a number may get before it is cut
 WARN_RGB, CRIT_RGB = (255, 217, 74), (255, 71, 92)
 
 
@@ -51,21 +52,92 @@ class Painter:
     def px(self, value):
         return value * self.ss
 
-    def size(self, nominal):
-        """Font size in layer pixels; None when it would be unreadable."""
-        size = nominal * self.scale
-        return size if size >= d.MIN_FONT * self.ss else None
+    @property
+    def least(self):
+        """Smallest readable font, in layer pixels."""
+        return d.MIN_FONT * self.ss
 
-    def text(self, xy, text, nominal, color=None, anchor="la", max_width=None, bold=None, style=None):
+    def size(self, nominal):
+        """Font size in layer pixels: a little under the readable minimum is enlarged
+        to it; None when that would be another layout."""
+        size = nominal * self.scale
+        return max(size, self.least) if size >= self.least * 0.5 else None
+
+    def advance(self, nominal, step):
+        """Distance to the next row: ``step``, or more when the text itself is taller."""
+        return max(step, (self.size(nominal) or 0) * 1.1)
+
+    def width(self, text, nominal, bold=None):
         size = self.size(nominal)
         if size is None or not text:
             return 0
-        return d.draw_text(self.fg, xy, text, size, color or self.text_color, self.family,
-                           self.bold if bold is None else bold, style or self.style, anchor, max_width)
+        return d.text_width(text, size, self.family, self.bold if bold is None else bold, self.style)
 
-    def value_text(self, xy, text, nominal, color=None, anchor="la", max_width=None):
-        """Big numbers: honour the digital style."""
-        return self.text(xy, text, nominal, color, anchor, max_width)
+    def text(self, xy, text, nominal, color=None, anchor="la", max_width=None, bold=None):
+        """Draw ``text``; in ``max_width`` it shrinks to the readable minimum and is then cut."""
+        size = self.size(nominal)
+        if size is None or not text or (max_width is not None and max_width <= 0):
+            return 0
+        return d.draw_text(self.fg, xy, text, size, color or self.text_color, self.family,
+                           self.bold if bold is None else bold, self.style, anchor, max_width, self.least)
+
+    def value_text(self, xy, text, nominal, color=None, anchor="la", max_width=None, bold=None):
+        """A number, a date or a name shown alone: cut it would say something else, so it may
+        shrink further than a title."""
+        size = self.size(nominal)
+        if size is None or not text or (max_width is not None and max_width <= 0):
+            return 0
+        return d.draw_text(self.fg, xy, text, size, color or self.text_color, self.family,
+                           self.bold if bold is None else bold, self.style, anchor, max_width, self.least * SHRINK)
+
+    def title_and_value(self, x, mid, title, title_size, value, value_size, at_right=True):
+        """One row: both shrink together until they fit; then the title is cut, not the value.
+        Returns (end of what starts at the left, room the value takes at the right)."""
+        gap = self.px(8)
+        room = self.w - x
+        natural = self.width(title, title_size) + self.width(value, value_size)
+        if title and natural > room - gap:
+            factor = max(0.65, (room - gap) / natural * 0.97)       # fonts come in whole pixels
+            title_size, value_size = title_size * factor, value_size * factor
+        value_w = min(self.width(value, value_size), room * 0.7 if title else room)
+        if title:
+            x += self.text((x, mid), title, title_size, self.color, "lm", max_width=room - value_w - gap) + gap
+        if at_right:
+            self.value_text((self.w, mid), value, value_size, self.text_color, "rm", max_width=self.w - x)
+            return x, value_w
+        return x + self.value_text((x, mid), value, value_size, self.text_color, "lm", max_width=self.w - x), 0
+
+    def lines(self, metric, slots, nominal, max_width, room=None):
+        """The chosen details in at most ``slots`` rows (fewer when readable ones do not fit in
+        the height ``room``): the last one joins as many as it can show."""
+        values = [value for name, value in metric.lines if name in ("model", "name")       # these can be cut
+                  or d.text_width(value, self.least * SHRINK, self.family, False, self.style) <= max_width]
+        if room is not None:
+            slots = min(slots, int(room / (max(nominal * self.scale, self.least) * 1.05)))
+        if len(values) <= slots or not slots:
+            return values[:slots]
+        size = (self.size(nominal) or 0) * 0.5
+        joined = values[slots - 1:]
+        while len(joined) > 1 and d.text_width(" · ".join(joined), max(size, self.least), self.family, False,
+                                               self.style) > max_width:
+            joined.pop()
+        return [*values[:slots - 1], " · ".join(joined)]
+
+    def stack(self, title, value, details, room, max_width):
+        """Rows (text, size, color, bold) for title, value and details, given as (text, nominal size).
+        Those made readable by enlarging them leave when the room ends, details first."""
+        rows = [(*title, self.color, None)] if title[0] else []
+        first = len(rows)
+        rows.append((*value, self.text_color, None))
+        rows += [(text, nominal, self.muted if index else self.color2, False)
+                 for index, (text, nominal) in enumerate(details)]
+        room = max(room, sum(row[1] for row in rows) * self.scale * 1.12)
+        rows = [(text, self.size(nominal), color, bold) for text, nominal, color, bold in rows]
+        rows = [row for index, row in enumerate(rows) if row[1] is not None and (
+            index <= first or self.width(row[0], self.least / self.scale, False) <= max_width)]
+        while len(rows) > 1 and sum(row[1] for row in rows) * 1.12 > room:
+            rows.pop(0 if len(rows) == 2 and first else -1)
+        return rows
 
     def icon(self, name, size, xy, color=None):
         if not self.widget.get("show_icon", True):
@@ -110,64 +182,63 @@ def circular(p, m, style):
     title = p.title_text(m)
     inner = radius - thickness
     big_size = inner * (0.5 if style != "gauge" else 0.36)
-    lines = list(m.lines)
     if side_layout:
         tx = left + side + p.px(8)
         avail = w - tx
         y = top + side * 0.12
         if title:
             p.text((tx, y), title, side * 0.17, p.color, max_width=avail)
-            y += side * 0.22
-        p.value_text((tx, y), m.big if m.available else "—", side * 0.26, p.text_color, max_width=avail)
-        y += side * 0.32
-        for index, (_name, value) in enumerate(lines[:3]):
-            p.text((tx, y), value, side * 0.14, p.color2 if index == 0 else p.muted, bold=False, max_width=avail)
-            y += side * 0.17
+            y += p.advance(side * 0.17, side * 0.22)
+        p.value_text((tx, y), m.big, side * 0.26, p.text_color, max_width=avail)
+        y += p.advance(side * 0.26, side * 0.32)
+        for index, value in enumerate(p.lines(m, 3, side * 0.14, avail, h - y)):
+            p.value_text((tx, y), value, side * 0.14, p.color2 if index == 0 else p.muted, bold=False, max_width=avail)
+            y += p.advance(side * 0.14, side * 0.17)
         return
     if style == "gauge":
-        p.value_text((cx, cy + inner * 0.42), m.big if m.available else "—", big_size, p.text_color, "mm",
+        p.value_text((cx, cy + inner * 0.42), m.big, big_size, p.text_color, "mm",
                      max_width=inner * 1.3)
         if title:
             p.text((cx, cy - inner * 0.36), title, inner * 0.2, p.color, "mm", max_width=inner * 1.2)
-        if lines:
-            p.text((cx, cy + inner * 0.78), lines[0][1], inner * 0.17, p.color2, "mm", bold=False,
-                   max_width=inner * 1.4)
+        for value in p.lines(m, 1, inner * 0.17, inner * 1.4):
+            p.value_text((cx, cy + inner * 0.78), value, inner * 0.17, p.color2, "mm", max_width=inner * 1.4,
+                         bold=False)
         return
     if style == "semi":
-        p.value_text((cx, cy - inner * 0.18), m.big if m.available else "—", big_size * 0.9, p.text_color, "ms",
+        p.value_text((cx, cy - inner * 0.18), m.big, big_size * 0.9, p.text_color, "ms",
                      max_width=inner * 1.6)
         if title:
             p.text((cx, cy - inner * 0.72), title, inner * 0.2, p.color, "mm", max_width=inner * 1.4)
         y = cy + inner * 0.08
-        for index, (_name, value) in enumerate(lines[:2]):
-            p.text((cx, y), value, inner * 0.18, p.color2 if index == 0 else p.muted, "ma", bold=False,
+        for index, value in enumerate(p.lines(m, 2, inner * 0.18, side * 0.9, h - y)):
+            p.value_text((cx, y), value, inner * 0.18, p.color2 if index == 0 else p.muted, "ma", bold=False,
                    max_width=side * 0.9)
-            y += inner * 0.24
+            y += p.advance(inner * 0.18, inner * 0.24)
         return
     # ring / arc / double: title, value and lines stacked in the centre
-    rows = []
-    if title:
-        rows.append((title, inner * 0.22, p.color, True))
-    rows.append((m.big if m.available else "—", big_size, p.text_color, True))
-    for index, (_name, value) in enumerate(lines[:2]):
-        rows.append((value, inner * 0.2, p.color2 if index == 0 else p.muted, False))
-    visible = [r for r in rows if p.size(r[1])]
-    total = sum(r[1] * 1.12 for r in visible)
-    y = cy - total / 2
-    for text, size, color, bold in visible:
-        p.text((cx, y + size * 0.56), text, size, color, "mm", max_width=inner * 1.6, bold=bold)
+    details = p.lines(m, 2, inner * 0.2, inner * 1.6)
+    rows = p.stack((title, inner * 0.22), (m.big, big_size),
+                   [(value, inner * 0.2) for value in details], inner * 1.6, inner * 1.6)
+    y = cy - sum(size * 1.12 for _text, size, _color, _bold in rows) / 2
+    for text, size, color, bold in rows:
+        p.text((cx, y + size * 0.56), text, size / p.scale, color, "mm", max_width=inner * 1.6, bold=bold)
         y += size * 1.12
-    extra = lines[2:3] if len(lines) > 2 else []
-    if extra and h > side * 1.05:
-        p.text((cx, top + side + p.px(2)), extra[0][1], side * 0.11, p.muted, "ma", bold=False, max_width=w)
 
 
 # ---------------------------------------------------------------- linear
 
+def details_between(p, m, x, mid, nominal, right_w):
+    """The details of a one-row head, between its title and its value."""
+    room = p.w - x - right_w - p.px(8)
+    for value in p.lines(m, 1, nominal, room):
+        if d.text_width(value, p.least, p.family, False, p.style) <= room:
+            p.value_text((x, mid), value, nominal, p.muted, "lm", bold=False, max_width=room)
+
+
 def linear(p, m, style):
     w, h = p.w, p.h
     title = p.title_text(m)
-    row_h = min(h * 0.42, w * 0.085)
+    row_h = min(h * 0.42, max(w * 0.085, p.px(d.MIN_FONT + 1)))
     bar_h = min(h * 0.3, row_h * 0.85)
     block = row_h + bar_h + row_h * 0.25
     top = max(0, (h - block) / 2)
@@ -176,13 +247,8 @@ def linear(p, m, style):
     mid = top + row_h * 0.5
     if icon_name and p.widget.get("show_icon", True) and row_h >= p.px(10):
         x += p.icon(icon_name, row_h * 0.95, (0, top + row_h * 0.02)) + p.px(5)
-    if title:
-        x += p.text((x, mid), title, row_h * 0.86, p.color, "lm") + p.px(8)
-    right = m.big if m.available else "—"
-    right_w = p.text((w, mid), right, row_h * 0.86, p.text_color, "rm") if right else 0
-    if m.lines and m.available:
-        p.text((x, mid), m.lines[0][1], row_h * 0.62, p.muted, "lm", bold=False,
-               max_width=max(0, w - x - right_w - p.px(8)))
+    x, right_w = p.title_and_value(x, mid, title, row_h * 0.86, m.big, row_h * 0.86)
+    details_between(p, m, x, mid, row_h * 0.62, right_w)
     if not m.available and m.extra.get("no_swap"):
         return
     bar_top = top + row_h * 1.25
@@ -199,27 +265,24 @@ def vertical(p, m, style):
     d.bar_v(p.draw, box, m.fraction if m.available else 0, p.color, style, p.track)
     tx = box[2] + p.px(8)
     if title:
-        p.text((0, 0), title, label_h, p.color)
-    p.value_text((tx, h * 0.35), m.big if m.available else "—", h * 0.2, p.text_color, max_width=w - tx)
-    y = h * 0.6
-    for _name, value in m.lines[:2]:
-        p.text((tx, y), value, h * 0.12, p.muted, bold=False, max_width=w - tx)
-        y += h * 0.15
-    p.text((w / 2, h), "", 1)
+        p.text((0, 0), title, label_h, p.color, max_width=w)
+    p.value_text((tx, h * 0.35), m.big, h * 0.2, p.text_color, max_width=w - tx)
+    y = h * 0.35 + p.advance(h * 0.2, h * 0.25)
+    for value in p.lines(m, 2, h * 0.12, w - tx, h - y):
+        p.value_text((tx, y), value, h * 0.12, p.muted, bold=False, max_width=w - tx)
+        y += p.advance(h * 0.12, h * 0.15)
 
 
 def graph_style(p, m, style):
     w, h = p.w, p.h
     title = p.title_text(m)
-    head = h * 0.32
+    head = min(max(h * 0.32, p.px(d.MIN_FONT + 1)), h * 0.6)
     x = 0
     if p.widget["type"] in ("net_down", "net_up"):
         d.arrow(p.draw, (0, head * 0.1, head * 0.7, head * 0.95), p.color, up=p.widget["type"] == "net_up")
         x = head * 0.85
-    if title:
-        x += p.text((x, head * 0.5), title, head * 0.78, p.color, "lm") + p.px(8)
-    p.value_text((w, head * 0.5), m.big if m.available else "—", head * 0.78, p.text_color, "rm",
-                 max_width=w - x)
+    x, right_w = p.title_and_value(x, head * 0.5, title, head * 0.78, m.big, head * 0.78)
+    details_between(p, m, x, head * 0.5, head * 0.56, right_w)
     if m.history:
         d.graph(p.draw, (0, head + p.px(4), w, h - p.px(1)), m.history, p.color, style, m.history_max,
                 width=max(1, int(p.px(1.6))))
@@ -233,52 +296,36 @@ def text_style(p, m, _style=None):
     align = p.widget.get("align", "left")
     anchor_x = {"left": 0, "center": w / 2, "right": w}[align]
     anchor = {"left": "l", "center": "m", "right": "r"}[align]
-    lines = [value for _name, value in m.lines] if m.available else []
+    has_lines = m.available and bool(m.lines)
     is_net = p.widget["type"] in ("net_down", "net_up")
-    if lines and h < w * 0.3 and not is_net:
-        # Wide, short box: everything on one row.
+    needed = h * 0.75 + p.px(24) + p.width(title, h * 0.5) + p.width(m.big, h * 0.58) + sum(
+        p.width(value, h * 0.4, False) for _name, value in m.lines)
+    if is_net or (h < w * 0.3 and (needed <= w or h < p.least * 2.4) if has_lines else title and h < w * 0.45):
+        # One row: [arrow/icon] TITLE value details
         x, mid = 0, h / 2
-        if ICONS.get(p.widget["type"]) and p.widget.get("show_icon", True):
-            x += p.icon(ICONS[p.widget["type"]], h * 0.7, (0, h * 0.15)) + p.px(6)
-        if title:
-            x += p.text((x, mid), title, h * 0.5, p.color, "lm") + p.px(8)
-        x += p.value_text((x, mid), m.big if m.available else "—", h * 0.58, p.text_color, "lm") + p.px(10)
-        for index, value in enumerate(lines[:2]):
-            if x >= w - p.px(10):
-                break
-            x += p.text((x, mid), value, h * 0.4, p.color2 if index == 0 else p.muted, "lm", bold=False,
-                        max_width=w - x) + p.px(10)
-        return
-    if is_net or (title and not lines and h < w * 0.45):
-        # One row: [arrow/icon] TITLE value
-        x = 0
-        mid = h / 2
         if is_net:
             d.arrow(p.draw, (0, h * 0.15, h * 0.62, h * 0.85), p.color, up=p.widget["type"] == "net_up")
             x = h * 0.78
         elif ICONS.get(p.widget["type"]) and p.widget.get("show_icon", True):
             x += p.icon(ICONS[p.widget["type"]], h * 0.7, (0, h * 0.15)) + p.px(6)
-        if title:
-            x += p.text((x, mid), title, h * 0.5, p.color, "lm") + p.px(8)
-        value = m.big if m.available else "—"
-        if align == "right" or is_net:
-            p.value_text((w, mid), value, h * 0.55, p.text_color, "rm", max_width=w - x)
-        else:
-            p.value_text((x, mid), value, h * 0.55, p.text_color, "lm", max_width=w - x)
+        at_right = is_net or (align == "right" and not has_lines)
+        x, _right = p.title_and_value(x, mid, title, h * 0.5, m.big, h * (0.58 if has_lines else 0.55), at_right)
+        if has_lines:
+            x += p.px(10)
+            for index, value in enumerate(p.lines(m, 2, h * 0.4, (w - x) / 2)):
+                if p.width(value, p.least / p.scale, False) > w - x:
+                    break
+                x += p.value_text((x, mid), value, h * 0.4, p.muted if index else p.color2, "lm", bold=False,
+                            max_width=w - x) + p.px(10)
         return
-    rows = []
-    if title:
-        rows.append((title, 0.26, p.color, True))
-    rows.append((m.big if m.available else "—", 0.42 if lines else 0.6, p.text_color, True))
-    for index, value in enumerate(lines[:3]):
-        rows.append((value, 0.2, p.color2 if index == 0 else p.muted, False))
-    weights = sum(r[1] for r in rows)
-    unit = h / max(weights * 1.12, 1e-6)
-    y = 0
-    for text, weight, color, bold in rows:
-        size = unit * weight
-        if p.size(size):
-            p.text((anchor_x, y + size * 0.56), text, size, color, anchor + "m", max_width=w, bold=bold)
+    details = p.lines(m, 3, h * 0.2, w)
+    weights = (0.26 if title else 0) + (0.42 if details else 0.6) + 0.2 * len(details)
+    unit = h / (weights * 1.12)
+    rows = p.stack((title, unit * 0.26), (m.big, unit * (0.42 if details else 0.6)),
+                   [(value, unit * 0.2) for value in details], h, w)
+    y = (h - sum(size * 1.12 for _text, size, _color, _bold in rows)) / 2
+    for text, size, color, bold in rows:
+        p.text((anchor_x, y + size * 0.56), text, size / p.scale, color, anchor + "m", max_width=w, bold=bold)
         y += size * 1.12
 
 
@@ -289,14 +336,20 @@ def hud(p, m, _style=None):
     title = p.title_text(m)
     pad = min(w, h) * 0.12
     y = pad * 0.7
-    if title:
+    value_w = min(p.width(m.big, h * 0.3), w * 0.6)
+    if p.width(title, h * 0.18) <= w - 2 * pad - value_w - p.px(4):
         p.text((pad, y), title, h * 0.18, p.color)
-    p.value_text((w - pad, y), m.big if m.available else "—", h * 0.3, p.text_color, "ra", max_width=w * 0.6)
-    ly = y + h * 0.36
-    for _name, value in m.lines[:2]:
-        p.text((pad, ly), value, h * 0.14, p.muted, bold=False, max_width=w - 2 * pad)
-        ly += h * 0.17
+        p.value_text((w - pad, y), m.big, h * 0.3, p.text_color, "ra", max_width=w * 0.6)
+        ly = y + p.advance(h * 0.3, h * 0.36)
+    else:                       # narrow box: the value goes under the title
+        p.text((pad, y), title, h * 0.15, p.color, max_width=w - 2 * pad)
+        y += p.advance(h * 0.15, h * 0.17)
+        p.value_text((w - pad, y), m.big, h * 0.21, p.text_color, "ra", max_width=w - 2 * pad)
+        ly = y + p.advance(h * 0.21, h * 0.23)
     bar = (pad, h - pad * 0.9 - h * 0.07, w - pad, h - pad * 0.9)
+    for value in p.lines(m, 2, h * 0.14, w - 2 * pad, bar[1] - ly):
+        p.value_text((pad, ly), value, h * 0.14, p.muted, bold=False, max_width=w - 2 * pad)
+        ly += p.advance(h * 0.14, h * 0.16)
     d.bar_h(p.draw, bar, m.fraction if m.available else 0, p.color, "bar", p.track)
 
 
@@ -310,20 +363,21 @@ def fan(p, m, style):
     w, h = p.w, p.h
     side = min(h, w * 0.45)
     spin = p.widget.get("opts", {}).get("spin", True)
-    angle = p.state.get("fan_angle", 0.0) if spin else 0.0
-    if p.widget.get("show_icon", True):
-        icon = d.fan_icon(int(side), p.color, angle)
+    part = p.state.get("part")
+    if p.widget.get("show_icon", True) and part != "text":
+        icon = d.fan_icon(int(side), p.color, p.state.get("fan_angle", 0) if spin else 0)
         p.fg.alpha_composite(icon, (0, int((h - side) / 2)))
+    if part == "blades":
+        return
     tx = side + p.px(8) if p.widget.get("show_icon", True) else 0
-    title = p.title_text(m)
-    y = h * 0.08
-    if title:
-        p.text((tx, y), title, h * 0.26, p.color, max_width=w - tx)
-        y += h * 0.32
-    p.value_text((tx, y), m.big if m.available else "—", h * 0.32, p.text_color, max_width=w - tx)
-    y += h * 0.38
-    if m.lines and m.available:
-        p.text((tx, y), m.lines[0][1], h * 0.2, p.muted, bold=False, max_width=w - tx)
+    details = p.lines(m, 1, h * 0.2, w - tx)
+    rows = p.stack((p.title_text(m), h * 0.26), (m.big, h * 0.32),
+                   [(value, h * 0.2) for value in details], h, w - tx)
+    y = (h - sum(size * 1.12 for _text, size, _color, _bold in rows)) / 2
+    for text, size, color, bold in rows:
+        p.text((tx, y + size * 0.56), text, size / p.scale, p.muted if bold is False else color, "lm",
+               max_width=w - tx, bold=bold)
+        y += size * 1.12
 
 
 def clock(p, m, style):
@@ -360,17 +414,19 @@ def clock(p, m, style):
         else:
             # Same layout as with the colon (digits never jump), colon drawn faint.
             layer = Image.new("RGBA", p.fg.size, (0, 0, 0, 0))
-            d.draw_text(layer, (cx, ty), text, size, p.text_color, p.family, p.bold, style_name, anchor + "m", max_w)
-            faint = Image.new("RGBA", p.fg.size, (0, 0, 0, 0))
-            d.draw_text(faint, (cx, ty), "".join(ch if ch == ":" else " " for ch in text), size, p.text_color,
-                        p.family, p.bold, style_name, anchor + "m", max_w)
-            # Remove the colon from the full text where the faint copy has it.
-            from PIL import ImageChops
-            mask = faint.getchannel("A")
-            layer.putalpha(ImageChops.subtract(layer.getchannel("A"), mask.point(lambda v: v * 3 // 4)))
+            used = d.draw_text(layer, (cx, ty), text, size, p.text_color, p.family, p.bold, style_name, anchor + "m",
+                               max_w)
+            left = cx - used * {"l": 0, "m": 0.5, "r": 1}[anchor]
+            before = text.partition(":")[0]
+            whole = d.text_width(text, size, p.family, p.bold, style_name)
+            x0, x1 = (int(left + used * d.text_width(part, size, p.family, p.bold, style_name) / whole)
+                      for part in (before, before + ":"))
+            mask = layer.getchannel("A")
+            mask.paste(mask.crop((x0, 0, x1, h)).point(lambda v: v // 4), (x0, 0))
+            layer.putalpha(mask)
             p.fg.alpha_composite(layer)
     if has_date:
-        p.text((cx, h * 0.8), m.lines[0][1], h * 0.17, p.color, anchor + "m", bold=False, max_width=w * 0.86)
+        p.value_text((cx, h * 0.8), m.lines[0][1], h * 0.17, p.color, anchor + "m", max_width=w * 0.86, bold=False)
 
 
 def distro(p, m, style):
@@ -397,8 +453,8 @@ def distro(p, m, style):
         y = h - name_h * 0.55 if show_logo else h / 2
         align = p.widget.get("align", "center")
         x = {"left": 0, "center": w / 2, "right": w}[align]
-        p.text((x, y), m.big, name_h * 0.8, p.text_color, {"left": "l", "center": "m", "right": "r"}[align] + "m",
-               max_width=w)
+        p.value_text((x, y), m.big, name_h * 0.8, p.text_color,
+                     {"left": "l", "center": "m", "right": "r"}[align] + "m", max_width=w)
 
 
 def cores(p, m, style):
@@ -406,7 +462,7 @@ def cores(p, m, style):
     title = p.title_text(m)
     top = h * 0.24 if title else 0
     if title:
-        p.text((0, 0), title, h * 0.18, p.color)
+        p.text((0, 0), title, h * 0.18, p.color, max_width=w)
     values = m.extra.get("cores", ())
     if not values:
         p.text((0, top), "—", h * 0.3, p.muted)
@@ -435,11 +491,12 @@ def processes(p, m, _style):
     row_h = h / max(count, 3)
     y = 0
     if title:
-        p.text((0, y + row_h / 2), title, row_h * 0.7, p.color, "lm")
+        p.text((0, y + row_h / 2), title, row_h * 0.7, p.color, "lm", max_width=w)
         y += row_h
+    size = row_h * min(0.62, 0.9 / p.scale)
     for name, value in rows:
-        p.text((w, y + row_h / 2), value, row_h * 0.62, p.color2, "rm", bold=False)
-        p.text((0, y + row_h / 2), name, row_h * 0.62, p.text_color, "lm", bold=False, max_width=w * 0.72)
+        value_w = p.text((w, y + row_h / 2), value, size, p.color2, "rm", bold=False)
+        p.text((0, y + row_h / 2), name, size, p.text_color, "lm", bold=False, max_width=w - value_w - p.px(8))
         y += row_h
 
 
@@ -506,12 +563,13 @@ def glow_radius(widget, size):
 
 
 def render(widget, metric, size, theme, state, panel=None):
-    """(RGBA layer, (pad_x, pad_y)). ``panel``: forced background (contrast assist)."""
+    """(RGBA layer, (pad_x, pad_y)). ``panel``: forced background (contrast assist).
+    ``state["part"]`` splits a fan in "text" and "blades", so that turning redraws no text."""
     w, h = max(1, int(size[0])), max(1, int(size[1]))
     ss = 2 if w * h <= 220_000 else 1
     painter = Painter(widget, theme, (w, h), ss, state)
     SPECIAL.get(widget["type"], generic)(painter, metric, widget.get("style", ""))
-    fg = painter.fg if ss == 1 else painter.fg.resize((w, h), Image.Resampling.LANCZOS)
+    fg = painter.fg.reduce(ss)
     glow_strength = widget.get("glow", 0) / 100 * state.get("glow_boost", 1.0)
     radius = glow_radius(widget, (w, h))
     pad = int(math.ceil(radius * 2.2 + 3))
@@ -522,7 +580,7 @@ def render(widget, metric, size, theme, state, panel=None):
         bg_color, bg_alpha = panel
     border = widget.get("border", 0)
     attention = state.get("attention", False)
-    if bg_alpha > 0 or border or attention:
+    if (bg_alpha > 0 or border or attention) and state.get("part") != "blades":
         bg = ImageDraw.Draw(layer)
         radius_px = min(w, h) * widget.get("radius", 12) / 100
         fill = (*bg_color, int(255 * bg_alpha)) if bg_alpha > 0 else None
