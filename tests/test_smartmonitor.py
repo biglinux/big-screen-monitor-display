@@ -1146,6 +1146,22 @@ def test_a_reconnection_gives_no_other_picture_that_day(make_driver, stats, day)
     assert _watch(drv, stats, day, _ram(128), 0.1)[0] == 4
 
 
+def test_a_change_the_theme_does_not_draw_takes_an_hour_not_the_day(make_driver, stats, day, monkeypatch):
+    captures, compiled = [], layout.compiled
+
+    def count(*args):
+        captures.append(day[0])
+        return compiled(*args)
+    monkeypatch.setattr(layout, "compiled", count)
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _ram(32), 0.01)
+    assert _watch(drv, stats, day, lambda t: {**_ram(32)(t), "kernel": f"6.{t // 60}"}, 4.0)[0] == 1
+    assert 4 <= len(captures) <= 6
+    assert _watch(drv, stats, day, _ram(64), 1.1)[0] == 2
+    again = make_driver(FakePanel())                                   # what was sent has the day, all the same
+    assert _watch(again, stats, day, _ram(128), 20.0)[0] == 0
+
+
 def test_an_upload_stopped_before_it_began_counts_for_the_day(make_driver, stats, day):
     drv = make_driver(FakePanel())
     _watch(drv, stats, day, _ram(32), 0.01)

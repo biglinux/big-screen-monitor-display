@@ -371,8 +371,10 @@ class SmartMonitorHid(TelemetryDriver):
             sent += self.flash(picture)
             self._upload_waits = False
             self._clock_at = -1e9                        # the panel restarted
-        elif picture.source_key == frame.key:
-            self._remember()                             # another computer, the same picture
+        elif picture.source_key == frame.key:            # another computer, the same picture
+            if self.settled.changed > (self._saved["changed"] or 0.0):
+                self.settled.undrawn()
+            self._remember()
         _SHOWN[self.usb_path] = picture
         if not frame.values:
             frame.values = layout.values(picture, frame.stats)

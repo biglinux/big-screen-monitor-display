@@ -3,7 +3,8 @@ and sizes, printed as fixed text, and the values it lacks, drawn as dashes.
 
 Another picture stops the panel for about a minute and wears its flash. The picture is
 drawn from what :class:`Settled` holds and not from the telemetry, so what the telemetry
-does reaches it in one place, :meth:`Settled.view`, at most once in ``EVERY`` seconds.
+does reaches it in one place, :meth:`Settled.view`, at most once in ``EVERY`` seconds
+(``UNDRAWN`` after a change that left the picture as it was).
 """
 
 import time
@@ -13,6 +14,7 @@ from . import fields
 
 SETTLE = 300.0                  # seconds for a change, less those against it, before the picture has it
 EVERY = 24 * 3600.0
+UNDRAWN = 3600.0                # each change costs a capture, a few seconds of processor
 FIXED = ("hostname", "kernel", "cpu_model", "cpu_cores", "ram_total_mb", "swap_total_mb", "disk_total_gb")
 CARD = ("name", "mem_total_mb", "video_engine")       # of the card, beside its id
 
@@ -78,6 +80,10 @@ class Settled:
         shown = self.held["card"] and self.held["card"]["id"]
         return self._drawn(stats, self.held,
                            next((gpu for gpu in gpus if gpu.get("path") and _identity(gpu) == shown), None))
+
+    def undrawn(self):
+        """The last change left the picture as it was: nothing was sent for it."""
+        self.changed -= EVERY - UNDRAWN
 
     def _card(self, gpus, named):
         """The card the picture should show, of ``gpus``: the one it shows while that one
