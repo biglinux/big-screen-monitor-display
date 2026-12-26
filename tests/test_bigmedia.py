@@ -70,6 +70,17 @@ def stats():
     collector.sample_once()
 
 
+@pytest.mark.parametrize("skin", settings.BMP_SKINS)
+def test_small_and_nearly_square_panels(skin):
+    view = make_view([wire()], active="org.mpris.MediaPlayer2.spotify")
+    for size in ((80, 80), (80, 96), (168, 168), (184, 200), (200, 200), (240, 240), (304, 328)):
+        image, _theme = render(view, size, bmp_skin=skin)
+        text = image.crop((size[0] // 2 + 4, 0, *size)) if size[0] >= size[1] else image.crop(
+            (0, int(size[1] * 0.6), *size))
+        low, high = text.convert("L").getextrema()
+        assert high - low > 60, size                          # the title or the time beside the cover
+
+
 def test_registry_and_settings_agree():
     assert "big_media_player" in themes.REGISTRY and "big_media_player" in settings.THEME_IDS
     assert tuple(settings.BMP_SKINS) == skins.SKIN_IDS == tuple(skins.SKINS)

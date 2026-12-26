@@ -220,15 +220,15 @@ def _micro(W, H, skin, opts, text_scale):
     L = Layout(W, H, "micro", unit, base)
     pad = 2
     if portrait:
-        side = W - pad * 2
-        L.art = _r((pad, pad, pad + side, pad + side))
+        side = min(W - pad * 2, H * 0.55)            # a nearly square panel keeps room for the text
+        L.art = _r(((W - side) / 2, pad, (W + side) / 2, pad + side))
         y = pad + side + 2
         L.info = _r((pad, y, W - pad, H - base * 2.2))
         L.progress = _r((pad, H - base * 2.1, W - pad, H - base * 1.6))
         L.times = _r((pad, H - base * 1.55, W - pad, H - 1))
     else:
-        side = H - pad * 2
-        L.art = _r((pad, pad, pad + side, pad + side))
+        side = min(H - pad * 2, W * 0.5)
+        L.art = _r((pad, (H - side) / 2, pad + side, (H + side) / 2))
         x = pad + side + 3
         L.info = _r((x, pad, W - pad, H - base * 2.1))
         L.progress = _r((x, H - base * 2.0, W - pad, H - base * 1.5))
