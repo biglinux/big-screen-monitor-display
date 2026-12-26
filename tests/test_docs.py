@@ -52,7 +52,7 @@ def test_workflow_actions_are_pinned_to_a_commit():
         with open(path, encoding="utf-8") as fh:
             for number, line in enumerate(fh, 1):
                 match = re.search(r"uses:\s*([^\s#]+)", line)
-                if match and not match.group(1).startswith(("./", "$/")) and not re.search(r"@[0-9a-f]{40}$", match.group(1)):
+                if match and not re.search(r"^[.$]/|@[0-9a-f]{40}$", match.group(1)):
                     loose.append(f"{os.path.basename(path)}:{number}: {match.group(1)}")
     assert not loose, loose
 
@@ -61,13 +61,16 @@ def test_workflows_run_code_without_a_writing_token():
     """Dependencies from pip, Gradle and container images run in these jobs: only the job that
     publishes the APK, which builds nothing, may hold a token that writes to the repository."""
     import re
-    for name in ("android", "delivery", "mirror-biglinux", "soak", "tests"):
-        with open(os.path.join(ROOT, ".github", "workflows", f"{name}.yml"), encoding="utf-8") as fh:
-            text = fh.read()
+    pending = {"install.yml",                          # waits for the choice between pinned and current images
+               "translate-and-build-package.yml"}      # cancels its own run with its token
+    names = set(os.listdir(os.path.join(ROOT, ".github", "workflows")))
+    assert pending <= names and "tests.yml" in names
+    for name in sorted(names - pending):
+        text = read(".github", "workflows", name)
         assert re.search(r"(?m)^permissions:\n  contents: read$", text), name
         assert text.count("uses: actions/checkout@") == text.count("persist-credentials: false"), name
         writers = [job for job in re.split(r"(?m)^  (?=[\w-]+:$)", text) if "contents: write" in job]
-        assert [job.partition(":")[0] for job in writers] == (["release"] if name == "android" else []), name
+        assert [job.partition(":")[0] for job in writers] == (["release"] if name == "android.yml" else []), name
         assert not any("gradle -p" in job for job in writers)
 
 
