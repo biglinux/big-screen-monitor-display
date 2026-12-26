@@ -384,7 +384,7 @@ def test_wpctl_and_amixer_parsers():
     assert volume.parse_wpctl("Volume: 1.20 [MUTED]")["muted"] is True
     assert volume.parse_wpctl_description('  * node.description = "Headset"') == "Headset"
     amixer = "  Front Left: Playback 12633 [19%] [off]\n  Front Right: Playback 13106 [20%] [off]"
-    assert volume.parse_amixer(amixer) == {"available": True, "percent": 20, "muted": True}
+    assert volume.parse_amixer(amixer) == {"available": True, "percent": 20, "channels": [19, 20], "muted": True}
     assert volume.parse_pactl_text("Volume: front-left: 42597 /  65% / -11 dB", "Mute: no")["percent"] == 65
     with pytest.raises(ValueError):
         volume.parse_wpctl("nothing")

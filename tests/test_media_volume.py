@@ -3,6 +3,7 @@ command may get. pactl, wpctl, amixer and parec are scripts of the test, first i
 PATH, driven by files: the sound of this computer is never touched.
 """
 
+import json
 import time
 
 import pytest
@@ -142,6 +143,32 @@ def test_volume_never_passes_the_chosen_maximum(audio, current, maximum, action,
     assert calls(directory, "pactl set-sink-volume") == [f"pactl set-sink-volume speakers {expected}"]
 
 
+def test_volume_change_keeps_the_balance(audio):
+    directory, start = audio
+    (directory / "server").touch()
+    (directory / "sinks").write_text(json.dumps([{"name": "speakers", "description": "Speakers", "volume": {
+        "front-left": {"value_percent": "80%"}, "front-right": {"value_percent": "40%"}}}]))
+    system = start()
+    assert spin(lambda: system.snapshot()["percent"] == 80)
+    for action, value in (("change", 10), ("change", -20), ("set_percent", 100), ("set_percent", 0)):
+        getattr(system, action)(value)
+    sent = "pactl set-sink-volume speakers "
+    assert spin(lambda: len(calls(directory, sent)) == 4)
+    assert sorted(calls(directory, sent)) == sorted(
+        sent + levels for levels in ("90% 45%", "60% 30%", "100% 50%", "0% 0%"))
+
+
+def test_volume_up_does_not_lower_what_is_louder(audio):
+    directory, start = audio
+    (directory / "server").touch()
+    (directory / "sinks").write_text(SINK % 150)
+    system = start()
+    assert spin(lambda: system.snapshot()["percent"] == 150)
+    replies = []
+    system.change(5, lambda ok, _message: replies.append(ok))
+    assert replies == [True] and calls(directory, "pactl set-sink-volume") == []
+
+
 def test_unknown_volume_is_not_changed(audio):
     directory, start = audio
     (directory / "server").touch()
@@ -158,6 +185,10 @@ def test_alsa_is_never_amplified(audio):
     backend.set_percent(140)
     assert spin(lambda: calls(directory, "amixer -M -q"))
     assert calls(directory, "amixer -M -q") == ["amixer -M -q set Master 100%"]
+    backend._publish(volume.parse_amixer("Front Left: 52 [80%] [on]\nFront Right: 26 [40%] [on]\n"))
+    backend.set_percent(50)
+    assert spin(lambda: len(calls(directory, "amixer -M -q")) == 2)
+    assert calls(directory, "amixer -M -q")[-1] == "amixer -M -q set Master 50%,25%"
 
 
 def test_spectrum_returns_after_the_capture_ends(audio, monkeypatch):

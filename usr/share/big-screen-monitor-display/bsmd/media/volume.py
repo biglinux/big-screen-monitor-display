@@ -60,7 +60,7 @@ def parse_pactl_sinks(text, default_sink, wanted=None):
     def describe(item):
         description = item.get("description")
         return description if usable_description(description) else ""
-    return {"available": True, "percent": max(percents), "muted": bool(sink.get("mute")),
+    return {"available": True, "percent": max(percents), "channels": percents, "muted": bool(sink.get("mute")),
             "output": describe(sink), "sink": sink.get("name") or "",
             "outputs": [(s.get("name"), describe(s)) for s in by_name.values()]}
 
@@ -89,7 +89,7 @@ def parse_pactl_text(volume_text, mute_text):
     percents = [int(value) for value in re.findall(r"(\d+)%", volume_text)]
     if not percents:
         raise ValueError("no volume")
-    return {"available": True, "percent": max(percents), "muted": "yes" in mute_text.lower()}
+    return {"available": True, "percent": max(percents), "channels": percents, "muted": "yes" in mute_text.lower()}
 
 
 def parse_wpctl(text):
@@ -109,7 +109,8 @@ def parse_amixer(text):
     if not percents:
         raise ValueError("no Master control")
     states = re.findall(r"\[(on|off)\]", text)
-    return {"available": True, "percent": max(percents), "muted": bool(states) and all(s == "off" for s in states)}
+    return {"available": True, "percent": max(percents), "channels": percents,
+            "muted": bool(states) and all(s == "off" for s in states)}
 
 
 # ---------------------------------------------------------------- async process helper
@@ -145,12 +146,21 @@ class Backend:
         self.wanted = wanted_sink
         self.state = {"available": False, "percent": None, "muted": None, "output": "", "error": ""}
         self.outputs = []
+        self.channels = []          # percent of each channel; the state has the loudest
         self.failed = False
 
     def snapshot(self):
         return dict(self.state, backend=self.name)
 
+    def _levels(self, percent):
+        """``percent`` for the loudest channel, the others in proportion: the balance stays."""
+        loudest = max(self.channels, default=0)
+        if not loudest:
+            return [f"{percent}%"]
+        return [f"{round(channel * percent / loudest)}%" for channel in self.channels]
+
     def _publish(self, state):
+        self.channels = state.pop("channels", self.channels)
         state = dict(self.state, **state, error="")
         recovered, self.failed = self.failed, False
         if recovered or state != self.state:
@@ -321,7 +331,7 @@ class PulseBackend(Backend):
             self._fail(str(error))
 
     def set_percent(self, percent, reply=None):
-        run(["pactl", "set-sink-volume", self.target, f"{int(percent)}%"], lambda ok, _o: self._done(ok, reply))
+        run(["pactl", "set-sink-volume", self.target, *self._levels(percent)], lambda ok, _o: self._done(ok, reply))
 
     def set_mute(self, mute, reply=None):
         value = "toggle" if mute is None else ("1" if mute else "0")
@@ -408,7 +418,7 @@ class AlsaBackend(PolledBackend):
         run(["amixer", "-M", "get", "Master"], got)
 
     def set_percent(self, percent, reply=None):
-        run(["amixer", "-M", "-q", "set", "Master", f"{min(100, int(percent))}%"],
+        run(["amixer", "-M", "-q", "set", "Master", ",".join(self._levels(min(100, percent)))],
             lambda ok, _o: self._done(ok, reply))
 
     def set_mute(self, mute, reply=None):
@@ -487,6 +497,10 @@ class SystemVolume:
         if current is None:
             if reply:
                 reply(False, "volume unknown")
+            return
+        if delta > 0 and current >= self.max_percent:       # set louder elsewhere: up does not lower it
+            if reply:
+                reply(True, "")
             return
         self.set_percent(current + delta, reply)
 
