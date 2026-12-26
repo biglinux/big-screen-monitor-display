@@ -130,3 +130,10 @@ jobs:
           fi
           gh release upload "$TAG" dist/* --clobber
           gh release edit "$TAG" --draft=false
+
+  mirror:
+    # The BigLinux package is built from the mirror: only a published release gets there.
+    needs: release
+    uses: $/.github/workflows/mirror-biglinux.yml
+    secrets:
+      BIGLINUX_SYNC_TOKEN: ${{ secrets.BIGLINUX_SYNC_TOKEN }}

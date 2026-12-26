@@ -1,8 +1,10 @@
 name: Mirror to biglinux
 
-# Every release tag (v*) fast-forwards biglinux/big-screen-monitor-display, the
-# repository the BigLinux package is built from, to the tagged commit. Until now
-# this was a manual PR and the official repository drifted 117 commits behind
+# Every release fast-forwards biglinux/big-screen-monitor-display, the repository
+# the BigLinux package is built from, to the tagged commit. android.yml calls this
+# after it has published the release of a tag v*: a tag it refuses (no signing key,
+# another version or certificate) must not reach the package. Done by hand, the
+# official repository had drifted 117 commits behind
 # (docs/PLANEJAMENTO-ESTRATEGICO.md, T06).
 #
 # Needs the secret BIGLINUX_SYNC_TOKEN: a fine-grained token with
@@ -12,8 +14,10 @@ name: Mirror to biglinux
 # Without it the job only leaves a notice. A push that is not a fast-forward
 # (the official repository has commits of its own) is refused, never forced.
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    secrets:
+      BIGLINUX_SYNC_TOKEN:
+        required: false
   workflow_dispatch:
 
 permissions:

@@ -52,7 +52,7 @@ def test_workflow_actions_are_pinned_to_a_commit():
         with open(path, encoding="utf-8") as fh:
             for number, line in enumerate(fh, 1):
                 match = re.search(r"uses:\s*([^\s#]+)", line)
-                if match and not match.group(1).startswith("./") and not re.search(r"@[0-9a-f]{40}$", match.group(1)):
+                if match and not match.group(1).startswith(("./", "$/")) and not re.search(r"@[0-9a-f]{40}$", match.group(1)):
                     loose.append(f"{os.path.basename(path)}:{number}: {match.group(1)}")
     assert not loose, loose
 
@@ -69,6 +69,19 @@ def test_workflows_run_code_without_a_writing_token():
         writers = [job for job in re.split(r"(?m)^  (?=[\w-]+:$)", text) if "contents: write" in job]
         assert [job.partition(":")[0] for job in writers] == (["release"] if name == "android" else []), name
         assert not any("gradle -p" in job for job in writers)
+
+
+def test_mirror_waits_for_the_published_release():
+    """A tag whose APK is refused must not reach the repository the BigLinux package is built from."""
+    import re
+    mirror = read(".github", "workflows", "mirror-biglinux.yml")
+    triggers = re.findall(r"(?m)^  (\w+):", mirror.partition("\non:\n")[2].partition("\npermissions:")[0])
+    assert triggers == ["workflow_call", "workflow_dispatch"]
+    jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)",
+                           read(".github", "workflows", "android.yml").partition("\njobs:\n")[2]))
+    assert "    uses: $/.github/workflows/mirror-biglinux.yml\n" in jobs["mirror"]
+    assert "    needs: release\n" in jobs["mirror"] and "    needs: apk\n" in jobs["release"]
+    assert "if:" not in jobs["mirror"] and "secrets: inherit" not in jobs["mirror"]
 
 
 def read(*path):
