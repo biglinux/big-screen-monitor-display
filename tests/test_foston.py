@@ -409,10 +409,7 @@ def test_disconnected_client_asks_for_a_whole_frame(tmp_path):
         source = fh.read()
     handler = source[source.index("static void handle_message("):source.index("/* Reader thread:")]
     (tmp_path / "handler.c").write_text(CE_SHIM + handler + CE_MAIN, encoding="utf-8")
-    compiler = shutil.which("cc") or shutil.which("gcc")
-    if not compiler:
-        pytest.skip("no host C compiler")
-    subprocess.run([compiler, "-std=c99", "-Wall", "-Werror", "-I", os.path.join(CLIENT, "src"), "-o",
+    subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", "-I", os.path.join(CLIENT, "src"), "-o",
                     str(tmp_path / "handler"), str(tmp_path / "handler.c"), os.path.join(CLIENT, "src", "fsp.c")],
                    check=True)
     frame = (fsp.message(fsp.FILL, struct.pack("<HHHHH", 0, 0, 4, 4, 1)) + fsp.message(fsp.PRESENT, fsp.present(1)) +
