@@ -523,7 +523,7 @@ class Scene:
         self.settings = _calm(theme_id, self.settings)
         self.absent = fields.missing(stats) if absent is None else absent
         fields.set_rate_top(options.get("rate_top"))
-        self.base = fields.base_stats(stats, self.absent)
+        self.base = fields.base_stats(stats, self.absent, fields.chosen_fans(self.settings))
         # The histories the telemetry keeps with its values, like the global ones (see render).
         self.level = 0 if theme_id in HISTORY_THEMES else 20
         self.base["load_history"] = [self.level] * len(self.base.get("load_history") or ())

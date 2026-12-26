@@ -51,6 +51,8 @@ HARDWARE = {
     "two networks": lambda s: dict(s, net_ifaces=dict(s["net_ifaces"], wlan0={
         "rx": 0.7, "tx": 0.4, "rx_history": [1, 2], "tx_history": [1, 2]})),
     "no cpu power": lambda s: dict(s, cpu_power_w=None),
+    "still fan": lambda s: dict(s, fans=[dict(s["fans"][0], rpm=0)]),
+    "fan without PWM": lambda s: dict(s, fans=[dict(s["fans"][0], percent=None)]),
     "no swap": lambda s: dict(s, swap_total_mb=0, swap_used_mb=0, swap_percent=0.0),
 }
 

@@ -729,6 +729,28 @@ def test_channels_stay_with_their_values(theme_id, hardware, tmp_path):
     assert _readouts(tmp_path, theme_id, "0", *hardware)["numbers"]
 
 
+@pytest.mark.parametrize("hardware, live", [
+    ("still fan", "fan_pct:chip/fan2"), ("fan without PWM", "fan_rpm:chip/fan2")])
+def test_the_fan_kojiro_shows_is_live(hardware, live, tmp_path):
+    assert live in _readouts(tmp_path, "kojiro", "0", hardware)["live"]
+
+
+def test_a_chosen_fan_has_its_own_bar_and_turns_in_the_picture():
+    fans = [{"id": f"nct/fan{n}", "label": f"fan{n}", "chip": "nct", "rpm": rpm, "percent": 30.0}
+            for n, rpm in ((1, 0), (2, 900))]
+    fan = kojiro_model.new_widget("fan", "fan-1")
+    fan["opts"]["fan"] = "nct/fan1"
+    values = {"theme": "kojiro", "kojiro": {"layouts": {"landscape": [fan]}}}
+    try:
+        base = fields.base_stats({"fans": fans}, fans=fields.chosen_fans(values))
+        assert [kojiro_data.metric(fan, dict(base, **change(base))).lines for change in fields.FIELDS["fan"][1]] == \
+            [[("rpm", "9603 RPM")], [("rpm", "2351 RPM")]]
+        setter, candidate = fields.PERCENT["fan"]
+        assert candidate == "fan_pct:nct/fan1" and [f["percent"] for f in setter(base, 0)["fans"]] == [0.0, 114.0]
+    finally:
+        fields.set_fans([])
+
+
 def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatch):
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     layout._MEMORY.clear()

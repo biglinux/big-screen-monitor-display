@@ -50,6 +50,11 @@ def chosen_card(settings):
     return next((index for index in _chosen(settings, "index", ("gpu", "vram", "encdec")) if index >= 0), None)
 
 
+def chosen_fans(settings):
+    """The fans Kojiro's layout names, by id or as "auto"."""
+    return _chosen(settings, "fan", ("fan",))
+
+
 def _fahrenheit(celsius):
     return 0.0 if celsius is None else celsius * 9 / 5 + 32
 
@@ -342,26 +347,27 @@ HISTORY_LEVEL = "_history_level"
 # Fans: one live value per fan (RPM and PWM duty), found by its id ("nct6793/fan2"),
 # so a theme showing a chosen fan keeps showing that one. Each fan gets its own
 # values in the capture variants, so a number drawn for a fan tells which fan it is.
-# Fans standing still keep 0 RPM in every variant: "auto" picks the same fan the
-# themes pick at run time (the first one spinning).
+# Fans standing still keep 0 RPM in every variant, except those in ``shown``: "auto"
+# picks the same fan the themes pick at run time (the first one spinning).
 FAN_PRIORITY = 38
 FAN_RPM, FAN_PCT = "fan_rpm:", "fan_pct:"
 
 
-def _fan_changes(stats, variant):
+def _fan_changes(stats, variant, shown=()):
     fans = []
     for index, fan in enumerate(stats.get("fans") or []):
         fan = dict(fan)
-        if fan.get("rpm"):
+        if fan.get("rpm") or fan.get("id") in shown:
             fan["rpm"] = 9603 - 97 * index if variant == 0 else 2351 + 97 * index
-        if fan.get("percent") is not None or fan.get("rpm"):
+        if fan.get("percent") is not None:
             fan["percent"] = 113.0 + index if variant == 0 else float(58 + 3 * index)
         fans.append(fan)
     return {"fans": fans}
 
 
-def _fan_percent(stats, pct):
-    return {"fans": [dict(fan, percent=float(pct)) for fan in stats.get("fans") or []]}
+def _fan_percent(wanted):
+    return lambda stats, pct: {"fans": [dict(fan, percent=float(pct)) if fan.get("id") == wanted else fan
+                                        for fan in stats.get("fans") or []]}
 
 
 def _fan_value(stats, name):
@@ -403,20 +409,23 @@ def set_ifaces(ifaces):
                        tuple(IFACE_RX + n for n in names) + tuple(IFACE_TX + n for n in names))
 
 
-def set_fans(fans):
-    """Make the fans of this computer live values of the next capture."""
+def set_fans(fans, chosen=()):
+    """Make the fans of this computer live values of the next capture. ``chosen``: see :func:`chosen_fans`."""
     fans = [f for f in fans or [] if f.get("id")]
     if not fans:
         FIELDS.pop("fan", None)
         PERCENT.pop("fan", None)
         return
     names = tuple(FAN_RPM + f["id"] for f in fans) + tuple(FAN_PCT + f["id"] for f in fans)
-    FIELDS["fan"] = (FAN_PRIORITY, (lambda s: _fan_changes(s, 0), lambda s: _fan_changes(s, 1)), names)
-    spinning = [f for f in fans if f.get("rpm")]
     from ...kojiro.data import _fan as pick
-    auto = pick({"fans": spinning}, "auto") if spinning else None
-    if auto is not None:
-        PERCENT["fan"] = (_fan_percent, FAN_PCT + auto["id"])
+    shown = set(chosen) - {"auto"}
+    if not shown or "auto" in chosen:
+        # All of them still: the one "auto" would show first.
+        shown = {(pick({"fans": fans}, "auto") or pick({"fans": [dict(f, rpm=1) for f in fans]}, "auto"))["id"]}
+    FIELDS["fan"] = (FAN_PRIORITY, (lambda s: _fan_changes(s, 0, shown), lambda s: _fan_changes(s, 1, shown)), names)
+    bar = next((f["id"] for f in fans if f["id"] in shown and f.get("percent") is not None), None)
+    if bar is not None:
+        PERCENT["fan"] = (_fan_percent(bar), FAN_PCT + bar)
     else:
         PERCENT.pop("fan", None)
 
@@ -575,12 +584,13 @@ def _disk(stats, used):
             "disk_text": f"{used:.0f}/{total:.0f} GB", "disk_total_gb": total}
 
 
-def base_stats(stats, absent=None):
+def base_stats(stats, absent=None, fans=()):
     """The telemetry every capture render starts from (fixed: sample A of each field).
-    ``absent``: fields left as not measured (default: what ``stats`` lacks)."""
+    ``absent``: fields left as not measured (default: what ``stats`` lacks). ``fans``:
+    see :func:`chosen_fans`."""
     base = dict(stats)
     absent = missing(stats) if absent is None else absent
-    set_fans(stats.get("fans"))
+    set_fans(stats.get("fans"), fans)
     set_ifaces(stats.get("net_ifaces"))
     base.update({"valid": True, "cpu_power_status": "ok", "cpu_temp_at": T0.timestamp()})
     if not base.get("ram_total_mb"):
