@@ -1216,8 +1216,11 @@ class Capture:
         # Nothing that moves at all (no text, no dynamic shape): what an icon is drawn on.
         empty_plan = plan | {i: "skip" for i in self.deps}
         base_shot = np.asarray(self._render_planned(empty_plan, settings=calm), dtype=np.int16)
-        for setter, count, cand, places in fields.STATES.values():
-            shots = [np.asarray(self._render_planned(plan, changes=setter(self.scene.base, k), settings=calm),
+        for name, (setter, count, cand, places) in fields.STATES.items():
+            # A word only this state changes ("MUTE") is an icon too, in every state.
+            words = {self.base_calls[i].key() for i, deps in self.deps.items() if deps.keys() == {"state_" + name}}
+            shown = {i: action for i, action in plan.items() if self.base_calls[i].key() not in words}
+            shots = [np.asarray(self._render_planned(shown, changes=setter(self.scene.base, k), settings=calm),
                                 dtype=np.int16) for k in range(count)]
             for shot in shots:
                 for x, y, w, h in gauges:

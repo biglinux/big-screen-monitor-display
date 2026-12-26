@@ -770,6 +770,8 @@ def test_song_and_volume_move_in_every_skin(skin, stats, tmp_path, monkeypatch):
     assert records["media_volume", "whole"]                            # "35%", live
     button = max((record["box"] for record, _binding in records["media_paused", "state"]), key=lambda box: box[2])
     assert lit({"status": "Paused"}, button)
+    speaker = max((record["box"] for record, _binding in records["media_muted", "state"]), key=lambda box: box[2])
+    assert lit({"muted": True}, speaker)
 
 
 def test_a_ready_picture_does_not_wait_for_a_capture(stats):
