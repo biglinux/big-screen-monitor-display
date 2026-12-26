@@ -57,8 +57,13 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **SmartMonitor, relógio de 12 horas:** aparece no Standard e no Kojiro, com AM e PM;
   antes sumia. No Kojiro digital os dois-pontos ficam no lugar certo.
 - **SmartMonitor, GKrellM e Brother Away:** o GKrellM mostra a ocupação do disco ao
-  vivo (parava no valor da gravação), e só a dos discos que o programa acompanha. As
-  cenas do Brother Away não ficam mais com números de exemplo.
+  vivo (parava no valor da gravação), e só a dos discos que o programa acompanha; uma
+  ventoinha a 0 RPM ou a falta de perfil de energia não tira mais os outros números
+  dele, e a potência da placa não para no valor da gravação. As cenas do Brother Away
+  não ficam mais com números de exemplo.
+- **SmartMonitor, Kojiro:** mostra a placa de vídeo escolhida no layout (apareciam
+  traços) e a ventoinha escolhida, mesmo parada na hora da gravação; a que não informa
+  a porcentagem mostra a rotação, não 0%.
 - **SmartMonitor, gravações:** uma gravação interrompida é refeita (o painel podia
   ficar sem tema até a próxima troca); um painel que falha em toda gravação espera
   de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar: a janela e a
