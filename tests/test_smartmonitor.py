@@ -1104,6 +1104,22 @@ def test_a_clock_set_back_does_not_hold_the_picture(stats, day):
     assert "gpu_temp" not in held.held["missing"]
 
 
+def test_a_clock_that_starts_in_the_past_sends_no_picture_per_boot(stats, day, monkeypatch):
+    """No battery clock: each boot is in 1970 until the network has told the time."""
+    today, state, pictures = day[0], {"changed": day[0]}, 0
+    clock = [today]
+    monkeypatch.setattr(settled.time, "time", lambda: clock[0])
+    for boot in range(4):
+        held, before = settled.Settled(state, "standard"), state.get("held")
+        for minute in range(45):
+            day[0], today = 60.0 * minute, today + 60
+            clock[0] = today if minute > 2 else day[0]
+            held.view(dict(stats, ram_total_mb=8192 * (boot + 1)), None, day[0])
+        state = json.loads(json.dumps(held.state()))
+        pictures += before is not None and state["held"] != before
+    assert pictures == 0
+
+
 @pytest.mark.parametrize("theme_id", ["gkrellm", "brother_away"])
 def test_only_values_the_theme_draws_send_a_picture(theme_id, make_driver, stats, day, tmp_path, monkeypatch):
     drv = make_driver(FakePanel())

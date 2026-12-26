@@ -32,6 +32,7 @@ class Settled:
         self._seen = set()            # values it had since the last picture
         self._stood = 0.0
         self._at = None
+        self._ahead_since = None      # since when ``changed`` is ahead of the clock
 
     def state(self):
         return {"held": self.held, "changed": self.changed}
@@ -55,8 +56,13 @@ class Settled:
                    fields.hardware(self._drawn(stats, found, card)) != fields.hardware(self._drawn(stats, held, None)))
         self._stood = min(SETTLE, max(0.0, self._stood + (elapsed if changed else -elapsed)))
         wall = time.time()
-        self.changed = min(self.changed, wall)               # a clock set back does not hold it for ever
-        if changed and self._stood >= SETTLE and wall - self.changed >= EVERY:
+        # A clock set back, or that starts in the past at each boot, tells nothing: the wait is EVERY from here.
+        if self.changed <= wall:
+            self._ahead_since, waited = None, wall - self.changed
+        else:
+            self._ahead_since = now if self._ahead_since is None else self._ahead_since
+            waited = now - self._ahead_since
+        if changed and self._stood >= SETTLE and waited >= EVERY:
             self.held = dict(found, missing=sorted(set(found["missing"]) - self._seen))
             self.changed, self._stood, self._seen = wall, 0.0, set()
         shown = self.held["card"] and self.held["card"]["id"]
