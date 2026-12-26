@@ -164,17 +164,27 @@ class Sampler:
 
 # --- commands from the client -------------------------------------------------------
 
+def _step_up(step, argv, pattern, scale, run):
+    """``step`` cut to what keeps the loudest channel at 100 %; 0 when it is already there.
+    A step, never a level: pactl adds it to each channel, so left and right keep their distance."""
+    read = run(argv, capture_output=True, text=True, timeout=3)
+    levels = [float(level) * scale for level in re.findall(pattern, read.stdout)]
+    if not levels:
+        raise ValueError(f"{argv[0]} did not tell the volume")
+    return max(0, min(step, 100 - round(max(levels))))
+
+
 def _volume(delta, run):
+    """The command for a volume step, () when the volume is already full, None without a tool."""
+    sign, step = ("+" if delta > 0 else "-"), abs(delta)
     if shutil.which("pactl"):
-        if delta > 0:               # pactl has no ceiling of its own
-            read = run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=3)
-            levels = [int(level) for level in re.findall(r"(\d+)%", read.stdout)]
-            if not levels:
-                raise ValueError("pactl did not tell the volume")
-            return ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{min(100, max(levels) + delta)}%"]
-        return ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{delta:+d}%"]
+        if delta > 0:
+            step = _step_up(step, ["pactl", "get-sink-volume", "@DEFAULT_SINK@"], r"(\d+)%", 1, run)
+        return ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{sign}{step}%"] if step else ()
     if shutil.which("wpctl"):
-        return ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{abs(delta)}%{'+' if delta > 0 else '-'}"]
+        if delta > 0:
+            step = _step_up(step, ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], r"Volume: (\d+\.\d+)", 100, run)
+        return ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{step}%{sign}"] if step else ()
     return None
 
 
@@ -201,10 +211,10 @@ def handle_command(line, run=subprocess.run, log=print):
     log(f"[CMD] {action}")
     try:
         argv = factory(run)
-        if not argv:
+        if argv is None:
             log("[CMD] neither pactl nor wpctl found for the volume")
-            return action
-        run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        elif argv:
+            run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     except FileNotFoundError as error:
         log(f"[CMD] tool not found: {error}")
     except subprocess.TimeoutExpired as error:

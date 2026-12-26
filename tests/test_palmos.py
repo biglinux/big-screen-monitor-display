@@ -109,7 +109,10 @@ def test_media_commands(line, argv0):
 
 def test_volume_and_unknown_commands(monkeypatch):
     calls = []
-    run = lambda argv, **kw: calls.append(argv)  # noqa: E731
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="Volume: 0.50\n")
     monkeypatch.setattr(bridge.lite.shutil, "which", lambda name: "/usr/bin/" + name if name == "wpctl" else None)
     assert bridge.handle_palm_command("CMD|VOL_UP", run=run) == "VOL_UP"
     assert calls[-1] == ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]

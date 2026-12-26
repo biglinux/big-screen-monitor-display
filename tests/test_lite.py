@@ -78,15 +78,24 @@ def test_commands_are_a_closed_list():
 
 
 def test_volume_up_stops_at_full(monkeypatch):
-    monkeypatch.setattr(lite.shutil, "which", lambda name: "/usr/bin/" + name)
-    for level, wanted in (("50%", "55%"), ("98%", "100%"), ("100%", "100%"), ("140%", "100%")):
+    """The step reaches every channel, so it is the loudest one that must not pass 100 %."""
+    pactl = ["pactl", "set-sink-volume", "@DEFAULT_SINK@"]
+    wpctl = ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@"]
+    stereo = "Volume: front-left: 1 / {} / 0.00 dB,   front-right: 1 / {} / 0.00 dB\n"
+    for tool, told, wanted in (
+            ("pactl", stereo.format("80%", "40%"), [*pactl, "+5%"]),
+            ("pactl", stereo.format("40%", "98%"), [*pactl, "+2%"]),
+            ("pactl", stereo.format("100%", "60%"), None), ("pactl", stereo.format("140%", "140%"), None),
+            ("wpctl", "Volume: 0.40\n", [*wpctl, "5%+"]), ("wpctl", "Volume: 0.98 [MUTED]\n", [*wpctl, "2%+"]),
+            ("wpctl", "Volume: 1.40\n", None)):
         calls = []
 
-        def run(argv, level=level, calls=calls, **kw):
+        def run(argv, told=told, calls=calls, **kw):
             calls.append(argv)
-            return subprocess.CompletedProcess(argv, 0, stdout=f"Volume: front-left: 1 / {level} / 0.00 dB\n")
+            return subprocess.CompletedProcess(argv, 0, stdout=told)
+        monkeypatch.setattr(lite.shutil, "which", lambda name, tool=tool: f"/usr/bin/{name}" if name == tool else None)
         assert lite.handle_command("CMD|VOL_UP", run=run, log=lambda *_: None) == "VOL_UP"
-        assert calls[-1] == ["pactl", "set-sink-volume", "@DEFAULT_SINK@", wanted]
+        assert calls[1:] == ([wanted] if wanted else []), told
 
 
 def test_volume_up_needs_the_current_level(monkeypatch):
