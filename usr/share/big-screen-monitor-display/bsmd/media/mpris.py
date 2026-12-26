@@ -301,7 +301,8 @@ class MprisWatcher:
             props = conn.call_finish(result).unpack()[0]
         except GLib.Error as error:
             player.errors += 1
-            self.on_error(f"{name}: {error.message}")
+            if player.unanswered.get(iface, 1) == 1:         # once, not at each new attempt
+                self.on_error(f"{name}: {error.message}")
             return
         player.unanswered.pop(iface, None)
         areas = player.update(props)

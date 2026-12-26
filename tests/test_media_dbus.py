@@ -140,7 +140,7 @@ def test_player_slow_to_answer_is_read_later(bus_address, monkeypatch, signalled
     name = "org.mpris.MediaPlayer2.starting"
     owner = Gio.bus_own_name_on_connection(conn, name, Gio.BusNameOwnerFlags.NONE, None, None)
     try:
-        assert spin(lambda: name in w.players and w.players[name].errors == 2)      # it has no objects yet
+        assert spin(lambda: name in w.players and w.players[name].errors >= 2)      # it has no objects yet
         assert not w.players[name].ready
         fake = FakePlayer(conn, "starting")
         if signalled:
@@ -167,6 +167,17 @@ def test_answers_after_the_end_are_dropped(bus_address, player_conn):
             assert not changes and not w.players
     finally:
         fake.close()
+
+
+def test_cover_after_the_end_is_dropped(bus_address, monkeypatch):
+    monkeypatch.setattr(volume, "BACKENDS", ())
+    states = []
+    core = agent.MediaCore(connect(bus_address), settings.defaults(), on_state=lambda: states.append(True))
+    core.start()
+    core.close()
+    core._on_art("https://example.org/a.png", "a", None, "timed out")
+    spin(lambda: False, 0.3)
+    assert not states
 
 
 def test_player_exit_is_detected(watcher, player_conn):

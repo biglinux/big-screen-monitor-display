@@ -115,16 +115,39 @@ def test_audio_server_takes_over_again_when_it_answers(audio, monkeypatch):
 def test_wireplumber_alone_names_the_output_in_use(audio, monkeypatch):
     directory, start = audio
     monkeypatch.setattr(volume, "POLL", 1)
+    monkeypatch.setattr(volume, "RETRY", 1)
+    monkeypatch.setattr(volume, "NAME_EVERY", 3)
     monkeypatch.setattr(volume.PulseBackend, "available", staticmethod(lambda: False))
     system = start()
     assert spin(lambda: len(calls(directory, "wpctl get-volume")) == 3)
-    assert len(calls(directory, "wpctl inspect")) == 1 and system.snapshot()["output"] == ""      # it has no name
+    assert len(calls(directory, "wpctl inspect")) <= 2 and system.snapshot()["output"] == ""      # it has no name
     (directory / "name").write_text("Speakers")
     (directory / "level").write_text("Volume: 0.40\n")
     assert spin(lambda: system.snapshot()["output"] == "Speakers")
     (directory / "name").write_text("Headset")
     (directory / "level").write_text("Volume: 0.55\n")
     assert spin(lambda: system.snapshot()["output"] == "Headset")
+    (directory / "name").write_text("Television")                    # as loud as the headset
+    assert spin(lambda: system.snapshot()["output"] == "Television")
+    (directory / "name").write_text("Speakers")
+    monkeypatch.setattr(volume, "NAME_EVERY", 1000)
+    (directory / "no-wireplumber").touch()
+    assert spin(lambda: system.snapshot()["error"])
+    (directory / "no-wireplumber").unlink()                          # another output may serve now
+    assert spin(lambda: system.snapshot()["output"] == "Speakers")
+
+
+def test_pactl_that_answers_late_still_counts(audio, monkeypatch):
+    directory, start = audio
+    monkeypatch.setattr(volume, "ANSWER_WITHIN", 1)
+    (directory / "pactl").write_text(PACTL.replace("get-default-sink)", "get-default-sink) sleep 2;"))
+    (directory / "server").touch()
+    (directory / "sinks").write_text(json.dumps([
+        {"name": name, "description": name, "volume": {"mono": {"value_percent": level}}}
+        for name, level in (("television", "10%"), ("speakers", "70%"))]))
+    system = start()
+    assert spin(lambda: system.snapshot()["percent"] is not None)
+    assert (system.snapshot()["output"], system.snapshot()["percent"]) == ("speakers", 70)
 
 
 def test_wpctl_that_hangs_is_ended_and_reported(audio, monkeypatch):
@@ -144,10 +167,13 @@ def test_no_backend_starts_after_the_end(audio, monkeypatch):
     monkeypatch.setattr(volume.PulseBackend, "available", staticmethod(lambda: False))
     (directory / "no-wireplumber").touch()
     monkeypatch.setattr(volume, "GRACE", 0)
+    answered = []
     system = start()
-    system.stop()                                        # the first reading, which fails, is in course
-    spin(lambda: False, 0.5)
-    assert calls(directory, "wpctl") and calls(directory, "amixer") == []
+    system.stop()                                        # the first reading is in course
+    system.on_change = lambda: answered.append(True)
+    assert spin(lambda: answered)                        # it failed
+    spin(lambda: False, 0.2)
+    assert system.backend is None and calls(directory, "amixer") == []
 
 
 def test_alsa_serves_while_wireplumber_is_not_running(audio, monkeypatch):

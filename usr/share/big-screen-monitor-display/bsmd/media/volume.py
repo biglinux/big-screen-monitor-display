@@ -30,7 +30,7 @@ POLL = 2
 NAME_EVERY = 15     # readings of wpctl with the same volume between two looks at the output's name
 RETRY = 10          # seconds between the readings of a polled backend that cannot serve
 DEBOUNCE_MS = 60
-ANSWER_WITHIN = 4   # seconds: a command that hangs with the audio server is ended
+ANSWER_WITHIN = 4   # seconds: a polled reading that hangs with the audio server is ended, the next one is due
 RESTART_DELAYS = (1, 2, 5, 10, 30)
 GRACE = 2           # attempts to reach the audio server before another backend serves
 
@@ -117,8 +117,8 @@ def parse_amixer(text):
 
 # ---------------------------------------------------------------- async process helper
 
-def run(argv, callback, c_locale=False):
-    """Run argv; callback(ok, stdout) on the main loop, not ok after ``ANSWER_WITHIN``."""
+def run(argv, callback, c_locale=False, within=None):
+    """Run argv; callback(ok, stdout) on the main loop, not ok after ``within`` seconds."""
     try:
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
         if c_locale:
@@ -143,7 +143,7 @@ def run(argv, callback, c_locale=False):
             callback(False, error.message)
             return
         callback(process.get_successful(), stdout or "")
-    limit = GLib.timeout_add_seconds(ANSWER_WITHIN, give_up)
+    limit = GLib.timeout_add_seconds(within, give_up) if within else None
     proc.communicate_utf8_async(None, None, done)
 
 
@@ -402,9 +402,10 @@ class WpctlBackend(PolledBackend):
             self.level = stdout
             if self.same % NAME_EVERY == 0:
                 run(["wpctl", "inspect", self.TARGET],
-                    lambda ok2, text: ok2 and self._publish({"output": parse_wpctl_description(text)}))
+                    lambda ok2, text: ok2 and self._publish({"output": parse_wpctl_description(text)}),
+                    within=ANSWER_WITHIN)
             self._publish(state)
-        run(["wpctl", "get-volume", self.TARGET], got)
+        run(["wpctl", "get-volume", self.TARGET], got, within=ANSWER_WITHIN)
 
     def set_percent(self, percent, reply=None):
         run(["wpctl", "set-volume", "-l", "2.0", self.TARGET, f"{percent / 100:.2f}"],
@@ -431,7 +432,7 @@ class AlsaBackend(PolledBackend):
                 self._publish(dict(parse_amixer(stdout), output="ALSA Master"))
             except ValueError as error:
                 self._fail(str(error))
-        run(["amixer", "-M", "get", "Master"], got)
+        run(["amixer", "-M", "get", "Master"], got, within=ANSWER_WITHIN)
 
     def set_percent(self, percent, reply=None):
         run(["amixer", "-M", "-q", "set", "Master", ",".join(self._levels(min(100, percent)))],
@@ -468,8 +469,6 @@ class SystemVolume:
             backend.start()
 
     def _changed(self):
-        if not self.started:
-            return                    # stopped: a reading that was in course ends here
         working = next((index for index, backend in enumerate(self.started) if not backend.failed), None)
         if working is None and self.candidates:
             log.info("volume backend %s unusable (%s); trying the next one", self.backend.name,
