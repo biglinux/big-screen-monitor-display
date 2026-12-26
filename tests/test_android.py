@@ -1830,6 +1830,18 @@ def phone_display():
     theirs.close()
 
 
+def test_phone_turned_there_and_back_keeps_its_picture(phone_display):
+    driver, phone = phone_display
+    (width, height), told = driver.view, threading.Event()
+    driver.on_command = lambda _name, _body: told.set()
+    phone.sendall(bsdp.json_message(bsdp.VIEW, {"w": height, "h": width}) +
+                  bsdp.json_message(bsdp.VIEW, {"w": width, "h": height}) +
+                  bsdp.json_message(bsdp.COMMAND, {"cmd": "menu"}))
+    assert told.wait(5)
+    driver.present(sample_image())
+    assert driver.view == (width, height)
+
+
 def test_commands_of_a_phone_are_limited(phone_display):
     driver, phone = phone_display
     received = []
