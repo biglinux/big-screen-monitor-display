@@ -107,7 +107,9 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   danificada dá lugar a uma delas sem parar o tema, e o zoom alto deixou de usar
   centenas de MB.
 - **Kojiro, predefinições:** duas com nomes parecidos (que só mudam em acentos ou
-  símbolos) não se apagam mais, e um pacote danificado é recusado com uma mensagem.
+  símbolos) não se apagam mais, e um pacote danificado é recusado com uma mensagem. Um
+  pacote que mente sobre o próprio tamanho não ocupa mais gigabytes de memória.
+- **Kojiro, elementos:** um muito pequeno ou fora da tela não derruba mais o tema.
 - **Kojiro, mais leve:** só as partes do painel que mudaram são redesenhadas, menos da
   metade do processador com valores que mudam sempre, e o tema dorme até a próxima
   mudança. Um acerto do relógio do sistema não congela mais os valores.

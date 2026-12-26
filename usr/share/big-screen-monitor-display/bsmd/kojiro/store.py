@@ -31,7 +31,7 @@ from . import model
 log = logging.getLogger("bsmd.kojiro")
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024        # file chosen by the user
-MAX_SOURCE_PIXELS = 50_000_000
+MAX_SOURCE_PIXELS = 100_000_000
 MAX_LONG_SIDE = 2560
 MAX_WALLPAPER_BYTES = 8 * 1024 * 1024       # normalised PNG
 MAX_WALLPAPERS = 64
@@ -342,7 +342,7 @@ def read_package(path):
     """Validated contents: {"name", "config", "problems", "wallpaper": bytes|None, "thumbnail": bytes|None}."""
     try:
         archive = zipfile.ZipFile(path)
-    except (OSError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as error:
         raise StoreError(f"not a Kojiro package: {error}") from error
     with archive:
         entries = {}
@@ -350,6 +350,8 @@ def read_package(path):
         for info in archive.infolist():
             if info.filename not in PACKAGE_ENTRIES or info.is_dir():
                 raise StoreError(f"unexpected entry {info.filename!r}")
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise StoreError(f"{info.filename}: unknown compression")
             if info.file_size > PACKAGE_ENTRIES[info.filename]:
                 raise StoreError(f"{info.filename} too large")
             if info.compress_size and info.file_size / info.compress_size > 200:
@@ -358,8 +360,10 @@ def read_package(path):
             if total > MAX_PACKAGE_BYTES:
                 raise StoreError("package too large")
             try:
-                entries[info.filename] = archive.read(info)
-            except (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+                with archive.open(info) as entry:
+                    # Bounded: the declared size is the sender's word, ZipFile.read inflates everything first.
+                    entries[info.filename] = entry.read(info.file_size)
+            except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
                 raise StoreError(f"cannot read {info.filename}: {error}") from error
     try:
         metadata = settings_mod.parse_json(entries.get("metadata.json", b"{}").decode("utf-8"))

@@ -273,7 +273,7 @@ def bar_h(draw, box, fraction, color, style="bar", track=None, color2=None):
     fraction = max(0.0, min(1.0, fraction))
     track = track or (*color[:3], 45)
     if style == "bar_segmented":
-        count = max(6, min(40, int(width / max(4, height * 0.9))))
+        count = min(max(6, min(40, int(width / max(4, height * 0.9)))), int(width / 2))
         gap = max(1, width / count * 0.28)
         seg = (width - gap * (count - 1)) / count
         lit = fraction * count
@@ -313,7 +313,7 @@ def bar_v(draw, box, fraction, color, style="bar_vertical", track=None):
         draw.ellipse((cx - bulb / 2, y1 - bulb, cx + bulb / 2, y1), fill=color)
         return
     if style == "bar_segmented":
-        count = max(5, min(30, int(height / max(4, width * 0.45))))
+        count = min(max(5, min(30, int(height / max(4, width * 0.45)))), int(height / 2))
         gap = max(1, height / count * 0.25)
         seg = (height - gap * (count - 1)) / count
         lit = round(fraction * count)
@@ -330,6 +330,8 @@ def bar_v(draw, box, fraction, color, style="bar_vertical", track=None):
 def ring(draw, center, radius, thickness, fraction, color, style="ring", track=None, fraction2=None,
          color2=None):
     """Circular indicators: ring, semi, arc, double, gauge (needle drawn separately)."""
+    if radius <= 0:
+        return
     cx, cy = center
     track = track or (*color[:3], 50)
     fraction = max(0.0, min(1.0, fraction))
