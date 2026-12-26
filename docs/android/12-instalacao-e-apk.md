@@ -24,8 +24,8 @@ desconhecidas" para o aplicativo usado para abrir o arquivo.
 
 A partir da 5.5.2 o APK publicado é assinado com a **chave oficial** do projeto (segredos `BSMD_*`
 do repositório; certificado SHA-256 `DE:6C:5E:64:52:18:5C:BA:9C:8B:60:AA:75:B3:70:8A:D3:D5:A2:DB:84:AC:E7:BC:60:B9:DC:DC:87:78:CF:73`),
-pacote `br.com.biglinux.bigscreen`. As atualizações seguintes instalam por cima, mantendo o
-pareamento.
+pacote `br.com.biglinux.bigscreen`. O CI confere esse certificado antes de publicar. As
+atualizações seguintes instalam por cima, mantendo o pareamento.
 
 Até a 5.5.1 o APK publicado era a compilação de depuração (pacote `br.com.biglinux.bigscreen.debug`),
 e cada build do CI gerava uma chave de depuração nova: de uma versão para a outra o Android recusava
@@ -59,10 +59,10 @@ GitHub; perdê-la impede atualizar o app por cima (os aparelhos teriam de desins
 `.github/workflows/android.yml` roda JUnit, lint, `assembleDebug` e `assembleRelease` a cada mudança
 em `android/` ou nos vetores do protocolo, e publica os APKs e relatórios como artefato. Numa tag
 `v*` (por exemplo `v5.5.2`, igual ao `versionName`), o mesmo workflow cria a release e anexa
-`big-screen-monitor-display.apk`, a cópia com versão e o `SHA256SUMS`: o APK assinado quando os
-segredos existem, senão o de depuração — nunca um APK sem assinatura. Para
-assinar no CI, cadastrar os segredos `BSMD_KEYSTORE_BASE64` (keystore em base64),
-`BSMD_KEYSTORE_PASSWORD`, `BSMD_KEY_ALIAS` e `BSMD_KEY_PASSWORD`.
+`big-screen-monitor-display.apk`, a cópia com versão e o `SHA256SUMS`. Só o APK assinado com a
+chave oficial é publicado: sem os segredos `BSMD_KEYSTORE_BASE64` (keystore em base64),
+`BSMD_KEYSTORE_PASSWORD`, `BSMD_KEY_ALIAS` e `BSMD_KEY_PASSWORD` a compilação da tag falha, porque
+um celular com o APK de depuração não poderia mais ser atualizado.
 
 ### Ícones
 

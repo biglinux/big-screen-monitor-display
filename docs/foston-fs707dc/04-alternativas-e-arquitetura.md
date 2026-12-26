@@ -18,7 +18,7 @@
  │ touch.TouchUI (barra, menu, teste)│                    │  thread leitora → anel 2 MiB │
  │ FostonDisplay (RasterDriver)     │  USB serial        │  parser FSP + CRC            │
  │   retângulos sujos → FILL/zlib/raw├──045e:00ce────────►│  inflate → DIB RGB565 → BitBlt│
- │   janela de créditos 64 KiB      │  /dev/ttyUSB0 ↔ COM6│  PRESENTED / CREDIT          │
+ │   janela de créditos 32 KiB      │  /dev/ttyUSB0 ↔ COM6│  PRESENTED / CREDIT          │
  │   reparo automático (re-HELLO)   │◄───────────────────┤  WM_LBUTTON* → TOUCH         │
  └──────────────────────────────────┘                    └──────────────────────────────┘
 ```
@@ -41,7 +41,7 @@ Medido no aparelho com o cliente 1.0.x (leitura bloqueante de 250 ms):
 
 O driver Serial_Class deste firmware descarta o que não cabe no buffer interno
 enquanto o aplicativo não lê. A versão 1.1.0 lê sem bloquear numa thread própria
-para um anel de 2 MiB, e o PC nunca deixa mais de 64 KiB sem confirmação
+para um anel de 2 MiB, e o PC nunca deixa mais de 32 KiB sem confirmação
 (`FSP_CREDIT`). Perdas residuais (raras, sob carga) são detectadas pelo CRC e
 reparadas pelo driver: novo HELLO (zera os contadores dos dois lados) e reenvio
 do quadro inteiro, sem derrubar a sessão.

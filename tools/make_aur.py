@@ -14,6 +14,7 @@ Publishing (needs an AUR account and its SSH key):
     git add -A && git commit -m "Update" && git push
 """
 
+import argparse
 import os
 import re
 import sys
@@ -40,20 +41,28 @@ pkgver() {
 """
 
 
+def swap(text, pattern, replacement):
+    """Replace the one line the AUR recipe has different; a PKGBUILD without it needs this script updated."""
+    text, count = re.subn(pattern, lambda _match: replacement, text, count=1, flags=re.MULTILINE)
+    if not count:
+        raise SystemExit(f"pkgbuild/PKGBUILD has no line for tools/make_aur.py to replace: {pattern}")
+    return text
+
+
 def render():
     with open(SRC, encoding="utf-8") as fh:
         text = fh.read()
-    text = text.replace(f"pkgname={NAME}\n", HEADER, 1)
-    text = re.sub(r"pkgver=\$\(date[^\n]*\)\npkgrel=\$\(date[^\n]*\)\n", lambda _m: VERSION, text, count=1)
-    text = re.sub(r'url="[^"]*"', f'url="{REPO}"', text, count=1)
-    text = re.sub(r'provides=\("\$pkgname"\)', f'provides=("{NAME}")\nconflicts=("{NAME}")', text, count=1)
-    text = re.sub(r'source=\("[^"]*"\)', f'source=("{NAME}::git+{REPO}.git")', text, count=1)
+    text = swap(text, rf"^pkgname={NAME}\n", HEADER)
+    text = swap(text, r"^pkgver=\$\(date[^\n]*\)\npkgrel=\$\(date[^\n]*\)\n", VERSION)
+    text = swap(text, r'^url="[^"]*"', f'url="{REPO}"')
+    text = swap(text, r'^provides=\("\$pkgname"\)', f'provides=("{NAME}")\nconflicts=("{NAME}")')
+    text = swap(text, r'^source=\("[^"]*"\)', f'source=("{NAME}::git+{REPO}.git")')
+    text = swap(text, r'^if \[ -e "pkgbuild\.install" \];then\n    install=pkgbuild\.install\nfi\n',
+                "install=pkgbuild.install\n")
     # BigLinux's build service checks the template marker; the AUR has no use for the CI branch.
     body_start = text.index("package() {")
     head, body = text[:body_start], text[body_start:]
     body = body.replace("${pkgname}", "${_pkgname}").replace("$pkgname", "$_pkgname")
-    head = head.replace('if [ -e "pkgbuild.install" ];then\n    install=pkgbuild.install\nfi\n',
-                        "install=pkgbuild.install\n")
     return head + body
 
 
@@ -88,4 +97,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0], allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="exit 1 when they are out of date, write nothing")
+    parser.parse_args()
     sys.exit(main(sys.argv[1:]))

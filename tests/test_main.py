@@ -84,6 +84,18 @@ def test_render_writes_a_frame(main_module, isolated, capsys):
         assert image.size == (320, 240)
 
 
+@pytest.mark.parametrize("item", ["ba_humor=family", "std_bar_style=flat", "std_temp_unit=f"])
+def test_render_set_accepts_plain_text(main_module, isolated, monkeypatch, capsys, item):
+    used = []
+    validate = main_module.settings.validate
+    monkeypatch.setattr(main_module.settings, "validate", lambda data: used.append(validate(data)) or used[-1])
+    assert main_module.main(["--render", "standard", "--size", "320x240", "--set", item, "--set", "std_date=false",
+                             "--out", str(isolated / "frame.png")]) == 0
+    key, _, value = item.partition("=")
+    assert used[-1][0][key] == value and used[-1][0]["std_date"] is False
+    assert "warning" not in capsys.readouterr().err
+
+
 def test_render_vertical_swaps_the_size(main_module, isolated):
     out = isolated / "portrait.png"
     assert main_module.main(["--render", "standard", "--size", "480x320", "--orientation", "vertical",

@@ -65,6 +65,9 @@ if [ -f "$MANIFEST" ]; then
             rm -f "${ROOT}${file}"
             removed=$((removed + 1))
         fi
+        case "$file" in
+            /etc/*) rm -f "${ROOT}${file}.new" ;;      # left by an upgrade beside an edited file
+        esac
     done < "$MANIFEST"
 fi
 # Installs made before the manifest existed, and the first tray apps (pull request #11).
