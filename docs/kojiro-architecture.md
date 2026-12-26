@@ -26,9 +26,11 @@ usr/share/big-screen-monitor-display/
 ```
 base (em cache)      papel de parede + ajustes + efeito de fundo
                      + regiões de vidro fosco + decisões de painel de legibilidade
-camadas (em cache)   uma imagem RGBA por elemento, refeita só quando o que ele
-                     mostra muda (valores arredondados, fase da animação)
-quadro final         cópia da base + camadas na ordem Z -> RGB -> driver
+camadas (em cache)   uma imagem por elemento, refeita só quando o que ele mostra
+                     muda (valores arredondados, fase da animação); a ventoinha
+                     que gira tem outra só para as pás
+quadro final         quadro anterior + retângulos das camadas que mudaram,
+                     redesenhados na ordem Z -> RGB -> driver
 ```
 
 - O driver compara quadros (retângulos alterados), então o papel de parede

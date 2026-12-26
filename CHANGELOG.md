@@ -97,6 +97,20 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   medida no lugar de `V --  P --`.
 - **Old Computer:** o modelo da peça não é mais cortado pelo gráfico, e o relógio não
   fica por cima do texto; sem medição aparece um traço, não 0 %.
+- **Kojiro, elementos:** títulos, valores e detalhes não se cobrem nem saem da caixa
+  em elementos pequenos ou estreitos; aparecem todos os detalhes escolhidos que
+  cabem, também nas barras e nos gráficos, "sem swap" e a ventoinha parada (0 RPM);
+  o negrito desligado vale em todos os textos, e o estilo pixel fica legível em
+  letras pequenas. Os processos mostram a parte do processador inteiro, o perfil de
+  energia sai no seu idioma, e antes da primeira medição há um traço no lugar de zero.
+- **Kojiro, papel de parede:** o zoom vale também para as artes incluídas, uma imagem
+  danificada dá lugar a uma delas sem parar o tema, e o zoom alto deixou de usar
+  centenas de MB.
+- **Kojiro, predefinições:** duas com nomes parecidos (que só mudam em acentos ou
+  símbolos) não se apagam mais, e um pacote danificado é recusado com uma mensagem.
+- **Kojiro, mais leve:** só as partes do painel que mudaram são redesenhadas, menos da
+  metade do processador com valores que mudam sempre, e o tema dorme até a próxima
+  mudança. Um acerto do relógio do sistema não congela mais os valores.
 - **Mais leve:** Padrão, Planet, Old Computer e GKrellM são desenhados uma vez por
   segundo, logo depois de cada medição, e não duas; o globo do Planet só é refeito
   quando o minuto muda.

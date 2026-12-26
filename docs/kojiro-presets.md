@@ -15,4 +15,6 @@ papel de parede importado. **Aparência → Paleta de cores** recolore tudo de
 uma vez (Cyberpunk, Matrix, Âmbar, Gelo, Pôr do sol, Monocromático).
 
 Para salvar a sua: **Geral → Salvar o layout atual como predefinição…**; para
-compartilhar: **Exportar pacote (.kojiro.zip)**.
+compartilhar: **Exportar pacote (.kojiro.zip)**. Salvar com o nome de uma
+predefinição sua substitui essa; nomes diferentes nunca se substituem, mesmo que só
+mudem em acentos ou símbolos.

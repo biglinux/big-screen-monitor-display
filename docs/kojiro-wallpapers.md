@@ -40,7 +40,8 @@ original), zoom 100–400%, deslocamento horizontal/vertical, rotação de 90° 
 espelhar, inverter, brilho, contraste, saturação, gama, desfoque, escurecer,
 cor e intensidade de sobreposição, vinheta e degradê de proteção para textos
 (base, topo, laterais ou topo+base). Efeitos de fundo: linhas de varredura,
-grade e pontos. O resultado fica em cache e só é refeito quando um desses
+grade e pontos. O zoom e o deslocamento valem também para as
+artes incluídas. O resultado fica em cache e só é refeito quando um desses
 valores ou o tamanho do display muda.
 
 ## Transparência simulada
