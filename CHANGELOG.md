@@ -60,6 +60,21 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Kojiro, arquivos:** remover um papel de parede ou substituir uma predefinição pergunta
   antes, excluir uma predefinição pode ser desfeito, e uma falha ao importar ou exportar
   é avisada, em vez de sumir.
+- **Bandejas, estados:** as duas usam as mesmas palavras. Um display desligado na
+  configuração aparece como *Desligado*, e um que não responde diz o que fazer, na
+  janela e no menu.
+- **Bandejas, escolhas:** *Sair* espera gravar o que você acabou de mudar; negar a senha
+  não faz pedi-la de novo; o controle de brilho não volta para trás enquanto é movido; e
+  com uma só tela conectada, os ajustes das que estão guardadas não são trocados. A bandeja
+  dos coolers lembra qual deles você escolheu.
+- **Bandejas mais leves:** o painel só é avisado quando o ícone ou o texto muda, o menu
+  não acumula memória, e uma miniatura que falha não é desenhada de novo a cada dois segundos.
+- **Bandejas, uma de cada:** abrir duas vezes ao mesmo tempo não deixa dois ícones, e os
+  comandos aceitam `--help`.
+- **LEDs dos coolers:** modos do OpenRGB com nome de duas palavras são reconhecidos, e uma
+  falha dele não é mais mostrada como dispositivo ausente.
+- **Volume:** aumentar ou baixar pelo display mantém o equilíbrio entre os lados, e aumentar
+  não abaixa um som que já passou do limite.
 - **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
   não tinham efeito. Arquivos antigos continuam abrindo.
 - **Mais leve:** sem display conectado o serviço para de medir o sistema (de

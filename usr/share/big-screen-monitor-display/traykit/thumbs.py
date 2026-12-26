@@ -12,6 +12,7 @@ import os
 import sys
 
 THUMB = (240, 160)
+KEEP = 40               # pictures left in the folder: the newest, for a theme chosen again
 
 
 def render(theme_id, values, size):
@@ -39,6 +40,13 @@ def _sample_telemetry():
         pass
 
 
+def prune(directory):
+    pictures = sorted((entry for entry in os.scandir(directory) if entry.name.endswith(".png")),
+                      key=lambda entry: entry.stat().st_mtime, reverse=True)
+    for entry in pictures[KEEP:]:
+        os.unlink(entry.path)
+
+
 def main():
     try:
         os.nice(10)
@@ -64,6 +72,7 @@ def main():
             print(f"done {key}", flush=True)
         except Exception as error:  # noqa: BLE001 - one broken theme must not stop the others (reported)
             print(f"fail {key} {type(error).__name__}: {error}", flush=True)
+    prune(out)
     return 0
 
 

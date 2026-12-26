@@ -1,11 +1,12 @@
 """Tray apps seen from outside, without Qt (the GTK configuration window uses it).
 
-* each tray app listens on ``$XDG_RUNTIME_DIR/<app id>.sock`` (one instance per
+* each tray app listens on ``$XDG_RUNTIME_DIR/<app id>-<uid>.sock`` (one instance per
   user); ``show`` raises its window and ``quit`` ends it;
 * whether the desktop has a status notifier host (the tray), and what to tell
   the user when it has not.
 """
 
+import logging
 import os
 import shutil
 import socket
@@ -17,6 +18,7 @@ from bsmd.i18n import N_, _
 
 from . import autostart
 
+log = logging.getLogger("bsmd.tray")
 SCREEN = "big-screen-monitor-tray"
 DEEPCOOL = "big-screen-monitor-deepcool"
 APPS = {
@@ -163,15 +165,15 @@ def ensure_trays(status, load_settings, save_settings, notify):
     data = load_settings()
     # OFFER_KEY is also set by a switch in Preferences: a choice the user made is never undone.
     if host and present and not data.get(OFFER_KEY):
-        for app_id in sorted(present):
-            if not autostart.is_enabled(app_id):
-                try:
+        try:
+            for app_id in sorted(present):
+                if not autostart.is_enabled(app_id):
                     autostart.enable(app_id)
                     switched_on.append(app_id)
-                except OSError:
-                    pass
-        data[OFFER_KEY] = True
-        save_settings(data)
+            data[OFFER_KEY] = True
+            save_settings(data)
+        except OSError as error:                # offered again the next time the window opens
+            log.warning("tray not switched on: %s", error)
     for app_id in APPS:
         if autostart.is_enabled(app_id) and not running(app_id):
             start(app_id)

@@ -33,10 +33,14 @@ reconstruídos sobre a arquitetura do projeto (doc 22 explica por quê).
   as duas bandejas e a janela não desfazem as escolhas umas das outras. Uma
   gravação por vez; mudanças feitas durante uma gravação entram na próxima (a mais
   nova sempre por último). Se falhar (autorização negada, `pkexec` ausente), a
-  janela volta a mostrar o valor realmente salvo e explica o erro.
+  janela volta a mostrar o valor realmente salvo e explica o erro, sem pedir a senha de
+  novo pelo que esperava na fila. *Sair* espera a gravação em curso.
+* **O painel só é avisado do que muda**: ícone e dica são reenviados quando o texto ou o
+  desenho é outro, e o menu e os chips só são refeitos quando as opções mudam.
 * **Global ou por display, como a janela**: "Todas as telas" grava o valor global
   e remove os overrides daquela chave (o tema escolhido chega a todas); escolher
-  uma tela grava só nela. As chaves `dc_*` são sempre do cooler escolhido.
+  uma tela grava só nela. Com uma única tela conectada, "Todas as telas" muda só ela, e as
+  ausentes mantêm os ajustes próprios. As chaves `dc_*` são sempre do cooler escolhido.
 * **Leve**: `bsmd.control`/`bsmd.statusfile` não importam Pillow, numpy nem os
   temas (≈30 ms). As miniaturas da galeria são desenhadas pelo mesmo
   `themes.render_for_panel` do serviço num subprocesso de baixa prioridade, no
@@ -64,7 +68,7 @@ As bandejas usam StatusNotifierItem (via `QSystemTrayIcon`). Quando não há hos
 | Situação | Comportamento |
 | --- | --- |
 | Aberto pelo menu, sem host | Abre a janela com todos os controles e uma nota explicando como obter o ícone (texto específico para GNOME e Window Maker) |
-| Autostart, sem host | Espera até 45 s (o painel pode estar subindo); se não aparecer, sai em silêncio — nunca fica rodando inacessível nem abre janela a cada login |
+| Autostart, sem host | Espera até 45 s (o painel pode estar subindo); se não aparecer, sai em silêncio, a não ser que a janela tenha sido aberta nesse meio-tempo — nunca fica rodando inacessível nem abre janela a cada login |
 | Aberto de novo com uma instância rodando | Não cria outro processo: a instância existente mostra a janela |
 
 No GNOME o ícone exige a extensão "AppIndicator and KStatusNotifierItem Support"
@@ -131,8 +135,8 @@ cartões e chips quebram de linha conforme a largura (testado em 360, 500 e
 | `/usr/share/big-screen-monitor-display/{traykit,screentray,deepcooltray}/` | código |
 | `/usr/bin/big-screen-monitor-tray`, `/usr/bin/big-screen-monitor-deepcool` | lançadores |
 | `~/.config/autostart/big-screen-monitor-{tray,deepcool}.desktop` | "Iniciar com a sessão" (criado pela própria bandeja) |
-| `~/.config/big-screen-monitor-display/screen-tray.json` | brilho a restaurar após "Desligar" |
-| `~/.config/big-screen-monitor-display/deepcool-tray.json` | dispositivo e cor OpenRGB, aviso de alarme |
+| `~/.config/big-screen-monitor-display/screen-tray.json` | tela escolhida e brilho a restaurar após "Desligar" |
+| `~/.config/big-screen-monitor-display/deepcool-tray.json` | cooler escolhido, dispositivo e cor OpenRGB, aviso de alarme |
 | `~/.local/state/big-screen-monitor-display/*.log` | registro (256 KB, com rotação) |
 
 As entradas de autostart da primeira versão (`deepcool-digital.desktop`,
@@ -146,6 +150,9 @@ apontam para os lançadores daquela versão.
 ./run-local.sh deepcool    # bandeja DeepCool
 QT_QPA_PLATFORM=offscreen python -m pytest tests/test_trays.py
 ```
+
+Os lançadores aceitam `--autostart` (só o ícone), `--show` (abre a janela) e `--help`.
+Uma segunda instância não abre: a que já roda mostra a janela.
 
 Sem PyQt6/PyQt5 o lançador mostra uma janela (GTK) com o pacote certo para a
 distribuição (`bsmd/distro.py`), em vez de falhar em silêncio.

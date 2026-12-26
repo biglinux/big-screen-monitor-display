@@ -19,12 +19,12 @@ from bsmd.displays.deepcool import models
 from bsmd.displays.deepcool.metrics import PRESETS
 from bsmd.i18n import N_, _
 
-from traykit import autostart
-from traykit.base import TrayApp
+from traykit import autostart, states
+from traykit.base import TrayApp, clear_menu, menu_text
 from traykit.icons import heat_colour, swatch_icon, value_icon
-from traykit.qt import (QAction, QActionGroup, QButtonGroup, QColor, QColorDialog, QComboBox,
-                        QHBoxLayout, QLabel, QMenu, QPushButton, QIcon, QWidget, QtWidgets)
-from traykit.window import FlowLayout, PanelWindow, muted_label, section_label
+from traykit.qt import (QAction, QActionGroup, QColor, QColorDialog, QComboBox, QHBoxLayout, QLabel, QPushButton,
+                        QIcon, QWidget, QtWidgets)
+from traykit.window import Chips, PanelWindow, muted_label, section_label
 
 from . import openrgb
 
@@ -34,29 +34,9 @@ LEGACY_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expandus
                            "deepcool-digital", "settings.json")
 ALARM_CHOICES = (60, 65, 70, 75, 80, 85, 90, 95, 100)
 METRICS_FRESH_FOR = 6.0
-STATE_TEXT = {
-    "healthy": ("ok", N_("Connected")),
-    "degraded": ("warning", N_("Unstable connection")),
-    "starting": ("warning", N_("Starting…")),
-    "recovering": ("warning", N_("Reconnecting…")),
-    "retrying": ("warning", N_("Reconnecting…")),
-    "disconnected": ("error", N_("Disconnected")),
-    "failed": ("error", N_("Not responding")),
-}
 COLOUR_NAMES = {"red": N_("Red"), "orange": N_("Orange"), "yellow": N_("Yellow"), "green": N_("Green"),
                 "cyan": N_("Cyan"), "blue": N_("Blue"), "purple": N_("Purple"), "pink": N_("Pink"),
                 "white": N_("White")}
-CHIP_STYLE = """
-QPushButton {
-    border: 1px solid palette(mid);
-    border-radius: 12px;
-    padding: 3px 12px;
-    background: palette(button);
-}
-QPushButton:hover { border-color: palette(highlight); }
-QPushButton:checked { border: 2px solid palette(highlight); background: palette(alternate-base); font-weight: 600; }
-QPushButton:disabled { color: palette(placeholder-text); }
-"""
 
 
 def to_unit(celsius, fahrenheit):
@@ -124,6 +104,16 @@ def cooler_name(entry):
     return (entry.get("settings") or {}).get("name") or device.get("model") or entry.get("name") or "DeepCool"
 
 
+def unit_choices():
+    return [("c", _("Celsius (°C)")), ("f", _("Fahrenheit (°F)"))]
+
+
+def colour_choices():
+    return [*((value, _(COLOUR_NAMES[name]), swatch_icon(value)) for name, value in openrgb.PRESETS),
+            (openrgb.RAINBOW, _("Rainbow"), swatch_icon(rainbow=True)),
+            (openrgb.OFF, _("Off"), swatch_icon(off=True))]
+
+
 class DeepCoolWindow(PanelWindow):
     def __init__(self, owner):
         super().__init__(_("DeepCool Digital"), owner.icon_name, owner)
@@ -165,31 +155,16 @@ class DeepCoolWindow(PanelWindow):
         # What the cooler shows.
         self.mode_title = section_label(_("The cooler shows"))
         body.addWidget(self.mode_title)
-        self.mode_host = QWidget()
-        self.mode_host.setStyleSheet(CHIP_STYLE)
-        self.mode_grid = FlowLayout(self.mode_host)
-        body.addWidget(self.mode_host)
-        self.mode_group = QButtonGroup(self)
-        self.mode_buttons = {}
+        self.modes = Chips(owner.set_mode)
+        body.addWidget(self.modes)
         self.mode_note = muted_label()
         body.addWidget(self.mode_note)
 
         # Unit.
         self.unit_title = section_label(_("Temperature unit"))
         body.addWidget(self.unit_title)
-        self.unit_host = QWidget()
-        self.unit_host.setStyleSheet(CHIP_STYLE)
-        units = FlowLayout(self.unit_host)
-        self.unit_group = QButtonGroup(self)
-        self.unit_buttons = {}
-        for key, name in (("c", _("Celsius (°C)")), ("f", _("Fahrenheit (°F)"))):
-            button = QPushButton(name)
-            button.setCheckable(True)
-            button.clicked.connect(lambda _c=False, k=key: owner.set_unit(k))
-            self.unit_group.addButton(button)
-            self.unit_buttons[key] = button
-            units.addWidget(button)
-        body.addWidget(self.unit_host)
+        self.units = Chips(owner.set_unit)
+        body.addWidget(self.units)
         self.unit_note = muted_label()
         body.addWidget(self.unit_note)
 
@@ -226,26 +201,12 @@ class DeepCoolWindow(PanelWindow):
         rgb.addWidget(self.rgb_device, 1)
         rgb.addWidget(self.rgb_find)
         body.addLayout(rgb)
-        self.rgb_host = QWidget()
-        self.rgb_host.setStyleSheet(CHIP_STYLE)
-        colours = FlowLayout(self.rgb_host)
-        self.rgb_group = QButtonGroup(self)
-        self.rgb_buttons = {}
-        items = [(hex_value, _(COLOUR_NAMES[name]), swatch_icon(hex_value)) for name, hex_value in openrgb.PRESETS]
-        items += [(openrgb.RAINBOW, _("Rainbow"), swatch_icon(rainbow=True)),
-                  (openrgb.OFF, _("Off"), swatch_icon(off=True))]
-        for value, name, icon in items:
-            button = QPushButton(icon, name)
-            button.setCheckable(True)
-            button.clicked.connect(lambda _c=False, v=value: owner.set_colour(v))
-            self.rgb_group.addButton(button)
-            self.rgb_buttons[value] = button
-            colours.addWidget(button)
+        self.colour_choices = colour_choices()
+        self.colours = Chips(owner.set_colour, self.colour_choices)
         custom = QPushButton(_("Other…"))
         custom.clicked.connect(owner.custom_colour)
-        self.rgb_custom = custom
-        colours.addWidget(custom)
-        body.addWidget(self.rgb_host)
+        self.colours.flow.addWidget(custom)
+        body.addWidget(self.colours)
         self.rgb_note = muted_label()
         body.addWidget(self.rgb_note)
         body.addStretch(1)
@@ -256,50 +217,25 @@ class DeepCoolWindow(PanelWindow):
                                                        _("Close and reopen this cooler only"))
         self.service_button = self.add_footer_button(_("Restart Service"), owner.service_action)
         self.add_footer_stretch()
-        self.autostart = self.add_session_option(_("Start with the session"),
-                                                 autostart.is_enabled(owner.app_id), owner.set_autostart)
-
-    def set_modes(self, choices, current, owner):
-        """Radio chips of what a single-field cooler shows (rebuilt only when they change)."""
-        keys = [key for key, _label in choices]
-        if keys != list(self.mode_buttons):
-            for button in self.mode_buttons.values():
-                self.mode_group.removeButton(button)
-                # out of the FlowLayout first: it must never keep an item whose widget
-                # is being destroyed (suspected cause of a rare PyQt5 segfault in CI)
-                self.mode_grid.removeWidget(button)
-                button.deleteLater()
-            self.mode_buttons = {}
-            for key, label in choices:
-                button = QPushButton(label)
-                button.setCheckable(True)
-                button.clicked.connect(lambda _c=False, k=key: owner.set_mode(k))
-                self.mode_group.addButton(button)
-                self.mode_buttons[key] = button
-                self.mode_grid.addWidget(button)
-        self.mode_group.setExclusive(False)
-        for key, button in self.mode_buttons.items():
-            button.setChecked(key == current)
-        self.mode_group.setExclusive(True)
-        self.mode_host.setVisible(bool(choices))
+        self.add_session_option(_("Start with the session"), autostart.is_enabled(owner.app_id), owner.set_autostart)
 
 
 class DeepCoolTray(TrayApp):
     app_id = "big-screen-monitor-deepcool"
     icon_name = "big-screen-monitor-deepcool"
+    purpose = "CPU temperature in the panel and the options of the DeepCool digital coolers."
 
     def __init__(self, app, autostarted=False):
         super().__init__(app, autostarted)
         self.cpu = CpuReader()
         self.temp_c = None
         self.usage = None
-        self.target_id = ""
         self.local = load_local()
+        target = self.local.get("target")
+        self.target_id = target if isinstance(target, str) else ""      # kept while it is unplugged
         self.local.setdefault("notify_alarm", True)
         self._alarm_lit = {}
-        self._menu_signature = None
         self.rgb_devices = []
-        self.menu = QMenu()
 
     # ------------------------------------------------------------ build
     def build(self):
@@ -313,12 +249,6 @@ class DeepCoolTray(TrayApp):
             # The LEDs forget their colour at power off: restore the user's choice, on that device only.
             self.run_async(lambda: openrgb.apply(chosen["colour"], chosen["device"], chosen.get("index")),
                            self._rgb_done)
-
-    def tray_menu(self):
-        return self.menu
-
-    def tray_icon(self):
-        return self._icon()
 
     # ------------------------------------------------------------ model
     def coolers(self):
@@ -356,16 +286,14 @@ class DeepCoolTray(TrayApp):
         return None
 
     def connection(self):
-        """(pill kind, text) of the target cooler."""
-        if self.status.state == "missing":
-            return "off", _("Service not running")
-        if self.status.state == "stale":
-            return "error", _("Service stopped")
-        entry = self.target()
+        """(pill kind, text, what to do about it) of the target cooler."""
+        if not self.status.running:
+            return "off", self.service_text(), ""
+        entry = self.target() or next(filter(control.is_deepcool, self.status.disabled), None)
         if entry is None:
-            return "off", _("No cooler connected")
-        kind, label = STATE_TEXT.get(entry.get("state"), ("warning", entry.get("state", "?")))
-        return kind, _(label)
+            return "off", _("No cooler connected"), ""
+        state = states.classify(entry)
+        return states.PILL[state.colour], _(state.label), _(state.detail) if state.detail else ""
 
     def mode_choices(self, family):
         if not family or family.layout != "single":
@@ -394,9 +322,6 @@ class DeepCoolTray(TrayApp):
 
     def on_status(self, status):
         coolers = self.coolers()
-        ids = [entry.get("id") for entry in coolers]
-        if self.target_id not in ids:
-            self.target_id = ids[0] if ids else ""
         if self.window is not None:
             combo = self.window.target
             wanted = [(entry.get("id"), cooler_name(entry)) for entry in coolers]
@@ -406,7 +331,8 @@ class DeepCoolTray(TrayApp):
                 combo.clear()
                 for value, text in wanted:
                     combo.addItem(text, value)
-                combo.setCurrentIndex(max(0, combo.findData(self.target_id)))
+                shown = self.target()
+                combo.setCurrentIndex(combo.findData(shown.get("id")) if shown else -1)
                 combo.blockSignals(False)
             self.window.target_row.setVisible(len(coolers) > 1)
         self._watch_alarm(coolers)
@@ -416,7 +342,8 @@ class DeepCoolTray(TrayApp):
         self.sync()
 
     def _target_changed(self, index):
-        self.target_id = self.window.target.itemData(index) or ""
+        self.target_id = self.local["target"] = self.window.target.itemData(index) or ""
+        userstate.save(STATE, self.local)
         self.sync()
 
     def _watch_alarm(self, coolers):
@@ -434,27 +361,29 @@ class DeepCoolTray(TrayApp):
                 self.notify(_("CPU temperature alarm"), text, error=True)
 
     # ------------------------------------------------------------ view
-    def _icon(self):
-        fahrenheit = self.fahrenheit()
-        text = f"{to_unit(self.temp_c, fahrenheit):.0f}" if self.temp_c is not None else "--"
-        kind, _text = self.connection()
-        return value_icon(text, heat_colour(self.temp_c, self.alarm_threshold()),
-                          connected=kind not in {"off", "error"})
+    def _measured(self):
+        """CPU temperature and usage as text."""
+        return (temperature_text(self.temp_c, self.fahrenheit()),
+                f"{self.usage:.0f} %" if self.usage is not None else "—")
+
+    def refresh_tray(self):
+        kind, text, _advice = self.connection()
+        entry = self.target()
+        temp, usage = self._measured()
+        lines = [cooler_name(entry) if entry else _("DeepCool Digital"), text,
+                 _("CPU: {temp} · {usage}").format(temp=temp, usage=usage)]
+        if self.temp_c is None:
+            lines.append(_("No CPU temperature sensor found"))
+        number = f"{to_unit(self.temp_c, self.fahrenheit()):.0f}" if self.temp_c is not None else "--"
+        colour = heat_colour(self.temp_c, self.alarm_threshold())
+        connected = kind not in {"off", "error"}
+        self.show_in_tray((number, colour.name(), connected), lambda: value_icon(number, colour, connected), lines)
 
     def refresh_values(self):
         """Numbers that change every poll: icon, tooltip and the 'now' labels."""
-        fahrenheit = self.fahrenheit()
-        temp = temperature_text(self.temp_c, fahrenheit)
-        usage = f"{self.usage:.0f} %" if self.usage is not None else "—"
-        kind, text = self.connection()
+        temp, usage = self._measured()
         entry = self.target()
-        if self.tray is not None:
-            self.tray.setIcon(self._icon())
-            lines = [cooler_name(entry) if entry else _("DeepCool Digital"), text,
-                     _("CPU: {temp} · {usage}").format(temp=temp, usage=usage)]
-            if self.temp_c is None:
-                lines.append(_("No CPU temperature sensor found"))
-            self.tray.setToolTip("\n".join(lines))
+        self.refresh_tray()
         if self.window is not None:
             window = self.window
             window.temp.setText(temp)
@@ -491,13 +420,15 @@ class DeepCoolTray(TrayApp):
         entry = self.target()
         family = self.family(entry)
         values = self.effective(entry)
-        kind, text = self.connection()
+        kind, text, advice = self.connection()
         if self.window is not None:
             window = self.window
             window.set_state(kind, text, cooler_name(entry) if entry else "")
             if self.status.state != "running":
                 window.empty.setText(_("The monitor service is not running, so nothing reaches the cooler. Start "
                                        "it below (administrator authorization)."))
+            elif advice:
+                window.empty.setText(advice)
             elif entry is None:
                 window.empty.setText(_("Connect a DeepCool digital cooler (its USB cable goes to an internal USB "
                                        "header). It appears here a moment after the service finds it."))
@@ -506,8 +437,9 @@ class DeepCoolTray(TrayApp):
             window.empty.setVisible(bool(window.empty.text()))
             enabled = entry is not None
             choices = self.mode_choices(family)
-            window.set_modes(choices, self.current_mode(), self)
-            window.mode_host.setEnabled(enabled)
+            window.modes.offer(choices, self.current_mode())
+            window.modes.setVisible(bool(choices))
+            window.modes.setEnabled(enabled)
             if family and family.layout != "single":
                 window.mode_note.setText(_("This cooler always shows {fields}; its firmware decides the layout.")
                                          .format(fields=", ".join(_(models.METRIC_LABELS[m]) for m in family.fields)))
@@ -522,15 +454,16 @@ class DeepCoolTray(TrayApp):
             window.mode_note.setVisible(bool(window.mode_note.text()))
             window.mode_title.setVisible(bool(choices) or bool(window.mode_note.text()))
             unit_ok = bool(family and family.fahrenheit)
-            window.unit_host.setVisible(unit_ok or family is None)
-            window.unit_host.setEnabled(enabled and unit_ok)
-            for key, button in window.unit_buttons.items():
-                button.setChecked(values.get("dc_temp_unit", "c") == key)
+            window.units.setVisible(unit_ok or family is None)
+            window.units.setEnabled(enabled and unit_ok)
+            window.units.offer(unit_choices(), values.get("dc_temp_unit", "c"))
             window.unit_note.setText(_("This cooler shows Celsius only.") if family and not family.fahrenheit else "")
             window.unit_note.setVisible(bool(window.unit_note.text()))
             software = bool(family and family.software_alarm)
             window.alarm.setEnabled(enabled and software)
             threshold = self.alarm_threshold()
+            if family is None and values.get("dc_alarm", True):         # no cooler to ask: what is saved
+                threshold = int(values.get("dc_alarm_temp", 90))
             window.alarm.setCurrentIndex(max(0, window.alarm.findData(threshold or 0)))
             if family and family.firmware_alarm:
                 window.alarm_note.setText(_("Built into the cooler: {limits}. It stays active and is never changed "
@@ -545,21 +478,23 @@ class DeepCoolTray(TrayApp):
                                           else _("Restart Service"))
             self._sync_rgb()
         self.refresh_values()
-        self._rebuild_menu(entry, family, values, kind, text)
+        self._rebuild_menu(entry, family, values, text, advice)
 
     # ------------------------------------------------------------ menu
-    def _rebuild_menu(self, entry, family, values, kind, text):
+    def _rebuild_menu(self, entry, family, values, text, advice):
         rgb = self.local.get("openrgb") or {}
-        signature = (entry.get("id") if entry else None, kind, text, family.id if family else None,
+        signature = (entry.get("id") if entry else None, text, advice, family.id if family else None,
                      self.current_mode(), values.get("dc_temp_unit"), self.alarm_threshold(),
                      rgb.get("device"), rgb.get("colour"), self.status.state, autostart.is_enabled(self.app_id))
         if signature == self._menu_signature:
             return                       # rebuilding an open menu would close it
         self._menu_signature = signature
         menu = self.menu
-        menu.clear()
-        header = menu.addAction(f"{cooler_name(entry)} · {text}" if entry else text)
+        clear_menu(menu)
+        header = menu.addAction(menu_text(f"{cooler_name(entry)} · {text}" if entry else text))
         header.setEnabled(False)
+        if advice:
+            menu.addAction(advice).setEnabled(False)
         self._menu_values = menu.addAction("")
         self._menu_values.setEnabled(False)
         menu.addSeparator()
@@ -576,7 +511,7 @@ class DeepCoolTray(TrayApp):
         if family and family.fahrenheit:
             sub = menu.addMenu(_("Temperature unit"))
             group = QActionGroup(sub)
-            for key, label in (("c", _("Celsius (°C)")), ("f", _("Fahrenheit (°F)"))):
+            for key, label in unit_choices():
                 action = QAction(label, sub, checkable=True)
                 action.setChecked(values.get("dc_temp_unit", "c") == key)
                 action.triggered.connect(lambda _c=False, k=key: self.set_unit(k))
@@ -595,10 +530,7 @@ class DeepCoolTray(TrayApp):
         if rgb.get("device") and openrgb.available():
             sub = menu.addMenu(_("LED colour"))
             group = QActionGroup(sub)
-            entries = [(v, _(COLOUR_NAMES[n]), swatch_icon(v)) for n, v in openrgb.PRESETS]
-            entries += [(openrgb.RAINBOW, _("Rainbow"), swatch_icon(rainbow=True)),
-                        (openrgb.OFF, _("Off"), swatch_icon(off=True))]
-            for value, label, icon in entries:
+            for value, label, icon in colour_choices():
                 action = QAction(icon, label, sub, checkable=True)
                 action.setChecked(str(rgb.get("colour", "")).upper() == value.upper())
                 action.triggered.connect(lambda _c=False, v=value: self.set_colour(v))
@@ -652,32 +584,10 @@ class DeepCoolTray(TrayApp):
         self.local["notify_alarm"] = bool(enabled)
         userstate.save(STATE, self.local)
 
-    def set_autostart(self, enabled):
-        super().set_autostart(enabled)
-        if self.window is not None:
-            self.window.autostart.blockSignals(True)
-            self.window.autostart.setChecked(autostart.is_enabled(self.app_id))
-            self.window.autostart.blockSignals(False)
-        self._menu_signature = None
-        self.sync()
-
     def reconnect_cooler(self):
         entry = self.target()
         if entry is not None:
             self.reconnect(entry.get("id"))
-
-    def service_action(self):
-        if self.status.state == "running":
-            self.restart_service()
-            return
-
-        def finished(result, error):
-            ok, message = result if error is None else (False, str(error))
-            if not ok:
-                self.notify(_("Could not start the service"), message, error=True)
-            self.poll(force=True)
-
-        self.run_async(lambda: control.service("enable"), finished)
 
     # ------------------------------------------------------------ OpenRGB
     def _fill_rgb_combo(self):
@@ -700,12 +610,10 @@ class DeepCoolTray(TrayApp):
         rgb = self.local.get("openrgb") or {}
         for widget in (window.rgb_device, window.rgb_find):
             widget.setEnabled(present)
-        window.rgb_host.setEnabled(present and bool(rgb.get("device")))
+        window.colours.setEnabled(present and bool(rgb.get("device")))
         colour = str(rgb.get("colour", ""))
-        window.rgb_group.setExclusive(False)
-        for value, button in window.rgb_buttons.items():
-            button.setChecked(colour.upper() == value.upper())
-        window.rgb_group.setExclusive(True)
+        window.colours.offer(window.colour_choices, next(
+            (value for value, *_shown in window.colour_choices if value.upper() == colour.upper()), None))
         if not present:
             from bsmd import distro
             hint = distro.install_hint("openrgb")
@@ -723,10 +631,10 @@ class DeepCoolTray(TrayApp):
 
         def finished(result, error):
             self.window.rgb_find.setEnabled(True)
-            self.rgb_devices = result or []
+            self.rgb_devices, problem = result or ([], str(error))
             self._fill_rgb_combo()
             if not self.rgb_devices:
-                self.notify(_("No OpenRGB device found"),
+                self.notify(_("No OpenRGB device found"), problem or
                             _("Check that OpenRGB sees your motherboard (it may need its i2c/SMBus setup)."),
                             error=True)
 

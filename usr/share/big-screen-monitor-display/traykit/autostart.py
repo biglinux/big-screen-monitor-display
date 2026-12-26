@@ -37,7 +37,13 @@ def exec_line(argv):
 
 
 def is_enabled(app_id):
-    return os.path.exists(path(app_id))
+    """Whether the entry is there and the desktop's own settings did not switch it off."""
+    try:
+        with open(path(app_id), encoding="utf-8", errors="replace") as handle:
+            keys = {line.replace(" ", "").strip().lower() for line in handle}
+    except OSError:
+        return False
+    return not keys & {"hidden=true", "x-gnome-autostart-enabled=false"}
 
 
 def write(app_id, name, argv, extra=""):
