@@ -31,6 +31,7 @@ WPCTL = """#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 echo "wpctl $*" >> calls
 [ -e no-wireplumber ] && exit 2
+[ -e hang ] && exec sleep 8
 [ "$1" = get-volume ] && { cat level 2>/dev/null || echo "Volume: 0.77"; }
 [ "$1" = inspect ] && [ -e name ] && printf '    node.description = "%s"\\n' "$(cat name)"
 exit 0
@@ -124,6 +125,17 @@ def test_wireplumber_alone_names_the_output_in_use(audio, monkeypatch):
     (directory / "name").write_text("Headset")
     (directory / "level").write_text("Volume: 0.55\n")
     assert spin(lambda: system.snapshot()["output"] == "Headset")
+
+
+def test_wpctl_that_hangs_is_ended_and_reported(audio, monkeypatch):
+    directory, start = audio
+    monkeypatch.setattr(volume, "ANSWER_WITHIN", 1)
+    monkeypatch.setattr(volume, "GRACE", 0)
+    monkeypatch.setattr(volume.PulseBackend, "available", staticmethod(lambda: False))
+    monkeypatch.setattr(volume.AlsaBackend, "available", staticmethod(lambda: False))
+    (directory / "hang").touch()
+    system = start()
+    assert spin(lambda: system.snapshot()["error"])
 
 
 def test_no_backend_starts_after_the_end(audio, monkeypatch):

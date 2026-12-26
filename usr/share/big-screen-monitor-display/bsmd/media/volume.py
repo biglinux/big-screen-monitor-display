@@ -30,6 +30,7 @@ POLL = 2
 NAME_EVERY = 15     # readings of wpctl with the same volume between two looks at the output's name
 RETRY = 10          # seconds between the readings of a polled backend that cannot serve
 DEBOUNCE_MS = 60
+ANSWER_WITHIN = 4   # seconds: a command that hangs with the audio server is ended
 RESTART_DELAYS = (1, 2, 5, 10, 30)
 GRACE = 2           # attempts to reach the audio server before another backend serves
 
@@ -117,7 +118,7 @@ def parse_amixer(text):
 # ---------------------------------------------------------------- async process helper
 
 def run(argv, callback, c_locale=False):
-    """Run argv; callback(ok, stdout) on the main loop."""
+    """Run argv; callback(ok, stdout) on the main loop, not ok after ``ANSWER_WITHIN``."""
     try:
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
         if c_locale:
@@ -127,13 +128,22 @@ def run(argv, callback, c_locale=False):
         callback(False, error.message)
         return
 
+    def give_up():
+        nonlocal limit
+        limit = None
+        proc.force_exit()
+        return False
+
     def done(process, result):
+        if limit is not None:
+            GLib.source_remove(limit)
         try:
             _ok, stdout, _stderr = process.communicate_utf8_finish(result)
         except GLib.Error as error:
             callback(False, error.message)
             return
         callback(process.get_successful(), stdout or "")
+    limit = GLib.timeout_add_seconds(ANSWER_WITHIN, give_up)
     proc.communicate_utf8_async(None, None, done)
 
 
