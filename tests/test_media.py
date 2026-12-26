@@ -93,6 +93,7 @@ def test_position_interpolates_only_while_playing():
     assert model.position_now(paused, now=150.0) == 10_000_000
     fast = player(rate=2.0, position=0)
     assert model.position_now(fast, now=101.0) == 2_000_000
+    assert model.position_now(player(rate=0.0, position=5_000_000), now=101.0) == 5_000_000
     assert model.position_now(player(position=None), now=101.0) is None
 
 

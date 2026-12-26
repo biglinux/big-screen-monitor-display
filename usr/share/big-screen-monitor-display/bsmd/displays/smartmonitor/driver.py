@@ -39,7 +39,7 @@ ACK_TIMEOUT = 5.0
 BLOCK_RETRIES = 5
 UPLOAD_ATTEMPTS = 3
 # Live values: the panel takes a report in ~1 ms, so while a song plays (progress,
-# time, spectrum - the media agent sends it 12 times a second) values go out
+# time, spectrum - the media agent sends it 8 times a second) values go out
 # several times a second; otherwise once a second, like the telemetry.
 MEDIA_INTERVAL = {"economy": 1.0, "balanced": 0.25, "auto": 0.2, "fluid": 0.1}
 IDLE_INTERVAL = 1.0

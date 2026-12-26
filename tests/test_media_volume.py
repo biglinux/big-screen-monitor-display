@@ -31,7 +31,8 @@ WPCTL = """#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 echo "wpctl $*" >> calls
 [ -e no-wireplumber ] && exit 2
-[ "$1" = get-volume ] && echo "Volume: 0.77"
+[ "$1" = get-volume ] && { cat level 2>/dev/null || echo "Volume: 0.77"; }
+[ "$1" = inspect ] && [ -e name ] && printf '    node.description = "%s"\\n' "$(cat name)"
 exit 0
 """
 AMIXER = """#!/bin/sh
@@ -108,6 +109,33 @@ def test_audio_server_takes_over_again_when_it_answers(audio, monkeypatch):
     asked = len(calls(directory, "wpctl"))
     spin(lambda: False, 1.3)
     assert len(calls(directory, "wpctl")) == asked                # and wpctl is no longer polled
+
+
+def test_wireplumber_alone_names_the_output_in_use(audio, monkeypatch):
+    directory, start = audio
+    monkeypatch.setattr(volume, "POLL", 1)
+    monkeypatch.setattr(volume.PulseBackend, "available", staticmethod(lambda: False))
+    system = start()
+    assert spin(lambda: len(calls(directory, "wpctl get-volume")) == 3)
+    assert len(calls(directory, "wpctl inspect")) == 1 and system.snapshot()["output"] == ""      # it has no name
+    (directory / "name").write_text("Speakers")
+    (directory / "level").write_text("Volume: 0.40\n")
+    assert spin(lambda: system.snapshot()["output"] == "Speakers")
+    (directory / "name").write_text("Headset")
+    (directory / "level").write_text("Volume: 0.55\n")
+    assert spin(lambda: system.snapshot()["output"] == "Headset")
+
+
+def test_no_backend_starts_after_the_end(audio, monkeypatch):
+    directory, start = audio
+    monkeypatch.setattr(volume, "POLL", 1)
+    monkeypatch.setattr(volume.PulseBackend, "available", staticmethod(lambda: False))
+    (directory / "no-wireplumber").touch()
+    monkeypatch.setattr(volume, "GRACE", 0)
+    system = start()
+    system.stop()                                        # the first reading, which fails, is in course
+    spin(lambda: False, 0.5)
+    assert calls(directory, "wpctl") and calls(directory, "amixer") == []
 
 
 def test_alsa_serves_while_wireplumber_is_not_running(audio, monkeypatch):

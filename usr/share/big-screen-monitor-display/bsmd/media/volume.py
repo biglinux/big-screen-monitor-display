@@ -27,6 +27,7 @@ from gi.repository import Gio, GLib
 log = logging.getLogger("bsmd.media")
 
 POLL = 2
+NAME_EVERY = 15     # readings of wpctl with the same volume between two looks at the output's name
 RETRY = 10          # seconds between the readings of a polled backend that cannot serve
 DEBOUNCE_MS = 60
 RESTART_DELAYS = (1, 2, 5, 10, 30)
@@ -367,6 +368,8 @@ class WpctlBackend(PolledBackend):
     name = "wpctl"
     TARGET = "@DEFAULT_AUDIO_SINK@"
     failures = 0
+    level = None            # what the last reading printed: another output rarely has the same
+    same = 0                # readings since then
 
     @staticmethod
     def available():
@@ -376,6 +379,7 @@ class WpctlBackend(PolledBackend):
         def got(ok, stdout):
             if not ok:
                 self.failures += 1
+                self.level = None
                 self._fail("wpctl cannot read the default output", unusable=self.failures > GRACE)
                 return
             self.failures = 0
@@ -384,7 +388,9 @@ class WpctlBackend(PolledBackend):
             except ValueError as error:
                 self._fail(str(error))
                 return
-            if not self.state.get("output"):
+            self.same = self.same + 1 if stdout == self.level else 0
+            self.level = stdout
+            if self.same % NAME_EVERY == 0:
                 run(["wpctl", "inspect", self.TARGET],
                     lambda ok2, text: ok2 and self._publish({"output": parse_wpctl_description(text)}))
             self._publish(state)
@@ -452,6 +458,8 @@ class SystemVolume:
             backend.start()
 
     def _changed(self):
+        if not self.started:
+            return                    # stopped: a reading that was in course ends here
         working = next((index for index, backend in enumerate(self.started) if not backend.failed), None)
         if working is None and self.candidates:
             log.info("volume backend %s unusable (%s); trying the next one", self.backend.name,
@@ -465,7 +473,8 @@ class SystemVolume:
         self.on_change()
 
     def stop(self):
-        for backend in self.started:
+        started, self.started, self.candidates = self.started, [], []
+        for backend in started:
             backend.stop()
 
     def set_wanted(self, sink):

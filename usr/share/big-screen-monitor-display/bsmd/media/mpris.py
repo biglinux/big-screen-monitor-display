@@ -5,7 +5,8 @@ Discovery
     (new unique name) or quit. Support is decided by the presence of an
     ``org.mpris.MediaPlayer2.*`` name, never by the application name.
 State
-    GetAll on both interfaces when a player appears; afterwards only
+    GetAll on both interfaces when a player appears, again while it does not
+    answer (``ATTEMPTS``, or its first signal); afterwards only
     PropertiesChanged and Seeked. ``Position`` is not signalled by MPRIS, so it
     is read on play/pause, track change, seek, and every ``RESYNC`` seconds
     for players that are playing; the themes interpolate in between.
@@ -36,6 +37,7 @@ PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
 PROPS_IFACE = "org.freedesktop.DBus.Properties"
 CALL_TIMEOUT_MS = 2500
 RESYNC = 5.0
+ATTEMPTS = 12         # RESYNC apart: a player still starting may take a minute to answer
 SKIP = ("org.mpris.MediaPlayer2.playerctld",)
 COMMANDS = {"play_pause": ("PlayPause", ("play", "pause")), "play": ("Play", ("play",)),
             "pause": ("Pause", ("pause",)), "next": ("Next", ("next",)), "previous": ("Previous", ("previous",)),
@@ -104,6 +106,7 @@ class Player:
         self.last_active = clock()
         self.playing_since = None
         self.errors = 0
+        self.unanswered = {ROOT_IFACE: 0, PLAYER_IFACE: 0}      # interfaces still to be read -> times asked
         self.ready = False
 
     def update(self, props):
@@ -205,6 +208,7 @@ class MprisWatcher:
         self.owners = collections.defaultdict(set)      # unique name -> its well-known names
         self._subscriptions = []
         self._resync_source = None
+        self._stopped = False
 
     # ------------------------------------------------------------ lifecycle
     def start(self):
@@ -222,6 +226,10 @@ class MprisWatcher:
         self._resync_source = GLib.timeout_add_seconds(int(RESYNC), self._resync)
 
     def stop(self):
+        """Also ends what waits for an answer: nothing is reported after this."""
+        self._stopped = True
+        self.players.clear()
+        self.owners.clear()
         for subscription in self._subscriptions:
             self.conn.signal_unsubscribe(subscription)
         self._subscriptions = []
@@ -261,6 +269,8 @@ class MprisWatcher:
             self._add(name, new)
 
     def _add(self, name, owner):
+        if self._stopped:
+            return
         known = self.players.get(name)
         if known is not None:
             if known.owner == owner:
@@ -269,10 +279,18 @@ class MprisWatcher:
         player = Player(name, owner, self.clock)
         self.players[name] = player
         self.owners[owner].add(name)
-        for iface in (ROOT_IFACE, PLAYER_IFACE):
-            self.conn.call(name, PATH, PROPS_IFACE, "GetAll", GLib.Variant("(s)", (iface,)),
-                           GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None,
-                           self._on_getall, (name, owner, iface))
+        self._ask_unanswered(player)
+
+    def _ask_unanswered(self, player):
+        for iface, asked in list(player.unanswered.items()):
+            if asked < ATTEMPTS:
+                player.unanswered[iface] += 1
+                self._get_all(player, iface)
+
+    def _get_all(self, player, iface):
+        self.conn.call(player.bus, PATH, PROPS_IFACE, "GetAll", GLib.Variant("(s)", (iface,)),
+                       GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None,
+                       self._on_getall, (player.bus, player.owner, iface))
 
     def _on_getall(self, conn, result, data):
         name, owner, iface = data
@@ -285,6 +303,7 @@ class MprisWatcher:
             player.errors += 1
             self.on_error(f"{name}: {error.message}")
             return
+        player.unanswered.pop(iface, None)
         areas = player.update(props)
         if iface == PLAYER_IFACE:
             player.ready = True
@@ -316,11 +335,9 @@ class MprisWatcher:
             return
         for name, player in players:
             areas = player.update(changed)
-            if invalidated:
+            if invalidated or iface in player.unanswered:
                 # Some players (Chromium) invalidate instead of sending values: fetch them again.
-                self.conn.call(name, PATH, PROPS_IFACE, "GetAll", GLib.Variant("(s)", (iface,)),
-                               GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None,
-                               self._on_getall, (name, player.owner, iface))
+                self._get_all(player, iface)
             if areas & {"status", "track"}:
                 self.refresh_position(name)
             if areas:
@@ -360,6 +377,7 @@ class MprisWatcher:
 
     def _resync(self):
         for name, player in list(self.players.items()):
+            self._ask_unanswered(player)
             if player.status == "Playing":
                 self.refresh_position(name)
         return True

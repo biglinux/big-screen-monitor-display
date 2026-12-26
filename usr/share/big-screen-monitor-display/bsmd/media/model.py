@@ -182,7 +182,7 @@ def position_now(player, now=None):
     if player.get("status") == "Playing":
         now = time.monotonic() if now is None else now
         elapsed = max(0.0, now - (player.get("position_mono") or now))
-        position += int(elapsed * (player.get("rate") or 1.0) * 1e6)
+        position += int(elapsed * player.get("rate", 1.0) * 1e6)
     length = player.get("length_us")
     if length:
         position = min(position, length)
@@ -190,7 +190,7 @@ def position_now(player, now=None):
 
 
 def fmt_time(us, force_hours=False):
-    """"3:56", "1:02:03"; "--:--" when unknown."""
+    """"03:56", "1:02:03"; "--:--" when unknown."""
     if us is None:
         return "--:--"
     seconds = int(us // 1_000_000)

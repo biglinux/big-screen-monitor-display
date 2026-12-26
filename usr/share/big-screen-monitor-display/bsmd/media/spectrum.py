@@ -3,7 +3,7 @@
 MPRIS carries no audio, so a real spectrum needs the sound itself: the agent
 records the *monitor* of the default output (what the speakers play, mixed)
 with ``parec`` at 16 kHz mono, 16-bit, and computes a log-spaced band FFT
-with NumPy, ~12 times per second. The stream is named "Big Screen Monitor
+with NumPy, ~8 times per second. The stream is named "Big Screen Monitor
 visualizer" so it is visible in the desktop's sound settings. Capture runs
 only while the visualizer is set to the real spectrum *and* something plays;
 samples never leave the process — only band levels (0..1) are sent.
@@ -24,7 +24,7 @@ CHUNK = 1024              # 64 ms
 BANDS = 24
 LOW_HZ, HIGH_HZ = 50.0, 7500.0
 FLOOR_DB, CEIL_DB = -72.0, -12.0
-SEND_EVERY = 1 / 12
+SEND_EVERY = 1 / 12       # s, at least: every second chunk
 RETRY_DELAYS = (5, 10, 30, 60)      # s after a capture that ended by itself
 
 
