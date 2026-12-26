@@ -38,12 +38,16 @@ def _gpu(stats):
     return gpus[index] if 0 <= index < len(gpus) else gpus[0]
 
 
-def chosen_card(settings):
-    """Index of the video card Kojiro's layout names (the panel lies down, so the landscape
-    one); None where it is chosen automatically."""
+def _chosen(settings, option, kinds):
+    """What Kojiro's widgets of ``kinds`` name as their ``option``. The panel lies down: the landscape layout."""
     layouts = (settings.get("kojiro") or {}).get("layouts") if settings.get("theme") == "kojiro" else None
-    return next((widget["index"] for widget in (layouts or {}).get("landscape") or []
-                 if widget.get("type") in ("gpu", "vram", "encdec") and widget.get("index", -1) >= 0), None)
+    return [widget["opts"][option] for widget in (layouts or {}).get("landscape") or []
+            if widget.get("type") in kinds and widget.get("visible", True) and option in widget.get("opts", {})]
+
+
+def chosen_card(settings):
+    """Index of the video card Kojiro's layout names; None where it is chosen automatically."""
+    return next((index for index in _chosen(settings, "index", ("gpu", "vram", "encdec")) if index >= 0), None)
 
 
 def _fahrenheit(celsius):

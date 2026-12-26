@@ -24,6 +24,7 @@ from bsmd.displays.base import DISCONNECTED, TELEMETRY, DisplayError
 from bsmd.displays.smartmonitor import driver as sm_driver
 from bsmd.displays.smartmonitor import fields, imgdat, layout, protocol, settled
 from bsmd.kojiro import data as kojiro_data
+from bsmd.kojiro import model as kojiro_model
 
 # ---------------------------------------------------------------- protocol
 
@@ -1017,7 +1018,9 @@ def test_a_measured_card_is_drawn_the_same_asleep(stats):
 
 def test_the_card_kojiro_names_is_the_one_of_the_layout_drawn():
     def widgets(index):
-        return [{"type": "clock"}, {"type": "gpu", "index": index}]
+        gpu = kojiro_model.new_widget("gpu", "gpu-1")
+        gpu["opts"]["index"] = index
+        return [kojiro_model.new_widget("clock", "clock-1"), gpu]
     values = {"theme": "kojiro", "kojiro": {"layouts": {"landscape": widgets(1), "portrait": widgets(0)}}}
     assert fields.chosen_card(values) == 1
     values["kojiro"]["layouts"]["landscape"] = widgets(-1)
