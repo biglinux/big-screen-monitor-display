@@ -224,7 +224,9 @@ def test_service_stopped_states(tmp_path):
 
 @needs_gui
 def test_diagnostic_tools_run_once_and_tell_the_result(tmp_path):
-    checks = drive(tmp_path, "tools", [simulated("simulated", (480, 320))])
+    checks = drive(tmp_path, "tools", [simulated("simulated", (480, 320))],
+                   {"device": {"model": "R&D <1>", "width": 480, "height": 320}})
+    assert "Working normally (R&D <1> 480x320)" in checks["device"]
     assert (checks["held"], checks["asked"], checks["free_again"]) == (True, 1, True)
     assert checks["saved"] == "report"
     assert checks["saved_told"] == [f"Report saved to {tmp_path}/config/R&D <1>.txt"]

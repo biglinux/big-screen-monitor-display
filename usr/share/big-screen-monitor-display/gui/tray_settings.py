@@ -62,7 +62,7 @@ class TrayGroup:
             title=_("System tray"),
             description=_("Quick controls from an icon in the panel. A tray that is on also starts with the "
                           "session."))
-        self.note = Adw.ActionRow()
+        self.note = Adw.ActionRow(use_markup=False)
         self.note.add_css_class("property")
         icon = Gtk.Image.new_from_icon_name("dialog-information-symbolic")
         self.note.add_prefix(icon)

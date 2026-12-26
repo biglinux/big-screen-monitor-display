@@ -397,6 +397,7 @@ def run_tools(window):
     pump(1.0)
     window.show_section("diagnostics")
     pump(0.5)
+    check("device", [w.get_label() for w in widgets(window.diag_rows["device"]) if isinstance(w, Gtk.Label)])
     recover = row(window, "Recover the display now")
     for _click in range(3):
         if recover.get_sensitive():

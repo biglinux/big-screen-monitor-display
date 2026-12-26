@@ -902,8 +902,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         for key, title in (("service", _("Service")), ("device", _("Display")),
                            ("last", _("Last confirmed transfer")), ("recoveries", _("Automatic recoveries")),
                            ("pipeline", _("Pipeline"))):
-            row = Adw.ActionRow(title=title, subtitle="—")
-            row.add_css_class("property")
+            row = ui.info_row(title)
             self.diag_rows[key] = row
             state.add(row)
 
