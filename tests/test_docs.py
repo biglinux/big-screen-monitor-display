@@ -122,6 +122,15 @@ def test_readme_quotes_the_real_unit():
     assert not [line for line in quoted if line not in unit]
 
 
+def test_foston_pages_quote_the_credit_window():
+    from bsmd.displays.foston import driver
+    windows_ce, bigfoston = driver.FostonDisplay.WINDOW >> 10, driver.FostonLinuxDisplay.WINDOW >> 10
+    flow = " ".join(read("docs", "foston-fs707dc", "06-protocolo-fsp.md").split())
+    assert f"no máximo {windows_ce} KiB sem crédito no Windows CE e {bigfoston} KiB no BigFoston OS" in flow
+    design = read("docs", "foston-fs707dc", "04-alternativas-e-arquitetura.md")
+    assert f"janela de créditos {windows_ce} KiB" in design and f"mais de {windows_ce} KiB sem confirmação" in design
+
+
 def test_foston_udev_rule_is_in_the_tree():
     import re
     page = read("docs", "foston-fs707dc", "09-instalacao-configuracao.md")
