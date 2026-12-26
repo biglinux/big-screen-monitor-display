@@ -709,7 +709,7 @@ class ScreenTray(TrayApp):
         relevant = {k: v for k, v in dict(self.effective(), **overrides).items()
                     if k in ("language", "orientation") or any(fnmatch.fnmatch(k, p) for p in theme.preferences)}
         blob = json.dumps([__version__, theme_id, size, relevant], sort_keys=True, default=str)
-        return hashlib.sha1(blob.encode()).hexdigest()[:16]
+        return hashlib.sha1(blob.encode(), usedforsecurity=False).hexdigest()[:16]
 
     def _show_thumbnail(self, theme_id, key):
         """Whether the card shows the picture ``key``, now or already."""

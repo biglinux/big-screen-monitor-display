@@ -314,6 +314,12 @@ class Skin:
         P.glyph(draw, kind, P.inset(box, P.width(box) * 0.18), color)
 
     # ------------------------------------------------------------ volume
+    @staticmethod
+    def percent_width(d, text, size, room, meter):
+        """Width of the volume number beside the meter; 0 when ``meter`` pixels of ``room`` would not be left."""
+        width = P.text_width(text, size, mono=True) + 6
+        return width if d.show_vol_percent and room - width >= meter else 0
+
     def volume(self, img, box, d):
         x0, y0, x1, y1 = box
         draw = ImageDraw.Draw(img)
@@ -321,14 +327,15 @@ class Skin:
         icon = (x0, y0 + h * 0.2, x0 + h * 0.6, y1 - h * 0.2)
         muted = d.vol_muted
         P.glyph(draw, "mute" if muted else "speaker", icon, self.pal["btn_glyph"] if not muted else (220, 60, 60))
-        label_w = P.text_width("100%", max(8, h * 0.5), mono=True) + 6 if d.show_vol_percent else 0
-        bar = (x0 + h * 0.85, y0 + h * 0.36, x1 - label_w, y1 - h * 0.36)
+        left = x0 + h * 0.85
+        label_w = self.percent_width(d, "100%", max(8, h * 0.5), x1 - left, 16)
+        bar = (left, y0 + h * 0.36, x1 - label_w, y1 - h * 0.36)
         draw.rounded_rectangle(bar, radius=2, fill=self.pal["track"])
         if d.vol_percent is not None:
             frac = min(1.0, d.vol_percent / d.vol_scale)
             draw.rounded_rectangle((bar[0], bar[1], bar[0] + max(2, (bar[2] - bar[0]) * frac), bar[3]), radius=2,
                                    fill=self.pal["btn_off"] if muted else self.c("fill", d))
-        if d.show_vol_percent:
+        if label_w:
             P.put_text(img, (x1, (y0 + y1) / 2), d.vol_text, max(8, h * 0.5), self.pal["time_fg"], mono=True,
                        anchor="rm")
 
@@ -820,8 +827,8 @@ class Bigative(Skin):
         draw = ImageDraw.Draw(img)
         P.put_text(img, (x0, (y0 + y1) / 2), "VOL", max(7, h * 0.36), (200, 206, 216), bold=True)
         lx = x0 + P.text_width("VOL", max(7, h * 0.36), True) + 4
-        pw = P.text_width("150%", max(7, h * 0.4), mono=True) + 6 if d.show_vol_percent else 0
         n = 16
+        pw = self.percent_width(d, "150%", max(7, h * 0.4), x1 - lx, n * 2)
         sw = (x1 - pw - lx) / n
         frac = 0 if (d.vol_percent is None or d.vol_muted) else min(1.0, d.vol_percent / d.vol_scale)
         for i in range(n):
@@ -831,7 +838,7 @@ class Bigative(Skin):
             bh = (y1 - y0) * (0.3 + 0.5 * t)
             draw.rectangle((lx + i * sw + 1, y1 - h * 0.12 - bh, lx + (i + 1) * sw - 1, y1 - h * 0.12),
                            fill=color if lit else P.shade(color, 0.25))
-        if d.show_vol_percent:
+        if pw:
             P.put_text(img, (x1, (y0 + y1) / 2), "MUTE" if d.vol_muted else d.vol_text, max(7, h * 0.4),
                        (255, 90, 70) if d.vol_muted else (200, 230, 255), mono=True, anchor="rm")
 
@@ -1206,8 +1213,8 @@ class BigXMMS2(Skin):
         label = "mute" if d.vol_muted else d.vol_label.lower()
         x = x0 + P.put_text(img, (x0, (y0 + y1) / 2), f"{label:<4}", size, (240, 90, 80) if d.vol_muted else
                             self.pal["lcd_dim2"], mono=True) + 4
-        pw = P.text_width(" 150%", size, mono=True) if d.show_vol_percent else 0
         n = 14
+        pw = self.percent_width(d, "150%", size, x1 - x, n * 2)
         sw = (x1 - pw - x) / n
         frac = 0 if (d.vol_percent is None or d.vol_muted) else min(1.0, d.vol_percent / d.vol_scale)
         draw = ImageDraw.Draw(img)
@@ -1215,7 +1222,7 @@ class BigXMMS2(Skin):
             lit = i / n < frac
             draw.rectangle((x + i * sw + 1, y0 + h * 0.3, x + (i + 1) * sw - 1, y1 - h * 0.3),
                            fill=self.c("fill", d) if lit else self.pal["track"])
-        if d.show_vol_percent:
+        if pw:
             P.put_text(img, (x1, (y0 + y1) / 2), d.vol_text, size, self.pal["lcd_fg"], mono=True, anchor="rm")
 
     def vis(self, img, box, d):

@@ -2,7 +2,8 @@
 
 Each check is a dict: ``id``, ``title``, ``ok``, ``severity`` (info, warning,
 error), ``detail`` and an optional ``fix`` naming a helper action
-(``restart``, ``recover``, ``enable``, ``migrate``).
+(``restart``, ``recover``, ``enable``, ``migrate``, or ``reconnect`` with the id of
+its ``display``).
 """
 
 import grp

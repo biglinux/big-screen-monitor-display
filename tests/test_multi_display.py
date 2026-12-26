@@ -110,6 +110,24 @@ def test_spool_waits_for_whole_commands_and_survives_a_failing_one(tmp_path, mon
     assert app.incidents.recent(1)[0]["kind"] == "command_error"
 
 
+def test_spool_drops_what_is_no_command(tmp_path, monkeypatch):
+    app = runtime.Runtime(settings.SettingsStore(str(tmp_path / "settings.json")), simulate=[],
+                          status_file=str(tmp_path / "status.json"), state_directory=str(tmp_path / "state"))
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    command = '{"action": "reconnect"}'
+    (spool / "a.txt").write_text(command)
+    (spool / "b.json").write_text(command + " " * 4096)
+    (spool / "c.json").write_text(f"[{command}]")
+    for index in range(runtime.MAX_SPOOL_FILES):
+        (spool / f"d{index}.json").write_text(command)
+    seen = []
+    monkeypatch.setattr(app, "request", lambda *args, **_kwargs: seen.append(args))
+    app._read_spool()
+    assert len(seen) == runtime.MAX_SPOOL_FILES - 3
+    assert len(list(spool.iterdir())) == 3 and not app.incidents.recent(1)
+
+
 def test_spool_pattern_is_shown_then_theme_restored(make):
     panel = SimulatedDisplay((320, 240))
     start, _config = make
@@ -187,6 +205,21 @@ def test_hotplug_adds_and_removes_sessions(make, fake_panels):
     assert wait_for(lambda: "usb-3-2" not in app.sessions, timeout=6)
     assert "display_removed" in kinds(app)
     assert app.sessions["usb-5-1.4.4"].link.state == health.HEALTHY
+
+
+def test_a_failing_scan_does_not_end_the_supervisor(make, fake_panels):
+    bus = FakeBus(AX206_DEV)
+    errors = [RuntimeError("boom")]
+
+    def scan():
+        if errors:
+            raise errors.pop()
+        return bus()
+
+    start, _config = make
+    app, _ = start(scan=scan)
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions)
+    assert not errors and "discovery_error" in kinds(app)
 
 
 def test_removed_display_with_a_stuck_thread_still_counts(make, fake_panels):
@@ -308,10 +341,11 @@ def test_disabled_display_is_not_driven(make, fake_panels):
     app, _ = start({"displays": {"usb-3-2": {"enabled": False}}}, scan=bus)
     assert wait_for(lambda: "usb-5-1.4.4" in fake_panels and fake_panels["usb-5-1.4.4"].frames >= 1)
     assert "usb-3-2" not in app.sessions
-    assert [(entry["id"], entry["source"]["profile"]) for entry in app.status()["disabled"]] == [("usb-3-2", "weact_b")]
+    assert wait_for(lambda: [(entry["id"], entry["source"]["profile"]) for entry in app.status()["disabled"]]
+                    == [("usb-3-2", "weact_b")])
     settings.save({"displays": {"usb-3-2": {"enabled": True}}}, str(config))
     assert wait_for(lambda: "usb-3-2" in app.sessions)
-    assert app.status()["disabled"] == []
+    assert wait_for(lambda: app.status()["disabled"] == [])
     settings.save({"displays": {"usb-3-2": {"enabled": False}}}, str(config))
     assert wait_for(lambda: "usb-3-2" not in app.sessions)
 

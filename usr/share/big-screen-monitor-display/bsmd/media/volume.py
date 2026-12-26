@@ -27,8 +27,10 @@ from gi.repository import Gio, GLib
 log = logging.getLogger("bsmd.media")
 
 POLL = 2
+NAME_EVERY = 15     # readings of wpctl with the same volume between two looks at the output's name
 RETRY = 10          # seconds between the readings of a polled backend that cannot serve
 DEBOUNCE_MS = 60
+ANSWER_WITHIN = 4   # seconds: a polled reading that hangs with the audio server is ended, the next one is due
 RESTART_DELAYS = (1, 2, 5, 10, 30)
 GRACE = 2           # attempts to reach the audio server before another backend serves
 
@@ -115,8 +117,8 @@ def parse_amixer(text):
 
 # ---------------------------------------------------------------- async process helper
 
-def run(argv, callback, c_locale=False):
-    """Run argv; callback(ok, stdout) on the main loop."""
+def run(argv, callback, c_locale=False, within=None):
+    """Run argv; callback(ok, stdout) on the main loop, not ok after ``within`` seconds."""
     try:
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
         if c_locale:
@@ -126,13 +128,22 @@ def run(argv, callback, c_locale=False):
         callback(False, error.message)
         return
 
+    def give_up():
+        nonlocal limit
+        limit = None
+        proc.force_exit()
+        return False
+
     def done(process, result):
+        if limit is not None:
+            GLib.source_remove(limit)
         try:
             _ok, stdout, _stderr = process.communicate_utf8_finish(result)
         except GLib.Error as error:
             callback(False, error.message)
             return
         callback(process.get_successful(), stdout or "")
+    limit = GLib.timeout_add_seconds(within, give_up) if within else None
     proc.communicate_utf8_async(None, None, done)
 
 
@@ -367,6 +378,8 @@ class WpctlBackend(PolledBackend):
     name = "wpctl"
     TARGET = "@DEFAULT_AUDIO_SINK@"
     failures = 0
+    level = None            # what the last reading printed: another output rarely has the same
+    same = 0                # readings since then
 
     @staticmethod
     def available():
@@ -376,6 +389,7 @@ class WpctlBackend(PolledBackend):
         def got(ok, stdout):
             if not ok:
                 self.failures += 1
+                self.level = None
                 self._fail("wpctl cannot read the default output", unusable=self.failures > GRACE)
                 return
             self.failures = 0
@@ -384,11 +398,14 @@ class WpctlBackend(PolledBackend):
             except ValueError as error:
                 self._fail(str(error))
                 return
-            if not self.state.get("output"):
+            self.same = self.same + 1 if stdout == self.level else 0
+            self.level = stdout
+            if self.same % NAME_EVERY == 0:
                 run(["wpctl", "inspect", self.TARGET],
-                    lambda ok2, text: ok2 and self._publish({"output": parse_wpctl_description(text)}))
+                    lambda ok2, text: ok2 and self._publish({"output": parse_wpctl_description(text)}),
+                    within=ANSWER_WITHIN)
             self._publish(state)
-        run(["wpctl", "get-volume", self.TARGET], got)
+        run(["wpctl", "get-volume", self.TARGET], got, within=ANSWER_WITHIN)
 
     def set_percent(self, percent, reply=None):
         run(["wpctl", "set-volume", "-l", "2.0", self.TARGET, f"{percent / 100:.2f}"],
@@ -415,7 +432,7 @@ class AlsaBackend(PolledBackend):
                 self._publish(dict(parse_amixer(stdout), output="ALSA Master"))
             except ValueError as error:
                 self._fail(str(error))
-        run(["amixer", "-M", "get", "Master"], got)
+        run(["amixer", "-M", "get", "Master"], got, within=ANSWER_WITHIN)
 
     def set_percent(self, percent, reply=None):
         run(["amixer", "-M", "-q", "set", "Master", ",".join(self._levels(min(100, percent)))],
@@ -465,7 +482,8 @@ class SystemVolume:
         self.on_change()
 
     def stop(self):
-        for backend in self.started:
+        started, self.started, self.candidates = self.started, [], []
+        for backend in started:
             backend.stop()
 
     def set_wanted(self, sink):

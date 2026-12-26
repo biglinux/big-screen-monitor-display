@@ -60,7 +60,7 @@ mostrar; o padrão é a de mais VRAM, a dedicada).
 ## Protocolo
 Uma linha por segundo, em cp1252 (Palm Latin), no máximo 255 bytes:
 
-```
+```text
 M|cpu%|cpuT|MHz|gpu%|gpuT|ram%|ramUsadaG|ramTotalG|disco%|rxMbps|txMbps|host|mídia\n
 ```
 

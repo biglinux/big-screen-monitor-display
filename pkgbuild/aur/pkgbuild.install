@@ -9,6 +9,11 @@ _refresh_system() {
 	for _vendor in 1908 1cbe 1a86 454d 3633 0483; do
 		udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=${_vendor} 2>/dev/null || true
 	done
+	# These vendors also make mice, keyboards and phones: the panels alone.
+	for _device in 045e:00ce 0525:a4a7 18d1:2d00 18d1:2d01; do
+		udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=${_device%:*} \
+			--attr-match=idProduct=${_device#*:} 2>/dev/null || true
+	done
 	udevadm trigger --action=add --subsystem-match=tty 2>/dev/null || true
 	# change (not add): re-applies the DeepCool hidraw rule without replaying add events of other HID devices
 	udevadm trigger --action=change --subsystem-match=hidraw 2>/dev/null || true

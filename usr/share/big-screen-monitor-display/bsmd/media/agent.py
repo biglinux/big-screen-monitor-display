@@ -116,6 +116,7 @@ class MediaCore:
         self.loader = artwork.ArtLoader(self._on_art)
         self.spectrum = None          # created on first use: NumPy is only loaded for the real spectrum
         self._heartbeat = None
+        self._stopped = False         # answers and covers still on their way change nothing any more
         self._closed_handler = connection.connect("closed", self._on_closed)
 
     # ------------------------------------------------------------ lifecycle
@@ -125,6 +126,7 @@ class MediaCore:
         self.schedule_publish()
 
     def stop(self):
+        self._stopped = True
         self.watcher.stop()
         self.volume.stop()
         if self.spectrum is not None:
@@ -258,7 +260,7 @@ class MediaCore:
                 "sent_mono": self.clock()}
 
     def schedule_publish(self):
-        if self._publish_source is None:
+        if self._publish_source is None and not self._stopped:
             self._publish_source = GLib.timeout_add(PUBLISH_DEBOUNCE_MS, self._debounced)
 
     def _debounced(self):
@@ -370,8 +372,7 @@ class Agent:
     name, watches MPRIS and feeds the service. *Dormant* otherwise: no D-Bus
     name, no MPRIS, no socket, only a cheap settings check every few seconds,
     so the display gets the music again as soon as the theme is applied, from
-    the window or any other way (the agent used to exit here, and nothing
-    brought it back until the next login)."""
+    the window or any other way: nothing would start it again before the next login."""
 
     def __init__(self, keep=False):
         self.keep = keep

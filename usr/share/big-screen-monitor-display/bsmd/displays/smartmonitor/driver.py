@@ -39,12 +39,12 @@ ACK_TIMEOUT = 5.0
 BLOCK_RETRIES = 5
 UPLOAD_ATTEMPTS = 3
 # Live values: the panel takes a report in ~1 ms, so while a song plays (progress,
-# time, spectrum - the media agent sends it 12 times a second) values go out
+# time, spectrum - the media agent sends it 8 times a second) values go out
 # several times a second; otherwise once a second, like the telemetry.
 MEDIA_INTERVAL = {"economy": 1.0, "balanced": 0.25, "auto": 0.2, "fluid": 0.1}
 IDLE_INTERVAL = 1.0
 CLOCK_EVERY = 1.0             # the clock / backlight report
-DATA_WAIT = 15.0              # the first picture waits this long for data being sampled
+DATA_WAIT = 15.0              # a picture waits this long for data being sampled: the computer may have none
 PRECAPTURE_IDLE = 45.0        # quiet this long after a switch: the other themes are adapted ahead of the next
 FLASH_SETTLE = 4.0            # a new picture waits until the settings stop changing (editing a theme)
 STUCK_REPROBE = 60.0          # a stuck panel on the same USB address is tried again this often
@@ -187,6 +187,7 @@ class SmartMonitorHid(TelemetryDriver):
         # one keeps its live values; only the flash itself pauses the panel.
         self.background_capture = True
         self._job = None
+        self._lacking = (None, 0.0)          # (theme whose data is being sampled, since)
         self._wanted = (None, -1e9, False)   # (picture key asked for, since, while editing): FLASH_SETTLE
         self.precapture = True         # adapt the other themes ahead of a switch (see PRECAPTURE_IDLE)
         self._pre = None               # the thread doing it
@@ -282,7 +283,9 @@ class SmartMonitorHid(TelemetryDriver):
 
     def _adapt(self, frame):
         """The compiled picture for a frame (a theme capture can take a few seconds)."""
-        picture = self.picture
+        picture, theme = self.picture, frame.settings.get("theme")
+        if self._lacking[0] not in (None, theme):
+            self._lacking = (None, 0.0)          # left before its data came: the next visit waits again
         if picture is not None and picture.source_key == frame.key:
             return picture
         following = bool(((frame.spec.get("media") or {}).get("track")))
@@ -321,11 +324,15 @@ class SmartMonitorHid(TelemetryDriver):
             picture.source_spec = job["spec"]
             self.picture = picture
             return picture
-        if _lacks_data(frame.settings, frame.stats):
-            return current                               # its data is being sampled: in a moment
+        now, theme = time.monotonic(), frame.settings.get("theme")
+        if not _lacks_data(frame.settings, frame.stats):
+            self._lacking = (None, 0.0)
+        elif self._lacking[0] is None:
+            self._lacking = (theme, now)
+        if self._lacking[0] is not None and now - self._lacking[1] < DATA_WAIT:
+            return current
         # Every new picture restarts the panel (its firmware reloads the theme): while the
         # settings keep changing (a theme being edited) the current one stays, live.
-        now = time.monotonic()
         if self._wanted[0] != frame.key:
             # A change right after another one is a theme being edited: wait for quiet.
             # A single change (another theme picked) starts at once.

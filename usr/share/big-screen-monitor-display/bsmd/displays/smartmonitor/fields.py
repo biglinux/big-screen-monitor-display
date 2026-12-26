@@ -77,7 +77,7 @@ def _elapsed(stats, t):
         return 0.0
     seconds = position / 1e6
     if media.get("status") == "Playing" and media.get("position_mono") is not None:
-        seconds += max(0.0, time.monotonic() - media["position_mono"]) * (media.get("rate") or 1.0)
+        seconds += max(0.0, time.monotonic() - media["position_mono"]) * media.get("rate", 1.0)
     length = media.get("length_us")
     return min(seconds, length / 1e6) if length else seconds
 

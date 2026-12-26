@@ -336,6 +336,15 @@ def test_wrong_secrets_are_refused_and_rate_limited(hub):
     assert made.counters["auth_failed"] == 6 and made.failures["192.168.0.1"][0] == FAILURES_BEFORE_BAN
 
 
+def test_app_without_a_channel_proof_needs_its_token(hub):
+    made = hub(lan=True)
+    client = Client(made.port, legacy=True)
+    assert client.login(*open_ticket(made))
+    client.close()
+    bad = Client(made.port, legacy=True, device_id=client.device_id, token=b"x" * 32)
+    assert not bad.login() and bad.reject["reason"] == bsdp.R_AUTH
+
+
 def test_local_programs_cannot_ban_the_phones_over_adb(hub):
     """All of them, and any program of this computer, connect from 127.0.0.1."""
     made = hub()
@@ -1698,6 +1707,22 @@ def test_disabled_phone_is_turned_away(android_runtime):
     assert [(entry["id"], entry["source"]) for entry in app.status()["disabled"]] == [(display, {"profile": "android"})]
 
 
+def test_a_failing_android_pass_does_not_end_the_supervisor(android_runtime, monkeypatch):
+    app, _hub, _config = android_runtime()
+    real, errors = app._supervise_android, [RuntimeError("boom")]
+
+    def fail_once():
+        if errors:
+            raise errors.pop()
+        passes.append(True)
+        real()
+
+    passes = []
+    monkeypatch.setattr(app, "_supervise_android", fail_once)
+    assert wait_for(lambda: passes)
+    assert "android_error" in [incident["kind"] for incident in app.incidents.recent(100)]
+
+
 def test_spool_commands_reach_the_hub(android_runtime, tmp_path):
     app, made, _config = android_runtime()
     ticket, secret = secrets.token_hex(8), bsdp.b64e(secrets.token_bytes(16))
@@ -1828,6 +1853,27 @@ def phone_display():
     yield driver, theirs
     link.close()
     theirs.close()
+
+
+def test_phone_turned_there_and_back_keeps_its_picture(phone_display):
+    driver, phone = phone_display
+    (width, height), told = driver.view, threading.Event()
+    driver.on_command = lambda _name, _body: told.set()
+    phone.sendall(bsdp.json_message(bsdp.VIEW, {"w": height, "h": width}) +
+                  bsdp.json_message(bsdp.VIEW, {"w": width, "h": height}) +
+                  bsdp.json_message(bsdp.COMMAND, {"cmd": "menu"}))
+    assert told.wait(5)
+    driver.present(sample_image())
+    assert driver.view == (width, height)
+
+
+def test_touches_stay_inside_the_picture(phone_display):
+    driver, phone = phone_display
+    touched, events = threading.Event(), []
+    driver.on_input = lambda event: events.append((event.x, event.y)) or touched.set()
+    phone.sendall(bsdp.touch(bsdp.TOUCH_DOWN, 65535, 65535, 1))
+    assert touched.wait(5)
+    assert events == [(driver.native_size[0] - 1, driver.native_size[1] - 1)]
 
 
 def test_commands_of_a_phone_are_limited(phone_display):

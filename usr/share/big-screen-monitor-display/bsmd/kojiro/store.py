@@ -323,7 +323,8 @@ def export_package(config, path, name="Kojiro", thumbnail_png=None, include_wall
     """Zip with config, metadata, thumbnail and (optionally) the imported wallpaper."""
     clean, _problems = model.validate(config)
     wallpaper = model.uses_user_wallpaper(clean)
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         if wallpaper and include_wallpaper:
             source = wallpaper_path(wallpaper, store_dir)
             if source:
@@ -338,6 +339,7 @@ def export_package(config, path, name="Kojiro", thumbnail_png=None, include_wall
                                                      ensure_ascii=False))
         if thumbnail_png:
             archive.writestr("thumbnail.png", thumbnail_png)
+    settings_mod.atomic_write(path, content.getvalue())
 
 
 def read_package(path):

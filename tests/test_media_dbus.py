@@ -131,6 +131,55 @@ def test_commands_respect_capabilities(watcher, player_conn):
         fake.close()
 
 
+@pytest.mark.parametrize("signalled", [True, False])
+def test_player_slow_to_answer_is_read_later(bus_address, monkeypatch, signalled):
+    monkeypatch.setattr(mpris, "RESYNC", 30.0 if signalled else 1.0)
+    conn, changes = connect(bus_address), []
+    w = mpris.MprisWatcher(connect(bus_address), lambda bus, areas: changes.append((bus, areas)))
+    w.start()
+    name = "org.mpris.MediaPlayer2.starting"
+    owner = Gio.bus_own_name_on_connection(conn, name, Gio.BusNameOwnerFlags.NONE, None, None)
+    try:
+        assert spin(lambda: name in w.players and w.players[name].errors >= 2)      # it has no objects yet
+        assert not w.players[name].ready
+        fake = FakePlayer(conn, "starting")
+        if signalled:
+            fake.set_status("Playing")
+        assert spin(lambda: w.players[name].ready and w.players[name].meta["title"])
+        assert signalled or w.players[name].identity == "Test Player"
+        fake.close()
+    finally:
+        Gio.bus_unown_name(owner)
+        w.stop()
+
+
+def test_answers_after_the_end_are_dropped(bus_address, player_conn):
+    fake, changes = FakePlayer(player_conn, "late"), []
+    try:
+        for steps in range(6):                    # ListNames, GetNameOwner and GetAll in course, one after the other
+            w = mpris.MprisWatcher(connect(bus_address), lambda bus, areas: changes.append((bus, areas)))
+            w.start()
+            for _ in range(steps):
+                GLib.MainContext.default().iteration(True)
+            w.stop()
+            changes.clear()
+            spin(lambda: False, 0.1)
+            assert not changes and not w.players
+    finally:
+        fake.close()
+
+
+def test_cover_after_the_end_is_dropped(bus_address, monkeypatch):
+    monkeypatch.setattr(volume, "BACKENDS", ())
+    states = []
+    core = agent.MediaCore(connect(bus_address), settings.defaults(), on_state=lambda: states.append(True))
+    core.start()
+    core.close()
+    core._on_art("https://example.org/a.png", "a", None, "timed out")
+    spin(lambda: False, 0.3)
+    assert not states
+
+
 def test_player_exit_is_detected(watcher, player_conn):
     w, events = watcher
     fake = FakePlayer(player_conn, "fakefour")

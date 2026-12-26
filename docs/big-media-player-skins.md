@@ -11,13 +11,13 @@ distribuição Linux instalada.
 
 | Skin | Homenagem a | Linguagem visual |
 | --- | --- | --- |
-| ![](images/bmp-bigamp.png) **Bigamp** | Winamp 2.x | console escuro com nervuras, faixa de título dourada, LCD preto com dígitos de 7 segmentos verdes, texto em "pixel", barras de espectro verde→vermelho, teclas quadradas em relevo, controle deslizante dourado, volume em rampa verde→vermelha |
-| ![](images/bmp-bigmatch.png) **Bigmatch** | Musicmatch Jukebox | corpo cromado prata-azulado arredondado e escovado, cápsula de título brilhante, display azul-marinho, capa em moldura metálica arredondada, botões circulares cromados, tubo de progresso com botão esférico, medidor em arco (volume real) |
-| ![](images/bmp-bigative.png) **Bigative** | players Creative | módulos de metal empilhados com parafusos e escovado, LCD azul retroiluminado com dígitos de 7 segmentos, LEDs PLAY (verde) e MUTE (vermelho), teclas retangulares com legenda gravada, barra segmentada, escada de LEDs de volume |
-| ![](images/bmp-bigalplayer.png) **Bigalplayer** | RealPlayer | janela prateada clássica, barra de título azul, joias coloridas ornamentais, visor preto, botões ovais (play maior), barra de busca azul com polegar oval |
-| ![](images/bmp-bigmediaplayer.png) **Big Media Player** | Windows Media Player clássico | cinza 3D do Windows 9x, título azul-marinho em degradê, visualizador preto, botões quadrados, trackbar com polegar pontiagudo, volume em cunha, barra de status com painéis rebaixados |
-| ![](images/bmp-bigxmms2.png) **BigXMMS2** | clientes XMMS2 | preto, linhas ciano finas, prompt `bigxmms2>`, texto monoespaçado `chave : valor`, barras segmentadas `[■■■□□]`, miniatura com contorno fino |
-| ![](images/bmp-bigx.png) **BIGX Multimedia System** | XMMS | metal escuro azulado, LCDs com texto azul luminoso, lâmpadas MUTE/SHUF/REP (acendem só com estado real), espectro azul, teclas compactas |
+| ![Capa Bigamp](images/bmp-bigamp.png) **Bigamp** | Winamp 2.x | console escuro com nervuras, faixa de título dourada, LCD preto com dígitos de 7 segmentos verdes, texto em "pixel", barras de espectro verde→vermelho, teclas quadradas em relevo, controle deslizante dourado, volume em rampa verde→vermelha |
+| ![Capa Bigmatch](images/bmp-bigmatch.png) **Bigmatch** | Musicmatch Jukebox | corpo cromado prata-azulado arredondado e escovado, cápsula de título brilhante, display azul-marinho, capa em moldura metálica arredondada, botões circulares cromados, tubo de progresso com botão esférico, medidor em arco (volume real) |
+| ![Capa Bigative](images/bmp-bigative.png) **Bigative** | players Creative | módulos de metal empilhados com parafusos e escovado, LCD azul retroiluminado com dígitos de 7 segmentos, LEDs PLAY (verde) e MUTE (vermelho), teclas retangulares com legenda gravada, barra segmentada, escada de LEDs de volume |
+| ![Capa Bigalplayer](images/bmp-bigalplayer.png) **Bigalplayer** | RealPlayer | janela prateada clássica, barra de título azul, joias coloridas ornamentais, visor preto, botões ovais (play maior), barra de busca azul com polegar oval |
+| ![Capa Big Media Player](images/bmp-bigmediaplayer.png) **Big Media Player** | Windows Media Player clássico | cinza 3D do Windows 9x, título azul-marinho em degradê, visualizador preto, botões quadrados, trackbar com polegar pontiagudo, volume em cunha, barra de status com painéis rebaixados |
+| ![Capa BigXMMS2](images/bmp-bigxmms2.png) **BigXMMS2** | clientes XMMS2 | preto, linhas ciano finas, prompt `bigxmms2>`, texto monoespaçado `chave : valor`, barras segmentadas `[■■■□□]`, miniatura com contorno fino |
+| ![Capa BIGX Multimedia System](images/bmp-bigx.png) **BIGX Multimedia System** | XMMS | metal escuro azulado, LCDs com texto azul luminoso, lâmpadas MUTE/SHUF/REP (acendem só com estado real), espectro azul, teclas compactas |
 
 ## Adaptação por tamanho (`bsmd/bigmedia/layout.py`)
 

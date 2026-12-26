@@ -938,9 +938,22 @@ def test_device_commands_reach_only_what_they_may(foston_runtime):
     session._on_device_command("set", {"key": "theme", "value": "planet"})
     session._on_device_command("media", {"action": "next"})
     assert session.settings()["theme"] == "planet" and sent == ["next"]
+    session._on_device_command("set", {"key": "touch_media", "value": False})
+    session._on_device_command("media", {"action": "next"})
+    session._on_device_command("set", {"key": "touch_media", "value": True})
     session._on_device_command("set", {"key": "touch_enabled", "value": False})
     session._on_device_command("media", {"action": "next"})
     assert sent == ["next"]
+
+
+def test_touch_switched_off_on_the_panel(foston_runtime):
+    panel = EmulatedPanel()
+    app = foston_runtime([panel], {"theme": "standard", "displays": {"simulated": {"touch_enabled": False}}})
+    assert wait(lambda: len(panel.device.presented) >= 1)
+    session = app.sessions["simulated"]
+    for kind, x in ((fsp.TOUCH_DOWN, 600), (fsp.TOUCH_UP, 300)):
+        session._on_touch(fsp.TouchEvent(kind, x, 240, 0, session.clock()))
+    assert session.settings()["theme"] == "standard" and "touch_events" not in session.stats
 
 
 def test_runtime_recovers_after_unplug_and_keeps_other_panels(foston_runtime):

@@ -191,6 +191,16 @@ def test_previous_file_is_kept_byte_by_byte(tmp_path, extra):
     assert (tmp_path / "s.json.bak").read_text() == text
 
 
+@pytest.mark.parametrize("content", ["[]", "null", '"planet"'])
+def test_json_that_is_no_object_keeps_the_running_settings(tmp_path, content):
+    path = tmp_path / "s.json"
+    settings.save({"brightness": 30}, str(path))
+    store = settings.SettingsStore(str(path))
+    path.write_text(content)
+    assert store.refresh() == set() and store.problems
+    assert store.get()["brightness"] == 30
+
+
 def test_file_that_cannot_be_opened_is_not_replaced(tmp_path, monkeypatch):
     path = tmp_path / "s.json"
     settings.save({"theme": "planet"}, str(path))

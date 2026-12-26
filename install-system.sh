@@ -285,9 +285,14 @@ refresh_system() {
     # Same steps as the package scriptlet (pkgbuild/pkgbuild.install).
     systemd-sysusers "${PKGNAME}.conf" 2>/dev/null || true
     udevadm control --reload-rules 2>/dev/null || true
-    local vendor
+    local vendor device
     for vendor in 1908 1cbe 1a86 454d 3633 0483; do
         udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor="${vendor}" 2>/dev/null || true
+    done
+    # These vendors also make mice, keyboards and phones: the panels alone.
+    for device in 045e:00ce 0525:a4a7 18d1:2d00 18d1:2d01; do
+        udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor="${device%:*}" \
+            --attr-match=idProduct="${device#*:}" 2>/dev/null || true
     done
     udevadm trigger --action=add --subsystem-match=tty 2>/dev/null || true
     udevadm trigger --action=change --subsystem-match=hidraw 2>/dev/null || true
