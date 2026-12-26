@@ -264,6 +264,8 @@ class DisplaySession:
         self.failed_attempts = 0
         self.attention = None          # "replug": only unplugging the display brings it back
         self.recoveries = 0
+        self.forget_picture = False    # the next driver sends the picture again
+        self.picture_waits = False     # the link works, its picture failed and is tried later
         self.recovery_started = None
         self.next_attempt = 0.0
         self.last_io = clock()
@@ -387,7 +389,7 @@ class DisplaySession:
             self.request("brightness", new["brightness"])
         if any(new.get(key) != old.get(key) for key in ("profile", "model", "rev_c_size", "dc_rotation",
                                                         "dc_lead_zeros")):
-            self.request("reconnect", "display model changed")
+            self.request("recover", "display model changed")
         if new.get("led_color") != old.get("led_color"):
             self.request("leds", new.get("led_color"))
         if new.get("orientation") != old.get("orientation"):
@@ -672,6 +674,10 @@ class DisplaySession:
                 if self.pattern is not None:
                     self.pattern = (self.pattern[0], 0.0)
                 self.wake_render.set()
+            elif command in ("reconnect", "recover"):
+                self.record("recovery_requested", health.SEVERITY_INFO, args[0], model=self._model_name())
+                self.forget_picture = self.forget_picture or command == "reconnect"
+                self._begin_recovery(args[0])
             elif self.driver is None:
                 continue
             elif command == "brightness":
@@ -694,9 +700,6 @@ class DisplaySession:
                 # The device closes its client and returns to its own menu (USB back to storage).
                 self.record("client_quit", health.SEVERITY_INFO, "client closed on the device by request")
                 self._io("quit_client", self.driver.quit_client)
-            elif command in ("reconnect", "recover"):
-                self.record("recovery_requested", health.SEVERITY_INFO, args[0], model=self._model_name())
-                self._begin_recovery(args[0])
 
     def _apply_leds(self, color):
         if self.driver is not None and self.driver.capabilities.leds and hasattr(self.driver, "set_leds"):
@@ -718,11 +721,24 @@ class DisplaySession:
             return None
         beat.end(True)
         self.last_io = self.clock()
-        if self.link.state == DEGRADED:
-            self.link.to(HEALTHY, f"{op} succeeded")
+        if self.link.state in (HEALTHY, DEGRADED):
+            self._link_works(f"{op} succeeded")
         if isinstance(result, Transfer):
             self._account(result)
         return result
+
+    def _upload_retry(self):
+        """Seconds until the driver sends again a picture that failed, None when none waits."""
+        driver = self.driver            # the transport thread may close it meanwhile
+        return driver.retry_in() if hasattr(driver, "retry_in") else None
+
+    def _link_works(self, reason):
+        """The link is healthy, unless the display still waits for its picture."""
+        waits = self._upload_retry() is not None
+        self.link.to(DEGRADED if waits else HEALTHY, "the picture waits for its next upload" if waits else reason)
+        if self.picture_waits and not waits:
+            self.record("recovered", health.SEVERITY_INFO, "the picture was sent", model=self._model_name())
+        self.picture_waits = waits
 
     def _account(self, transfer):
         if not transfer.bytes:
@@ -816,6 +832,9 @@ class DisplaySession:
         beat.begin("open")
         try:
             driver = self.source.create(settings)
+            if self.forget_picture and hasattr(driver, "forget_picture"):
+                driver.forget_picture()
+            self.forget_picture = False
             if hasattr(driver, "on_progress"):
                 driver.on_progress = self._driver_progress
             info = driver.open()
@@ -847,10 +866,13 @@ class DisplaySession:
         self.last_io = self.last_full = self.clock()
         took = None if self.recovery_started is None else round(self.clock() - self.recovery_started, 2)
         self.link.to(HEALTHY, "display ready")
+        self.picture_waits = False
+        self._link_works("display ready")
         if not first or self.recovery_started is not None:
             self.recoveries += 1
-            self.record("recovered", health.SEVERITY_INFO, "display communication restored",
-                        model=info.model, attempts=self.failed_attempts + 1, recovery_s=took)
+            if not self.picture_waits:
+                self.record("recovered", health.SEVERITY_INFO, "display communication restored",
+                            model=info.model, attempts=self.failed_attempts + 1, recovery_s=took)
         else:
             log.info("[%s] display ready: %s %dx%d at %s", self.id, info.model, info.width, info.height,
                      info.location)
@@ -1034,6 +1056,7 @@ class DisplaySession:
             "recoveries": self.recoveries,
             "failed_attempts": self.failed_attempts,
             "attention": self.attention,
+            "upload_retry_s": self._upload_retry(),
             "sensors": dict(self.sensors),
             "pattern": self.pattern[0] if self.pattern else None,
             "touch": None if self.touch is None else {"events": self.touch.events, "page": self.touch.page,
@@ -1115,6 +1138,7 @@ class Runtime:
         self.collector = telemetry.Collector(self.hb["telemetry"])
         self.sessions = {}              # display id -> DisplaySession (insertion order = primary first)
         self._leaving = []              # removed sessions whose threads still run
+        self.usb_devices = []           # latest scan, shared with the Android accessory watcher
         self.candidates = {}            # display id -> discovery.Candidate (latest scan)
         self.pending = []               # candidates that need a manual family choice
         self.disabled = []              # candidates switched off in the settings
@@ -1420,7 +1444,7 @@ class Runtime:
 
     # ------------------------------------------------------------ discovery
     def discover(self):
-        devices = self.scan()
+        devices = self.usb_devices = self.scan()
         assigned = {display_id for display_id, entry in (self._settings().get("displays") or {}).items()
                     if entry.get("profile", "auto") != "auto"}
         found = discovery.discover(devices, assigned)
@@ -1483,7 +1507,7 @@ class Runtime:
             hub.stop_listening()
         aoa = getattr(hub, "aoa", None)
         if aoa is not None:
-            aoa.step(settings)
+            aoa.step(settings, self.usb_devices)
         now = self.clock()
         from .displays.android.protocol import display_id
         for device_id in hub.devices():
@@ -1681,6 +1705,7 @@ class Runtime:
                              **(primary["pipeline"] if primary else {})),
             "stats": primary["stats"] if primary else {},
             "recoveries": self.recoveries,
+            "upload_retry_s": next((d["upload_retry_s"] for d in displays if d["upload_retry_s"] is not None), None),
             "displays": displays,
             "pending": [dict(candidate.describe(), reason="needs a manual family choice")
                         for candidate in self.pending],

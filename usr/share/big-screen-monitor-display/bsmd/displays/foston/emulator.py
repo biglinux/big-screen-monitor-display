@@ -90,6 +90,10 @@ class EmulatedDevice:
                     self._handle(msg)
         return len(data)
 
+    def write_now(self, data):
+        if not self.closed:
+            self.write(data)
+
     def read(self, size):
         if self.closed:
             raise DisplayError(DISCONNECTED, "emulated device unplugged")
@@ -125,7 +129,7 @@ class EmulatedDevice:
             self.consumed += fsp.HEADER_SIZE + len(msg.payload)
         self._handle_one(msg)
         if self.credits and msg.kind != fsp.HELLO and not self.withhold_credit:
-            self._reply(fsp.CREDIT, struct.pack("<I", self.consumed))
+            self._reply(fsp.CREDIT, struct.pack("<I", self.consumed & 0xFFFFFFFF))
 
     def _handle_one(self, msg):
         if self.nak_next and msg.kind in (fsp.RECT, fsp.FILL):

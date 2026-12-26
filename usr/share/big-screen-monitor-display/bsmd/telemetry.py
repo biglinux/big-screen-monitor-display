@@ -210,7 +210,7 @@ def _empty_gpu(path=None, name="GPU"):
     # measured (amdgpu's gpu_busy_percent, NVML) or is just the 0 placeholder,
     # so a theme shows "—" instead of a fake 0 % (Intel, NVIDIA without NVML).
     return {"path": path, "name": name, "percent": 0.0, "usage_known": False, "mem_used_mb": 0, "mem_total_mb": 0,
-            "enc_percent": 0.0, "temp": "?°C", "temp_value": None, "vendor": "", "pci_slot": "",
+            "enc_percent": None, "temp": "?°C", "temp_value": None, "vendor": "", "pci_slot": "",
             "usage_history": [0] * HISTORY_LEN, "mem_history": [0] * HISTORY_LEN}
 
 
@@ -1013,7 +1013,7 @@ class Collector:
         vcn = os.path.join(device, "vcn_busy_percent")
         if os.path.exists(vcn):
             value = _read(vcn)
-            gpu["enc_percent"] = float(value) if value.isdigit() else 0.0
+            gpu["enc_percent"] = float(value) if value.isdigit() else None
             gpu["video_engine"] = "VCN"        # AMD: one figure for encode + decode
         hwmon = gpu.get("hwmon")
         if hwmon:

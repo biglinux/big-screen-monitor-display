@@ -55,7 +55,7 @@ def test_benchmark_compares_drawings_of_different_samples(main_module, isolated,
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(telemetry.Collector, "sample_once", counted)
-        assert main_module.main(["--benchmark", "--json", "--frames", "3", "--bench-themes", "standard",
+        assert main_module.main(["--benchmark", "--json", "--frames", "4", "--bench-themes", "standard",
                                  "--bench-sizes", "160x80", "480x320"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert [result["size"] for result in report["results"]] == ["160x80", "480x320"]

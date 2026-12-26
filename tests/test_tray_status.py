@@ -32,6 +32,7 @@ def test_display_states_and_dot_rules():
     ok = S.classify(healthy)
     bad = S.classify(dict(healthy, state="disconnected"))
     flaky = S.classify(dict(healthy, state="degraded"))
+    assert S.classify(dict(healthy, state="degraded", upload_retry_s=600)).detail == S.DETAIL["upload"]
     assert S.aggregate([ok, flaky]) == S.YELLOW and S.aggregate([ok, flaky, bad]) == S.RED      # worst wins
     assert S.summary([ok, ok])[1] == "All displays working"
     assert S.summary([ok, bad])[1] == "Attention needed on a display"

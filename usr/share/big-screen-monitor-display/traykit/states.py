@@ -65,6 +65,7 @@ DETAIL = {
     "switched_off": N_("The backlight is off; the theme keeps running."),
     "disabled": N_("Turned off in the configuration window."),
     "degraded": N_("Transfers are failing now and then; the service keeps retrying."),
+    "upload": N_("The picture could not be sent; the service tries again later."),
     "reconnecting": N_("The service is reconnecting to the display."),
     "service": N_("The monitor service is not running."),
 }
@@ -111,6 +112,8 @@ def classify(entry, values=None, service_running=True):
         if brightness == 0 and capabilities.get("brightness"):
             return DisplayState(display_id, name, SWITCHED_OFF, DETAIL["switched_off"])
         return DisplayState(display_id, name, CONNECTED)
+    if link == "degraded" and entry.get("upload_retry_s") is not None:
+        return DisplayState(display_id, name, state, DETAIL["upload"])
     detail = {"failed": DETAIL["failed"], "disconnected": DETAIL["disconnected"], "degraded": DETAIL["degraded"]
               }.get(link, DETAIL["reconnecting"] if state == RECONNECTING else "")
     return DisplayState(display_id, name, state, detail)

@@ -16,6 +16,7 @@ import threading
 import time
 import zlib
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageChops, ImageDraw
@@ -23,8 +24,9 @@ from PIL import Image, ImageChops, ImageDraw
 from android_client import Client, decode, discover, free_port_pair
 from bsmd import health, settings, touch
 from bsmd.displays.android import protocol as bsdp
-from bsmd.displays.android.driver import AndroidDisplay, render_size
+from bsmd.displays.android.driver import MAX_COMMANDS_PER_SECOND, AndroidDisplay, render_size
 from bsmd.displays.android.hub import (
+    DISCOVERY_PER_SECOND,
     FAILURES_BEFORE_BAN,
     MAX_ADDRESSES_COUNTED,
     MAX_HANDSHAKES,
@@ -32,8 +34,15 @@ from bsmd.displays.android.hub import (
     AndroidHub,
 )
 from bsmd.displays.android.link import Link
-from bsmd.displays.android.security import CODES_PER_MINUTE, MAX_PAIRED, DeviceStore, PairingRefused, PairingWindow
-from bsmd.displays.base import DisplayError
+from bsmd.displays.android.security import (
+    CODES_PER_MINUTE,
+    MAX_PAIRED,
+    MAX_PENDING,
+    DeviceStore,
+    PairingRefused,
+    PairingWindow,
+)
+from bsmd.displays.base import TIMEOUT, DisplayError
 from test_runtime import FakeNotifier, FastRuntime, wait_for
 
 HERE = os.path.dirname(__file__)
@@ -61,6 +70,24 @@ def test_framing_round_trip_and_limits():
         bsdp.Message(bsdp.HELLO, b"[1,2]").json()
     with pytest.raises(bsdp.ProtocolError):
         bsdp.Message(bsdp.HELLO, b"\xff\xfe").json()
+    with pytest.raises(bsdp.ProtocolError):
+        bsdp.Message(bsdp.HELLO, json.dumps({"a": "x" * bsdp.MAX_JSON}).encode()).json()
+
+
+@pytest.mark.parametrize("parse,payload", [
+    (bsdp.TouchEvent.parse, bsdp.TOUCH_BODY.pack(bsdp.TOUCH_DOWN, 0, 1, 1, 0, 1) + b"x"),
+    (bsdp.TouchEvent.parse, bsdp.TOUCH_BODY.pack(bsdp.TOUCH_DOWN, 0, 1, 1, 0, 1)[:-1]),
+    (bsdp.TouchEvent.parse, bsdp.TOUCH_BODY.pack(200, 0, 1, 1, 0, 1)),
+    (bsdp.parse_presented, bsdp.PRESENTED_BODY.pack(1, 0, 0)[:-1]),
+    (bsdp.parse_presented, bsdp.PRESENTED_BODY.pack(1, 0, 0) + b"x"),
+    (bsdp.parse_token, b"\0\0\7"),
+    (bsdp.parse_view, {"w": 63, "h": 720}),
+    (bsdp.parse_view, {"w": 1280, "h": 16385}),
+    (bsdp.parse_view, {"w": 1280}),
+])
+def test_malformed_messages_of_a_session_are_refused(parse, payload):
+    with pytest.raises(bsdp.ProtocolError):
+        parse(payload)
 
 
 def hello_body(**extra):
@@ -78,6 +105,9 @@ def test_hello_is_validated():
     assert hello.name.startswith("Galaxy") and "\x1b" not in hello.name and len(hello.name) <= 40
     assert hello.formats == (bsdp.FMT_FILL, bsdp.FMT_RGB_ZLIB, bsdp.FMT_JPEG)
     for bad in ({"proto": 2}, {"device_id": "../../etc"}, {"device_id": "ABC"}, {"nonce": "short"},
+                {"device_id": "../../../../etc/passwd"}, {"device_id": "a" * 65},
+                {"nonce": bsdp.b64e(b"n" * 15)}, {"nonce": bsdp.b64e(b"n" * 200)},
+                {"commit": bsdp.b64e(b"c" * 31)},
                 {"view": {"w": 10, "h": 10}}, {"screen": "x"}):
         with pytest.raises(bsdp.ProtocolError):
             bsdp.Hello.parse(hello_body(**bad))
@@ -239,7 +269,11 @@ def test_identity_is_created_once_and_private(tmp_path, hub):
     first = hub()
     directory = os.path.join(str(tmp_path / "state"), "android")
     assert oct(os.stat(directory).st_mode & 0o777) == "0o700"
-    assert oct(os.stat(os.path.join(directory, "server.key")).st_mode & 0o777) == "0o600"
+    client = Client(first.port)
+    assert client.login(*open_ticket(first))
+    client.close()
+    assert {name: oct(os.stat(os.path.join(directory, name)).st_mode & 0o777) for name in os.listdir(directory)} == \
+        dict.fromkeys(("server.key", "server.crt", "server.json", "paired.json"), "0o600")
     fp, server_id = first.identity.fingerprint, first.identity.server_id
     first.stop()
     again = hub()
@@ -464,6 +498,80 @@ def test_a_fault_of_the_computer_closes_the_link_without_blaming_the_phone(hub, 
     assert wait_for(lambda: not made.slots) and made.failures == {}
 
 
+def test_a_message_before_its_turn_ends_the_handshake(hub):
+    made = hub(lan=True)
+    ticket, secret = open_ticket(made)
+    client = Client(made.port).connect()
+    nonce = bsdp.b64d(client.hello()["nonce"])
+    proof = bsdp.pair_proof(bsdp.b64d(secret), nonce, bsdp.b64d(client.nonce), client.device_id)
+    client.send_json(bsdp.VIEW, {"method": "ticket", "ticket": ticket, "proof": bsdp.b64e(proof)})
+    assert wait_for(lambda: made.failures.get("192.168.0.1", (0,))[0] == 1)
+    assert made.status()["paired"] == []
+    client.close()
+
+
+def test_a_flood_while_the_code_waits_ends_the_request(hub):
+    made = hub(lan=True)
+    client = Client(made.port).connect()
+    client.hello()
+    client.send_json(bsdp.PAIR, client.confirm_body())
+    assert wait_for(lambda: made.status()["requests"])
+    client.send(bsdp.json_message(bsdp.STATS, {}) * 200)
+    assert wait_for(lambda: made.status()["requests"] == [])
+    assert wait_for(lambda: made.failures.get("192.168.0.1", (0,))[0] == 1)
+    client.close()
+
+
+def test_a_code_nobody_answers_expires(hub, monkeypatch):
+    monkeypatch.setattr("bsmd.displays.android.security.PENDING_SECONDS", 0.6)
+    made = hub()
+    client = Client(made.port).connect()
+    client.hello()
+    assert client.pair_confirm(timeout=5) is False and client.reject["reason"] == bsdp.R_EXPIRED
+    assert made.status()["paired"] == []
+    client.close()
+
+
+def test_phones_waiting_for_a_session_are_limited(hub, monkeypatch):
+    monkeypatch.setattr("bsmd.displays.android.hub.MAX_LINKS", 2)
+    made = hub()
+    clients = [Client(made.port) for _ in range(3)]
+    for client in clients:
+        assert client.login(*open_ticket(made))
+        assert wait_for(lambda client=client: client.device_id in made.devices())
+    assert wait_for(lambda: clients[0].bye == {"reason": bsdp.R_REPLACED})
+    assert made.devices() == sorted(client.device_id for client in clients[1:])
+    for client in clients:
+        client.close()
+
+
+def test_discovery_answers_only_requests_and_not_too_many(hub):
+    clock, judged = [100.0], []
+    made = hub(clock=lambda: clock[0])
+    made._discovery = lambda judge=made._discovery: judged.append(judge())
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(3)
+        answers = []
+
+        def ask(data):
+            sock.sendto(data, ("127.0.0.1", made.port + 1))
+
+        def read_until(nonce):
+            while not answers or answers[-1] != nonce:
+                answers.append(json.loads(sock.recv(2048)[6:])["nonce"])
+        refused = (b"BSMD!1strange", b"", b"BSMD?1" + b"x" * 59)
+        for data in refused:
+            ask(data)
+        for number in range(DISCOVERY_PER_SECOND + 10):
+            ask(b"BSMD?1%d" % number)
+        read_until(str(DISCOVERY_PER_SECOND - 1))
+        assert wait_for(lambda: len(judged) == len(refused) + DISCOVERY_PER_SECOND + 10)
+        clock[0] += 1
+        ask(b"BSMD?1next")
+        read_until("next")
+    assert answers == [*map(str, range(DISCOVERY_PER_SECOND)), "next"]
+
+
 def test_silent_handshakes_count_and_never_take_every_slot(hub, monkeypatch):
     from bsmd.displays.android import hub as hub_module
     monkeypatch.setattr(hub_module, "HANDSHAKE_TIMEOUT", 1.0)
@@ -498,6 +606,40 @@ def test_pending_requests_belong_to_one_address():
     assert ask(first, "333333", "192.168.0.7").code == "333333" and old.wait(0) is False
     assert ask(second, "222222", "192.168.0.8").code == "222222"
     assert sorted(entry["code"] for entry in window.public()) == ["222222", "333333"]
+
+
+def test_codes_waiting_on_the_screen_are_limited():
+    window = PairingWindow(lambda: 0.0)
+
+    def ask(number):
+        hello = bsdp.Hello.parse(hello_body(device_id=f"{number:020d}"))
+        return window.request(hello, "111111", f"192.168.0.{number}", "wifi")
+    for number in range(MAX_PENDING):
+        ask(number)
+    with pytest.raises(PairingRefused) as refusal:
+        ask(99)
+    assert refusal.value.reason == bsdp.R_BUSY and len(window.public()) == MAX_PENDING
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_only_the_first_answer_to_a_code_counts(first):
+    window = PairingWindow(lambda: 0.0)
+    request = window.request(bsdp.Hello.parse(hello_body()), "111111", "192.168.0.7", "wifi")
+    window.decide(request.id, first)
+    window.decide(request.id, not first)
+    assert request.wait(0) is first
+
+
+def test_a_ticket_works_until_it_expires_and_once():
+    clock = [0.0]
+    window = PairingWindow(lambda: clock[0])
+    window.open("ticket", bsdp.b64e(b"s" * 16), 60)
+    clock[0] = 59.9
+    assert window.is_open() and window.peek("ticket") == b"s" * 16
+    clock[0] = 60.0
+    assert not window.is_open() and window.peek("ticket") is None and window.take("ticket") is None
+    window.open("ticket", bsdp.b64e(b"s" * 16), 60)
+    assert window.take("ticket") == b"s" * 16 and window.take("ticket") is None
 
 
 def test_the_network_cannot_use_up_the_codes_of_the_cable():
@@ -1204,12 +1346,13 @@ def test_damaged_entries_are_dropped_and_kept_aside(tmp_path, hub, caplog):
     state = tmp_path / "state" / "android"
     data = json.loads((state / "paired.json").read_text())
     data["devices"]["fedcba9876543210"] = {"token": "short", "name": "Broken"}
+    data["devices"]["fedcba9876543211"] = {"token": "", "name": "Broken"}       # anyone could prove it
     text = json.dumps(data)
     (state / "paired.json").write_text(text)
     with caplog.at_level("WARNING", logger="bsmd"):
         again = hub()
     assert [entry["name"] for entry in again.status()["paired"]] == ["Pixel Test"]
-    assert "1 of 2" in caplog.text and "short" not in caplog.text
+    assert "2 of 3" in caplog.text and "short" not in caplog.text
     assert (state / "paired.json.damaged").read_text() == text
     assert "Broken" not in (state / "paired.json").read_text()
     again.stop()
@@ -1368,6 +1511,20 @@ def test_goodbye_is_answered_over_the_accessory():
         finally:
             link.close()
             b.close()
+
+
+def test_what_waits_for_a_slow_peer_is_bounded(monkeypatch):
+    monkeypatch.setattr("bsmd.displays.android.link.OUTBOX_LIMIT", 4096)
+    a, b = socket.socketpair()
+    link = Link(a, transport="wifi", address="x")         # not started: nothing leaves
+    try:
+        link.send(b"x" * 5000)                            # one message is always accepted
+        with pytest.raises(DisplayError) as refusal:
+            link.send(b"x", timeout=0)
+        assert refusal.value.kind == TIMEOUT and link.queued() == 5000
+    finally:
+        link.close()
+        b.close()
 
 
 def test_pings_of_a_peer_that_never_reads_are_bounded(monkeypatch):
@@ -1649,6 +1806,53 @@ def test_touch_bar_shows_media_controls_only_when_they_work():
 def test_driver_refuses_a_dead_link():
     with pytest.raises(DisplayError):
         AndroidDisplay(None)
+    a, b = socket.socketpair()
+    link = Link(a, transport="wifi", address="x")
+    link.hello = bsdp.Hello.parse(hello_body())
+    driver = AndroidDisplay(link)
+    link.close()
+    with pytest.raises(DisplayError):
+        driver.open()
+    b.close()
+
+
+@pytest.fixture
+def phone_display():
+    """An open AndroidDisplay whose clock stands still, and the phone's end of its link."""
+    ours, theirs = socket.socketpair()
+    link = Link(ours, transport="wifi", address="x")
+    link.hello = bsdp.Hello.parse(hello_body())
+    driver = AndroidDisplay(link, clock=lambda: 100.0)
+    link.start()
+    driver.open()
+    yield driver, theirs
+    link.close()
+    theirs.close()
+
+
+def test_commands_of_a_phone_are_limited(phone_display):
+    driver, phone = phone_display
+    received = []
+    driver.on_command = lambda name, _body: received.append(name)
+    phone.sendall(bsdp.json_message(bsdp.COMMAND, {"cmd": "reboot"}) +
+                  bsdp.json_message(bsdp.COMMAND, {"cmd": "menu"}) * (MAX_COMMANDS_PER_SECOND + 5))
+    assert wait_for(lambda: sum(driver.stats[key] for key in ("commands", "dropped_commands")) ==
+                    MAX_COMMANDS_PER_SECOND + 6)
+    assert received == ["menu"] * (MAX_COMMANDS_PER_SECOND - 1)      # the refused one counts too
+
+
+def test_only_known_numbers_of_a_phone_are_kept(phone_display):
+    driver, phone = phone_display
+    phone.sendall(bsdp.json_message(bsdp.STATS, {"fps": 30, "battery": "full", "temperature": [1], "note": 5}))
+    assert wait_for(lambda: driver.device_stats)
+    assert driver.device_stats == {"fps": 30}
+
+
+@pytest.mark.parametrize("kind", [bsdp.HELLO, bsdp.AUTH, bsdp.PAIR])
+def test_a_handshake_message_ends_the_session(phone_display, kind):
+    driver, phone = phone_display
+    phone.sendall(bsdp.json_message(kind, hello_body()))
+    assert wait_for(lambda: not driver.link.alive)
 
 
 def test_zlib_rect_is_plain_rgb():
@@ -1841,13 +2045,13 @@ def test_idle_accessory_stays_claimed_until_the_app_opens(tmp_path, monkeypatch)
     made.prepare()
     info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
     clock = [100.0]
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device),
+    watcher = aoa.AccessoryWatcher(made, usb_core=FakeUsb(device), usb_util=FakeUsb(device),
                                    clock=lambda: clock[0])
     made.aoa = watcher
 
     def step(**kwargs):
         clock[0] += 2
-        watcher.step({"android_usb": True, **kwargs})
+        watcher.step({"android_usb": True, **kwargs}, [info])
     try:
         step()
         _bridge, link = watcher.bridges["3-1"]
@@ -1899,18 +2103,18 @@ def test_a_phone_left_in_an_earlier_session_connects_again_over_the_cable(tmp_pa
     made.prepare()
     info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
     clock = [100.0]
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device),
+    watcher = aoa.AccessoryWatcher(made, usb_core=FakeUsb(device), usb_util=FakeUsb(device),
                                    clock=lambda: clock[0])
     made.aoa = watcher
     try:
-        watcher.step({"android_usb": True})
+        watcher.step({"android_usb": True}, [info])
         app = Client(sock=device.phone_end, transport="usb-accessory").connect()
         app.send(bsdp.message(bsdp.PING, bsdp.TOKEN_BODY.pack(7)) + bsdp.json_message(bsdp.STATS, {"fps": 2}))
         assert [app.recv().kind] == [bsdp.BYE]
         app.send_json(bsdp.BYE, {"reason": "closed"})             # what the app answers to it
         assert watcher.bridges["3-1"][0].released.wait(5)
         clock[0] += 2
-        watcher.step({"android_usb": True})
+        watcher.step({"android_usb": True}, [info])
         again = Client(sock=device.phone_end, transport="usb-accessory").connect()
         assert again.hello()["need"] == "pair"
     finally:
@@ -1928,14 +2132,59 @@ def test_usb_error_goes_away_with_the_phone(tmp_path):
     usb.claim_interface = denied
     found = [UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)]
     clock = [100.0]
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: found, usb_core=usb, usb_util=usb, clock=lambda: clock[0])
-    watcher.step({"android_usb": True})
+    watcher = aoa.AccessoryWatcher(made, usb_core=usb, usb_util=usb, clock=lambda: clock[0])
+    watcher.step({"android_usb": True}, found)
     assert "Access denied" in watcher.error
     found.clear()
     clock[0] += 2
-    watcher.step({"android_usb": True})
+    watcher.step({"android_usb": True}, found)
     assert watcher.error is None
     device.unplug()
+
+
+@pytest.mark.parametrize("vid,pid,enabled", [
+    (aoa.GOOGLE_VID, 0x4EE7, True),                       # a Pixel with USB debugging, not an accessory
+    (0x04E8, 0x2D00, True),
+    (aoa.GOOGLE_VID, 0x2D00, False),
+])
+def test_other_usb_devices_are_left_alone(vid, pid, enabled):
+    device = AccessoryDevice()
+    watcher = aoa.AccessoryWatcher(None, usb_core=FakeUsb(device), usb_util=FakeUsb(device))
+    watcher.step({"android_usb": enabled}, [UsbDevice(path="3-1", vid=vid, pid=pid, serial="", bus=3, address=9)])
+    assert (device.claimed, watcher.bridges, watcher.error) == (False, {}, None)
+    device.unplug()
+
+
+def test_an_accessory_without_bulk_endpoints_is_released():
+    device = AccessoryDevice()
+    device.get_active_configuration = lambda: {(0, 0): [Endpoint(device.pc_end, 0x81, device)]}
+    watcher = aoa.AccessoryWatcher(None, usb_core=FakeUsb(device), usb_util=FakeUsb(device))
+    info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="", bus=3, address=9)
+    watcher.step({"android_usb": True}, [info])
+    assert "bulk endpoints" in watcher.error and watcher.bridges == {} and not device.claimed
+    device.unplug()
+
+
+def test_one_usb_scan_serves_displays_and_phones(tmp_path):
+    made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
+    offered, scans = [], []
+    made.aoa = SimpleNamespace(step=lambda _settings, devices: offered.append(list(devices)), stop=lambda: None)
+    plugged = [UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)]
+    config = str(tmp_path / "settings.json")
+    settings.save({"android_usb": False}, config)         # no listener in this test
+    app = FastRuntime(settings.SettingsStore(config), notifier=FakeNotifier(),
+                      status_file=str(tmp_path / "status.json"), state_directory=str(tmp_path / "state"),
+                      scan=lambda: scans.append(1) or plugged, android=made)
+    try:
+        app._supervise()
+        assert (offered, len(scans)) == ([plugged], 1)
+        plugged = []
+        app._last_discovery = -1e9
+        app._supervise()
+        assert (offered[-1], len(scans)) == ([], 2)
+    finally:
+        app.stop()
+        made.stop()
 
 
 def test_switch_sends_the_aoa_sequence():
@@ -1973,10 +2222,10 @@ def test_accessory_link_pairs_and_is_remembered(tmp_path):
     made = AndroidHub(str(tmp_path / "state"), host_name="Test PC", usb=False)
     made.prepare()
     info = UsbDevice(path="3-1", vid=aoa.GOOGLE_VID, pid=0x2D00, serial="R58M", bus=3, address=9)
-    watcher = aoa.AccessoryWatcher(made, scan=lambda: [info], usb_core=FakeUsb(device), usb_util=FakeUsb(device))
+    watcher = aoa.AccessoryWatcher(made, usb_core=FakeUsb(device), usb_util=FakeUsb(device))
     made.aoa = watcher
     try:
-        watcher.step({"android_usb": True})
+        watcher.step({"android_usb": True}, [info])
         assert device.claimed and "3-1" in watcher.bridges
         client = Client(sock=device.phone_end, transport="usb-accessory").connect()
         challenge = client.hello()
@@ -1990,7 +2239,7 @@ def test_accessory_link_pairs_and_is_remembered(tmp_path):
         thread.join(5)
         assert result["ok"] and wait_for(lambda: made.available(client.device_id))
         assert made.status()["paired"][0]["usb"] == aoa.serial_hash("R58M")
-        watcher.step({"android_usb": False})                              # switched off: nothing new adopted
+        watcher.step({"android_usb": False}, [info])       # switched off: nothing new adopted
     finally:
         made.stop()
         device.pc_end.close()

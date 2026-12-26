@@ -149,6 +149,7 @@ def test_deepcool_cooler_pages(tmp_path):
     assert "CPU temperature: 62 °C" in checks["cooler_values"] and "CPU power: —" in checks["cooler_values"]
     assert "permission" in checks["cooler_missing"] and "Sent as 0" in checks["cooler_missing"]
     assert checks["dashboard_resolution"].startswith("Numeric display")
+    assert checks["diagnose_reconnect"] == [{"action": "reconnect", "display": "usb-3-2"}]
 
 
 def smartmonitor(display_id):

@@ -22,7 +22,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from bsmd import HARDWARE_REPORT_URL, patterns, runtime, settings, themes  # noqa: E402
+from bsmd import HARDWARE_REPORT_URL, diagnostics, patterns, runtime, settings, themes  # noqa: E402
 from bsmd.diagnostics import CONFIDENCE, STATE_TEXT  # noqa: E402
 from bsmd.displays import discovery, registry  # noqa: E402
 from bsmd.displays.android import aoa  # noqa: E402
@@ -353,6 +353,8 @@ class DisplaysPage:
             return _("Disabled"), None
         if (entry.status or {}).get("attention") == "replug":
             return _("Unplug and plug in again"), "error"
+        if diagnostics.describe_upload_wait(entry.status or {}):
+            return _("Picture not sent"), "warning"
         if state:
             return _(STATE_TEXT.get(state, state)), STATE_KIND.get(state)
         if entry.candidate and entry.candidate.auto_profile() is None and own.get("profile", "auto") == "auto":
@@ -711,9 +713,12 @@ class DisplaysPage:
         text, kind = self._state(entry)
         ui.set_pill(page.state_pill, text, kind)
         device = status.get("device") or {}
-        rows["state"].set_subtitle(_("Waiting for a model choice") if kind == "warning" and not status else
-                                   ("—" if not status else _("for {seconds:.0f} s").format(
-                                       seconds=status.get("state_since_s", 0))))
+        if not status:
+            since = _("Waiting for a model choice") if kind == "warning" else "—"
+        else:
+            since = diagnostics.describe_upload_wait(status) or \
+                _("for {seconds:.0f} s").format(seconds=status.get("state_since_s", 0))
+        rows["state"].set_subtitle(since)
         rows["resolution"].set_subtitle(f"{device['width']} × {device['height']}" if device.get("width") else "—")
         source = status.get("source") or {}
         candidate = entry.candidate

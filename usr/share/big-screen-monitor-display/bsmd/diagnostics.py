@@ -6,6 +6,7 @@ error), ``detail`` and an optional ``fix`` naming a helper action
 """
 
 import grp
+import math
 import os
 import stat
 import subprocess
@@ -71,9 +72,16 @@ def _node_access(node):
     return (stat.S_IMODE(info.st_mode), group), None
 
 
-def _check(id_, title, ok, detail, severity="error", fix=None):
+def _check(id_, title, ok, detail, severity="error", fix=None, display=None):
     return {"id": id_, "title": title, "ok": bool(ok), "detail": detail,
-            "severity": "info" if ok else severity, "fix": None if ok else fix}
+            "severity": "info" if ok else severity, "fix": None if ok else fix, "display": display}
+
+
+def _recovery(status):
+    """Fix of a display or of the service: only Reconnect sends a picture that waits before its time."""
+    if describe_upload_wait(status):
+        return {"fix": "reconnect", "display": status.get("id")}
+    return {"fix": "recover" if status.get("state") in ("degraded", "failed", "retrying") else None}
 
 
 def run_checks(status_file=None):
@@ -142,9 +150,10 @@ def run_checks(status_file=None):
         checks.append(_check("status", _("Service health report"), fresh,
                              _("Updated {age:.0f}s ago, state: {state}").format(
                                  age=age, state=_(STATE_TEXT.get(state, str(state)))), fix="restart"))
+        waiting = [display for display in status.get("displays") or [] if describe_upload_wait(display)]
         checks.append(_check("link", _("Communication with the display"), state in ("healthy",),
                              describe_state(status), severity="warning" if state == "degraded" else "error",
-                             fix="recover" if state in ("degraded", "failed", "retrying") else None))
+                             **_recovery(waiting[0] if waiting else status)))
         checks.append(_check("pipeline", _("Rendering and transfer pipeline"), not status.get("stalled"),
                              _("A pipeline thread stopped making progress.") if status.get("stalled")
                              else _("All threads are progressing."), fix="restart"))
@@ -152,8 +161,8 @@ def run_checks(status_file=None):
             device = display.get("device") or {}
             title = _("Display {name}").format(name=display.get("name") or display.get("id"))
             checks.append(_check(f"display:{display.get('id')}", title, display.get("state") == "healthy",
-                                 describe_state(display), severity="warning", fix="recover"
-                                 if display.get("state") in ("degraded", "failed", "retrying") else None))
+                                 describe_state(display), severity="warning",
+                                 **_recovery(display)))
         for pending in status.get("pending") or []:
             checks.append(_check(f"pending:{pending.get('id')}", _("Display waiting for a model choice"), False,
                                  _("{ids} at {port}: choose its model in My Displays.").format(
@@ -168,7 +177,19 @@ def run_checks(status_file=None):
     return {"checks": checks, "status": status, "devices": devices}
 
 
+def describe_upload_wait(status):
+    """When the display gets the picture whose upload failed; "" when none waits."""
+    seconds = status.get("upload_retry_s")
+    if status.get("state") != "degraded" or seconds is None:
+        return ""
+    return _("The picture could not be sent to the display. The next attempt is in {minutes} min; "
+             "Reconnect tries now.").format(minutes=max(1, math.ceil(seconds / 60)))
+
+
 def describe_state(status):
+    waits = describe_upload_wait(status)
+    if waits:
+        return waits
     state = status.get("state")
     device = status.get("device") or {}
     texts = {

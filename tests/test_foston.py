@@ -7,11 +7,13 @@ recorded separately in docs/foston-fs707dc/10-testes-hardware.md.
 
 import os
 import pathlib
+import select
 import shutil
 import struct
 import subprocess
 import threading
 import time
+import tty
 import zlib
 
 import numpy as np
@@ -20,7 +22,7 @@ from PIL import Image, ImageDraw
 
 from bsmd import frames, health, settings, touch
 from bsmd.displays import discovery, registry
-from bsmd.displays.base import PROTOCOL, TIMEOUT, DisplayError
+from bsmd.displays.base import DISCONNECTED, PROTOCOL, TIMEOUT, DisplayError
 from bsmd.displays.discovery import UsbDevice
 from bsmd.displays.foston import protocol as fsp
 from bsmd.displays.foston.driver import MODEL, FostonDisplay
@@ -68,6 +70,16 @@ def test_parser_resynchronises_and_rejects_bad_crc():
     assert parser.crc_errors == 1 and parser.dropped > 0
 
 
+def test_parser_refuses_a_damaged_or_endless_header():
+    good = fsp.message(fsp.PONG, b"abcd")
+    damaged = bytearray(good)
+    damaged[4] ^= 0x01                            # sequence number: only the header CRC covers it
+    head = struct.pack("<2sBBHHIH", fsp.MAGIC, fsp.VERSION, fsp.PONG, 0, 0, fsp.MAX_PAYLOAD + 1, 0)
+    endless = head + struct.pack("<H", fsp.crc16(head))
+    parser = fsp.Parser()
+    assert [m.payload for m in parser.feed(bytes(damaged) + endless + good)] == [b"abcd"]
+
+
 def test_oversized_payload_refused():
     with pytest.raises(ValueError):
         fsp.message(fsp.RECT, b"\0" * (fsp.MAX_PAYLOAD + 1))
@@ -104,6 +116,8 @@ def test_hello_ack_parse():
     assert (ack.width, ack.height, ack.bpp, ack.os_version) == (800, 480, 16, (5, 0, 1400))
     assert ack.touch and ack.usb_switched and ack.brightness == 1
     assert ack.strings["port"] == "COM9:" and ack.strings["usb_previous"] == "Mass_Storage_Class"
+    with pytest.raises(ValueError):
+        fsp.HelloAck.parse(payload[:20])
 
 
 # ------------------------------------------------------- C core of the client
@@ -459,6 +473,67 @@ def test_driver_handshake_frames_and_controls():
     panel.close()
 
 
+class SerialDevice:
+    """The emulated device behind a real serial port; ``reads`` cleared: it stopped reading."""
+
+    def __init__(self):
+        self.device, self.reads = EmulatedDevice(), threading.Event()
+        self.master, self.slave = os.openpty()
+        tty.setraw(self.slave)
+        self.port = os.ttyname(self.slave)
+        self.reads.set()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            while self.reads.wait(20):
+                if select.select([self.master], [], [], 0.05)[0] and self.reads.is_set():
+                    self.device.write(os.read(self.master, 65536))
+                while not self.device.out.empty():
+                    os.write(self.master, self.device.out.get())
+        except OSError:
+            return
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_goodbye_on_a_serial_port_never_waits_long(stuck):
+    serial_device = SerialDevice()
+    panel = FostonDisplay(serial_device.port, host_name="test")
+    panel.open()
+    panel.present(busy_image(3))
+    if stuck:
+        serial_device.reads.clear()
+        time.sleep(0.1)
+        fd = panel.transport.ser.fileno()
+        with pytest.raises(BlockingIOError):
+            while True:
+                os.write(fd, bytes(4096))
+    start = time.monotonic()
+    panel.close()
+    assert time.monotonic() - start < 2.5
+    if not stuck:
+        assert wait(lambda: serial_device.device.messages[-1] == fsp.BYE)
+    os.close(serial_device.master)
+    os.close(serial_device.slave)
+
+
+@pytest.mark.parametrize("trouble", ["error", "in flight"])
+def test_no_goodbye_to_a_device_in_trouble(trouble):
+    panel = EmulatedPanel()
+    panel.open()
+    panel.present(busy_image(3))
+    if trouble == "error":
+        panel._fail(DisplayError(DISCONNECTED, "reader failed"))
+    else:
+        panel.device.withhold_credit = True
+        panel.device.drop_present = True
+        panel.PRESENT_TIMEOUT = 0.1
+        with pytest.raises(DisplayError):
+            panel._present_once(busy_image(4))
+    panel.close()
+    assert fsp.BYE not in panel.device.messages
+
+
 def test_driver_without_client_reports_timeout():
     panel = EmulatedPanel(EmulatedDevice(silent=True))
     panel.HELLO_TIMEOUT = 0.3
@@ -492,6 +567,40 @@ def test_driver_refuses_unknown_client():
     with pytest.raises(DisplayError) as error:
         panel.open()
     assert error.value.kind == PROTOCOL
+
+
+@pytest.mark.parametrize("width,height", [(4097, 480), (65535, 65535), (800, 63)])
+def test_impossible_panel_size_is_refused(width, height):
+    class Giant(EmulatedDevice):
+        def _reply(self, kind, payload):
+            if kind == fsp.HELLO_ACK:
+                payload = payload[:2] + struct.pack("<HH", width, height) + payload[6:]
+            super()._reply(kind, payload)
+    panel = EmulatedPanel(Giant())
+    with pytest.raises(DisplayError) as error:
+        panel.open()
+    assert error.value.kind == PROTOCOL and panel.hello is None
+
+
+def test_client_of_another_protocol_version_is_refused(monkeypatch):
+    panel = EmulatedPanel()
+    reply = panel.device._reply
+    panel.device._reply = lambda kind, payload: reply(
+        kind, struct.pack("<H", fsp.VERSION + 1) + payload[2:] if kind == fsp.HELLO_ACK else payload)
+    with pytest.raises(DisplayError) as error:
+        panel.open()
+    assert error.value.kind == PROTOCOL
+
+
+def test_short_touch_ends_the_link():
+    panel = EmulatedPanel()
+    panel.open()
+    panel.device._reply(fsp.TOUCH, bytes(5))
+    assert wait(lambda: panel._error is not None)
+    with pytest.raises(DisplayError) as error:
+        panel.present(busy_image(4))
+    assert error.value.kind == PROTOCOL
+    panel.close()
 
 
 def test_unplug_is_reported_as_disconnected():
@@ -888,6 +997,36 @@ def test_credits_let_large_frames_through():
     panel.close()
 
 
+def test_credit_of_the_damaged_frame_does_not_reopen_the_window():
+    """A CREDIT sent before the device handled the repair HELLO counts from the old one."""
+    class LateCredit(EmulatedDevice):
+        def _handle_one(self, msg):
+            if msg.kind == fsp.HELLO:
+                self._reply(fsp.CREDIT, struct.pack("<I", 500_000_000))
+            super()._handle_one(msg)
+    panel = EmulatedPanel(LateCredit())
+    panel.open()
+    panel.device.withhold_credit = True
+    panel.PRESENT_TIMEOUT = 0.3
+    panel._resync()
+    panel._send(fsp.RECT, bytes(panel.WINDOW))
+    with pytest.raises(DisplayError) as error:
+        panel._send(fsp.RECT, bytes(1024))
+    assert error.value.kind == TIMEOUT
+    panel.close()
+
+
+def test_credit_counter_wraps_at_32_bits():
+    panel = EmulatedPanel()
+    panel.open()
+    panel._sent = panel._credited = panel.device.consumed = 2 ** 32 - 1000
+    panel.PRESENT_TIMEOUT = 0.5
+    panel.present(busy_image(5))
+    panel.present(busy_image(6))
+    assert panel._sent > 2 ** 32 and "resyncs" not in panel.stats
+    panel.close()
+
+
 def test_bar_hides_brightness_when_the_panel_has_no_backlight_control():
     host, clock = Host(), Clock()
     host.brightness_supported = lambda: False
@@ -897,7 +1036,7 @@ def test_bar_hides_brightness_when_the_panel_has_no_backlight_control():
     assert ui.buttons and not [b for b in ui.buttons if b[1] == "brightness"]
 
 
-def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_path):
+def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_path, monkeypatch):
     from bsmd.displays.foston import install
     sysfs = tmp_path / "sys"
     for block, ids in (("sdf", ("045e", "ffff")), ("sde", ("0781", "55bb"))):
@@ -920,6 +1059,12 @@ def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_pat
     assert target == str(nav / "BigScreen" / "bsmd-ce.exe")
     assert pathlib.Path(target).read_bytes() == client.read_bytes()
     assert not os.path.exists(target + ".new")
+    # A volume that keeps other bytes than it was given: the client is not started from it.
+    copy = shutil.copyfile
+    monkeypatch.setattr(install.shutil, "copyfile", lambda source, new: (
+        copy(source, new), pathlib.Path(new).write_bytes(b"MZ" + bytes(2560))))
+    with pytest.raises(OSError, match="verification"):
+        install.install(str(nav), str(client))
 
 
 def test_packaged_client_matches_its_checksum():

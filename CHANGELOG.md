@@ -79,7 +79,8 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   não tinham efeito. Arquivos antigos continuam abrindo.
 - **Mais leve:** sem display conectado o serviço para de medir o sistema (de
   0,8 % para menos de 0,1 % de um núcleo), e a lista de processos custa cinco vezes
-  menos CPU. Uma tela nova é percebida pelo aviso do udev, não por varredura.
+  menos CPU. Uma tela ou um celular novo é percebido pelo aviso do udev, e não mais
+  por uma varredura do USB a cada segundo (0,7 % de um núcleo).
 - **Recuperação:** o serviço não cai mais depois de horas tentando um display que
   não responde, com um histórico de incidentes cortado por disco cheio, nem quando
   o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa
@@ -100,6 +101,49 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   de arquivos `__pycache__` já existentes em
   `/usr/share/big-screen-monitor-display`, são sobras de uma execução como root:
   apague essas pastas e atualize de novo.
+- **SmartMonitor, números certos em todos os temas:** 100 % não aparece mais como
+  10 %, nem 104 °C como 10 °C; as velocidades de rede trocam de unidade no painel
+  como no tema (1,5 MB/s, 940 Mb/s); e o que o computador não mede (sensor que não
+  existe, placa suspensa, sem swap) fica com o traço do tema, não com 0. O painel é
+  gravado de novo uma vez depois da atualização.
+- **SmartMonitor, menos gravações:** o que muda sozinho no computador (uma placa que
+  acorda, outra placa, um total de disco) regrava o painel no máximo uma vez a cada
+  24 h, também depois de reiniciar o serviço ou religar o cabo, e só se o tema mostra
+  a diferença. Um valor que já foi medido não volta a ser traço: com a placa suspensa
+  aparece 0, até você reconectar ou trocar de tema. Com duas placas de vídeo o painel
+  fica com uma, em vez de alternar. Uma temperatura abaixo de zero aparece como 0.
+- **SmartMonitor, relógio de 12 horas:** aparece no Standard e no Kojiro, com AM e PM;
+  antes sumia. No Kojiro digital os dois-pontos ficam no lugar certo.
+- **SmartMonitor, GKrellM e Brother Away:** o GKrellM mostra a ocupação do disco ao
+  vivo (parava no valor da gravação), e só a dos discos que o programa acompanha; uma
+  ventoinha a 0 RPM ou a falta de perfil de energia não tira mais os outros números
+  dele, e a potência da placa não para no valor da gravação. As cenas do Brother Away
+  não ficam mais com números de exemplo.
+- **SmartMonitor, Kojiro:** mostra a placa de vídeo escolhida no layout (apareciam
+  traços) e a ventoinha escolhida, mesmo parada na hora da gravação; a que não informa
+  a porcentagem mostra a rotação, não 0%.
+- **SmartMonitor, gravações:** uma gravação interrompida é refeita (o painel podia
+  ficar sem tema até a próxima troca); um painel que falha em toda gravação espera
+  de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar: a janela e a
+  bandeja mostram que o tema não foi enviado e a janela diz quando tenta de novo.
+  "Reconectar" envia o tema na hora, mesmo com o painel fora do ar, e é o que o
+  Diagnóstico oferece nesse caso. Um painel que cai do USB sem parar é tentado antes
+  da hora no máximo uma vez a cada 10 min. O serviço só adapta os outros temas depois
+  que você troca de tema (cerca de 23 s de CPU a menos a cada início).
+- **SmartMonitor, player de música:** a posição da música, o volume, o mudo e o botão
+  de tocar ou pausar se movem no painel nas 15 aparências; antes algumas ficavam
+  paradas no momento em que o tema foi gravado.
+- **FOSTON FS-707DC:** depois de reparar um quadro danificado o envio volta a
+  respeitar o ritmo do navegador (podia danificar o quadro de novo e derrubar a
+  sessão), e o painel não congela mais 5 s a cada 4 GB enviados. Fechar uma porta
+  serial que o display parou de ler leva no máximo 1,5 s; antes segurava o serviço por
+  5 s ou mais.
+- **WeAct 3.5":** a temperatura e a umidade da sala não mostram mais leituras
+  impossíveis, e somem quando o painel para de enviá-las.
+- **Coolers DeepCool:** um cooler LS sem nenhum valor disponível mostra 0 e avisa na
+  janela, em vez de manter a última temperatura como se fosse atual.
+- **AX206:** depois de um comando sem resposta, o display não fica mais lendo a
+  resposta do comando anterior, nem deixa de abrir por causa dela.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 - **Pareamento do celular Android por código:** o código de 6 dígitos passa a
