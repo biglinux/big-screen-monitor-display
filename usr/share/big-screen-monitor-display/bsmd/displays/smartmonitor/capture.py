@@ -363,6 +363,7 @@ class Recorder:
             method(name, same)
         method("crop", crop)
         method("resize", resize)
+        method("reduce", resize)
 
         def function(name):
             real = getattr(Image, name)
