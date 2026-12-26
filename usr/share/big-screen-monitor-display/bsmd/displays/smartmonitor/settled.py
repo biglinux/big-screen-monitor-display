@@ -15,6 +15,7 @@ from . import fields
 SETTLE = 300.0                  # seconds for a change, less those against it, before the picture has it
 EVERY = 24 * 3600.0
 UNDRAWN = 3600.0                # each change costs a capture, a few seconds of processor
+AHEAD = 3600.0                  # seconds a clock that starts in the past has to be corrected by the network
 FIXED = ("hostname", "kernel", "cpu_model", "cpu_cores", "ram_total_mb", "swap_total_mb", "disk_total_gb")
 CARD = ("name", "mem_total_mb", "video_engine")       # of the card, beside its id
 
@@ -68,13 +69,13 @@ class Settled:
                    fields.hardware(self._drawn(stats, found, card)) != fields.hardware(self._drawn(stats, held, None)))
         self._stood = min(SETTLE, max(0.0, self._stood + (elapsed if changed else -elapsed)))
         wall = time.time()
-        # A clock set back, or that starts in the past at each boot, tells nothing: the wait is EVERY from here.
         if self.changed <= wall:
-            self._ahead_since, waited = None, wall - self.changed
-        else:
-            self._ahead_since = now if self._ahead_since is None else self._ahead_since
-            waited = now - self._ahead_since
-        if changed and self._stood >= SETTLE and waited >= EVERY:
+            self._ahead_since = None
+        elif self._ahead_since is None:
+            self._ahead_since = now
+        elif now - self._ahead_since >= AHEAD:            # the clock was wrong then: EVERY from here
+            self.changed, self._ahead_since = wall, None
+        if changed and self._stood >= SETTLE and wall - self.changed >= EVERY:
             self.held = dict(found, missing=sorted(set(found["missing"]) - self._seen))
             self.changed, self._stood, self._seen = wall, 0.0, set()
         shown = self.held["card"] and self.held["card"]["id"]

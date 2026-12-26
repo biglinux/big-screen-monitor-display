@@ -5,7 +5,7 @@
 | Tipo | Estilos | Dados (de onde vêm) |
 | --- | --- | --- |
 | `cpu` | anel, semicírculo, arco, anel duplo, medidor, barras, gráficos, texto, HUD | uso total, temperatura (pacote ou sensor escolhido), frequência, modelo |
-| `gpu` | idem | uso, temperatura, frequência, VRAM, potência, nome; GPU automática = a de maior VRAM (dedicada) ou índice fixo |
+| `gpu` | idem | uso, temperatura, frequência, VRAM, potência, nome; GPU automática = a de maior VRAM (dedicada) ou índice fixo; o SmartMonitor mostra uma placa só, a do display, em todos os elementos |
 | `ram` / `swap` / `vram` | barras, segmentada, degradê, vertical, termômetro, anel, semicírculo, gráfico, texto | usado/total e %; RAM = memória não recuperável (psutil `used`); sem swap → "sem swap" ou oculto |
 | `fan` | ícone girando, anel, texto | RPM; % só pelo PWM (0–255) do mesmo chip — nunca estimada a partir do RPM |
 | `encdec` | texto, barra, anel | AMD VCN (codificação+decodificação em um valor); em placas sem esse dado, "—" |

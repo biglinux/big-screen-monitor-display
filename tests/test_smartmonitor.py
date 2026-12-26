@@ -1131,6 +1131,19 @@ def test_a_clock_set_back_does_not_hold_the_picture(stats, day):
     assert "gpu_temp" not in held.held["missing"]
 
 
+def test_a_clock_once_ahead_holds_no_picture_of_a_computer_off_at_night(stats, day):
+    asleep, awake = ({**stats, **pattern(0)} for pattern in (_asleep, _awake))
+    held = settled.Settled({"changed": day[0] + 400 * settled.EVERY}, "standard")
+    held.view(asleep, None, day[0])
+    for _day in range(4):
+        held = settled.Settled(json.loads(json.dumps(held.state())), "standard")
+        for _minute in range(10 * 60):
+            day[0] += 60
+            held.view(awake, None, day[0])
+        day[0] += 14 * 3600
+    assert "gpu_temp" not in held.held["missing"]
+
+
 def _ram(gigabytes):
     return lambda t: {**_awake(t), "ram_total_mb": 1024 * gigabytes}
 
