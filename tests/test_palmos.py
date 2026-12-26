@@ -421,8 +421,10 @@ static void WinDrawChars(const char *s, Int16 n, Coord x, Coord y) {
 }
 #define FntSetFont(f) (void)(f)
 #define FntCharsWidth(s, n) ((n) * 10)
+static int fits_answer;
 static void FntCharsInWidth(const char *s, Coord *w, Int16 *n, Boolean *fits) {
-    (void)s; *fits = *n * 10 <= *w; if (!*fits) *n = *w / 10; *w = *n * 10;
+    (void)s; if (*n * 10 > *w) *n = *w / 10; *w = *n * 10;
+    *fits = fits_answer++ & 1;
 }
 #define FrmGetActiveForm() ((FormPtr)&form)
 #define FrmGetFormPtr(id) ((FormPtr)&form)

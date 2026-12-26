@@ -267,18 +267,16 @@ static void DrawText(Coord x, Coord y, const Char *txt, FontID font, RGB c) {
 
 /* Cuts what does not fit in maxW and ends it with "...". */
 static void DrawTextFit(Coord x, Coord y, Coord maxW, const Char *txt, FontID font, RGB c) {
-    Coord w = maxW;
+    Coord w;
     Int16 len = StrLen(txt);
-    Boolean fits = true;
+    Boolean fits;       /* unread: Palm's references disagree on what true means */
 
     FntSetFont(font);
-    FntCharsInWidth(txt, &w, &len, &fits);
-    if (fits) {
+    if (FntCharsWidth(txt, len) <= maxW) {
         DrawText(x, y, txt, font, c);
         return;
     }
     w = maxW - FntCharsWidth("...", 3);
-    len = StrLen(txt);
     FntCharsInWidth(txt, &w, &len, &fits);
     SetTextRGB(c);
     WinDrawChars(txt, len, x, y);
