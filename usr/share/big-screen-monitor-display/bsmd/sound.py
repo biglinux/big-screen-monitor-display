@@ -18,7 +18,7 @@ import numpy as np
 
 from traykit import autostart
 
-from . import runtime, settings
+from . import runtime, settings, statusfile
 
 RATE = 22050
 PLAYERS = (["pw-play", "--volume={volume}"], ["paplay", "--volume={pa_volume}"], ["aplay", "-q"])
@@ -97,8 +97,7 @@ def to_wav(signal, volume=1.0):
 
 class Player:
     def __init__(self, cache_dir=None):
-        self.cache_dir = cache_dir or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp",
-                                                   "big-screen-monitor-sounds")
+        self.cache_dir = cache_dir or os.path.join(statusfile.runtime_dir(), "sounds")
         os.makedirs(self.cache_dir, exist_ok=True)
         self.command = next((cmd for cmd in PLAYERS if shutil.which(cmd[0])), None)
         self.last = 0.0

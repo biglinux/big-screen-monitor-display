@@ -84,7 +84,7 @@ def migrate_legacy(app_id):
         return False
     old = os.path.join(directory(), name)
     try:
-        with open(old, encoding="utf-8") as handle:
+        with open(old, encoding="utf-8", errors="replace") as handle:
             text = handle.read()
     except OSError:
         return False

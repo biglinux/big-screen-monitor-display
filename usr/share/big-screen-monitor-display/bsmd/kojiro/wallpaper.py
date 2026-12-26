@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import random
+import threading
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
@@ -23,21 +24,25 @@ log = logging.getLogger("bsmd.kojiro")
 
 _CACHE = collections.OrderedDict()
 CACHE_SIZE = 4
+_CACHE_LOCK = threading.Lock()          # displays and thumbnails render in their own threads
 
 
 def _cached(key, build):
-    if key in _CACHE:
-        _CACHE.move_to_end(key)
-        return _CACHE[key]
+    with _CACHE_LOCK:
+        if key in _CACHE:
+            _CACHE.move_to_end(key)
+            return _CACHE[key]
     value = build()
-    _CACHE[key] = value
-    while len(_CACHE) > CACHE_SIZE:
-        _CACHE.popitem(last=False)
+    with _CACHE_LOCK:
+        _CACHE[key] = value
+        while len(_CACHE) > CACHE_SIZE:
+            _CACHE.popitem(last=False)
     return value
 
 
 def clear_cache():
-    _CACHE.clear()
+    with _CACHE_LOCK:
+        _CACHE.clear()
     _generated.cache_clear()
     _user_image.cache_clear()
 

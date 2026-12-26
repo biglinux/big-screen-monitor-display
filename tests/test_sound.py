@@ -101,6 +101,14 @@ def test_agent_plays_only_new_events(monkeypatch):
     assert run_with(monkeypatch, statuses) == [("squawk", 40), ("laugh", 40), ("squawk", 40)]
 
 
+def test_sounds_never_wait_in_a_shared_directory(monkeypatch, tmp_path):
+    monkeypatch.delenv("RUNTIME_DIRECTORY", raising=False)
+    monkeypatch.delenv("STATE_DIRECTORY", raising=False)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert sound.Player().cache_dir.startswith(str(tmp_path))
+
+
 def test_player_limits_volume_and_pace(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(sound.shutil, "which", lambda name: name if name == "paplay" else None)

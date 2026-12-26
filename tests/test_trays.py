@@ -284,7 +284,7 @@ def test_autostart_enable_disable_and_legacy(tmp_path, monkeypatch):
     legacy = tmp_path / "autostart" / "deepcool-digital.desktop"
     legacy.write_text("[Desktop Entry]\nExec=/usr/bin/other-program\n")
     assert not autostart.migrate_legacy("big-screen-monitor-deepcool") and legacy.exists()   # not ours
-    legacy.write_text("[Desktop Entry]\nExec=/usr/bin/deepcool-digital.sh\n")
+    legacy.write_bytes(b"[Desktop Entry]\nComment=Refrigera\xe7\xe3o\nExec=/usr/bin/deepcool-digital.sh\n")
     assert autostart.migrate_legacy("big-screen-monitor-deepcool")
     assert not legacy.exists() and autostart.is_enabled("big-screen-monitor-deepcool")
 

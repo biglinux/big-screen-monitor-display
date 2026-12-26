@@ -892,6 +892,20 @@ def test_package_roundtrip_and_hostile_archives(tmp_path):
             store.read_package(str(bad))
 
 
+def test_failed_export_keeps_the_package_that_was_there(tmp_path, monkeypatch):
+    package = tmp_path / "share.kojiro.zip"
+    store.export_package(presets.build("glass"), str(package), "Mine")
+    before = package.read_bytes()
+
+    def disk_full(*_args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(settings.os, "replace", disk_full)
+    with pytest.raises(OSError, match="No space"):
+        store.export_package(presets.build("retro"), str(package), "Other")
+    assert package.read_bytes() == before and list(tmp_path.iterdir()) == [package]
+
+
 def _package(path, compression=zipfile.ZIP_STORED, **entries):
     contents = {"config.json": json.dumps(presets.build("minimal")), "metadata.json": "{}",
                 **{name.replace("_", "."): value for name, value in entries.items()}}
