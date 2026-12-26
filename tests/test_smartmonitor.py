@@ -22,7 +22,7 @@ from bsmd import runtime, settings, telemetry
 from bsmd.displays import discovery, registry
 from bsmd.displays.base import DISCONNECTED, TELEMETRY, DisplayError
 from bsmd.displays.smartmonitor import driver as sm_driver
-from bsmd.displays.smartmonitor import fields, imgdat, layout, protocol, settled
+from bsmd.displays.smartmonitor import capture, fields, imgdat, layout, protocol, settled
 from bsmd.kojiro import data as kojiro_data
 from bsmd.kojiro import model as kojiro_model
 
@@ -280,6 +280,23 @@ def make_driver(tmp_path, monkeypatch):
         drv.background_capture = False
         return drv
     return make
+
+
+def test_a_block_always_refused_ends_the_upload(make_driver, stats):
+    class Refusing(FakePanel):
+        refused = 0
+
+        def _handle(self, payload):
+            super()._handle(payload)
+            if self.received:
+                self.received.clear()
+                self.refused += 1
+                self.inbox[:] = [bytes([protocol.NAK]) + bytes(63)]
+    panel = Refusing()
+    drv = make_driver(panel)
+    with pytest.raises(DisplayError, match="refused 5 times"):
+        drv._upload(layout.dashboard_compiled(layout.dashboard_spec(settings.defaults(), stats))[1])
+    assert panel.refused == sm_driver.BLOCK_RETRIES
 
 
 def test_driver_flashes_once_then_pushes_values(make_driver, stats):
@@ -602,6 +619,13 @@ def test_runtime_feeds_the_driver_its_own_frames(tmp_path, stats):
     assert session._driver_progress("block 2/2") is True
 
 
+def test_a_value_in_two_places_shows_what_the_narrow_one_can():
+    atlas = layout.digit_atlas(12)
+    kept = [(0, imgdat.Number(0, (0, 0, 40, 12), (255, 255, 255), atlas),
+             {"cand": "cpu_freq", "part": "whole", "max": top}, index) for index, top in enumerate((999, 99))]
+    assert [binding["max"] for binding in capture.Capture._channels(kept).values()] == [99]
+
+
 # ---------------------------------------------------------------- theme capture (worker process, as in production)
 
 @pytest.mark.parametrize("theme_id", ["standard", "old_computer"])
@@ -620,6 +644,10 @@ def test_themes_are_captured_into_live_widgets(theme_id, stats, tmp_path, monkey
     live = layout.values(picture, dict(stats, cpu_percent=42.0))
     cpu = [int(c) for c, b in picture.bindings.items() if b["cand"] == "cpu_percent" and b.get("part") != "pct"]
     assert cpu and all(live[c] == 42 for c in cpu)
+    for record in numbers:                                          # never more digits than the place has
+        binding = picture.bindings[str(record["channel"])]
+        if binding.get("part") in ("whole", "int", "rate"):
+            assert 10 ** (record["box"][2] // record["widths"][0]) > binding["max"], binding
     # The disk cache serves the next service start without a capture.
     layout._MEMORY.clear()
     again = layout.compiled(theme_spec, values, stats)
@@ -1047,6 +1075,44 @@ def test_a_measured_card_is_drawn_the_same_asleep(stats):
         drawn.append(fields.base_stats(shown, held.held["missing"]))
         assert kojiro_data.metric({"type": "encdec"}, drawn[-1]).big == "111%"
     assert fields._gpu(drawn[0]) == fields._gpu(drawn[1])
+
+
+def _settle(held, stats, day, seconds):
+    for _step in range(0, seconds, 10):
+        day[0] += 10
+        shown = held.view(stats, None, day[0])
+    return shown
+
+
+def test_names_and_sizes_the_telemetry_lost_stay_drawn(stats, day):
+    held = settled.Settled({}, "kojiro")
+    full = dict(stats, hostname="pc", ram_total_mb=16384, disk_total_gb=500.0,
+                gpus=[_card("/a", True, video_engine="VCN")])
+    held.view(full, None, day[0])
+    poor = dict(full, hostname="", ram_total_mb=None, disk_total_gb=900.0, gpus=[_card("/a", False, video_engine=None)])
+    shown = _settle(held, poor, day, 400)
+    assert shown["disk_total_gb"] == 900.0                             # a new picture, without what was lost
+    assert (shown["hostname"], shown["ram_total_mb"]) == ("pc", 16384)
+    assert (fields._gpu(shown)["mem_total_mb"], fields._gpu(shown)["video_engine"]) == (8192, "VCN")
+
+
+def test_a_change_that_comes_and_goes_is_not_drawn(stats, day):
+    held = settled.Settled({}, "standard")
+    small, large = dict(stats, disk_total_gb=500.0), dict(stats, disk_total_gb=900.0)
+    held.view(small, None, day[0])
+    for _turn in range(4):
+        _settle(held, large, day, 200)
+        assert _settle(held, small, day, 200)["disk_total_gb"] == 500.0
+    assert held.changed == 0.0
+    assert _settle(held, large, day, 400)["disk_total_gb"] == 900.0
+
+
+def test_a_value_the_new_card_had_is_not_drawn_missing(stats, day):
+    held = settled.Settled({}, "standard")
+    held.view(dict(stats, gpus=[_card("/a", True)]), None, day[0])
+    _settle(held, dict(stats, gpus=[_card("/b", True)]), day, 100)
+    _settle(held, dict(stats, gpus=[_card("/b", True, temp_value=None)]), day, 300)
+    assert held.held["card"]["id"] == "/b" and "gpu_temp" not in held.held["missing"]
 
 
 def test_the_card_kojiro_names_is_the_one_of_the_layout_drawn():
