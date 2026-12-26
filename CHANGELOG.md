@@ -329,7 +329,7 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 
 ## [5.5.1] — App Android com download direto
 
-- **Baixe o app do celular num link só, sempre a versão mais nova:** [`big-screen-monitor-display.apk`](https://github.com/ruscher/big-screen-monitor-display/releases/latest/download/big-screen-monitor-display.apk) — direto pelo navegador do Android, sem zip e sem conta no GitHub. Passo a passo em [App Android](#android).
+- **Baixe o app do celular num link só, sempre a versão mais nova:** [`big-screen-monitor-display.apk`](https://github.com/ruscher/big-screen-monitor-display/releases/latest/download/big-screen-monitor-display.apk) — direto pelo navegador do Android, sem zip e sem conta no GitHub. Passo a passo em [App Android](README.md#android).
 - Cada versão publicada (tag `v*`) anexa o APK à release do GitHub automaticamente, com uma cópia com a versão no nome e o `SHA256SUMS`.
 - A janela *Adicionar Android…* e a instalação do pacote mostram o mesmo link.
 
@@ -346,7 +346,7 @@ O Big Screen Monitor Display agora fala **28 idiomas**, com as 1731 mensagens tr
 
 ## [5.4.0] — Android como display, Big WindowMaker e bandeja
 
-[Instale o aplicativo **Big Screen Monitor Display**](#android) (Android 5.0+) e adicione o celular em **Meus Displays › Adicionar Android…** lendo o QR Code com a câmera, ou escolhendo o computador na lista e conferindo o mesmo código nas duas telas. O celular vira mais um display, com os mesmos temas (Padrão, GKrellM, Planet, Computador Antigo, Brother Away, Kojiro, Big Media Player), tema e ajustes próprios, e a tela sensível ao toque troca o tema, abre o menu com miniaturas reais e controla o Big Media Player (só o que o player oferece). Os temas continuam sendo desenhados no computador — uma implementação só —, e o celular recebe apenas as áreas que mudaram.
+[Instale o aplicativo **Big Screen Monitor Display**](README.md#android) (Android 5.0+) e adicione o celular em **Meus Displays › Adicionar Android…** lendo o QR Code com a câmera, ou escolhendo o computador na lista e conferindo o mesmo código nas duas telas. O celular vira mais um display, com os mesmos temas (Padrão, GKrellM, Planet, Computador Antigo, Brother Away, Kojiro, Big Media Player), tema e ajustes próprios, e a tela sensível ao toque troca o tema, abre o menu com miniaturas reais e controla o Big Media Player (só o que o player oferece). Os temas continuam sendo desenhados no computador — uma implementação só —, e o celular recebe apenas as áreas que mudaram.
 
 - **Wi-Fi/Ethernet** (desligado por padrão; TLS, aparelhos pareados, endereços públicos bloqueados) ou **cabo USB sem depuração** (acessório Android); ancoragem USB e `adb reverse` também funcionam.
 - Mesma identidade em qualquer transporte: trocar do Wi-Fi para o cabo não cria outro display.
