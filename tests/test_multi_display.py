@@ -308,8 +308,10 @@ def test_disabled_display_is_not_driven(make, fake_panels):
     app, _ = start({"displays": {"usb-3-2": {"enabled": False}}}, scan=bus)
     assert wait_for(lambda: "usb-5-1.4.4" in fake_panels and fake_panels["usb-5-1.4.4"].frames >= 1)
     assert "usb-3-2" not in app.sessions
+    assert [(entry["id"], entry["source"]["profile"]) for entry in app.status()["disabled"]] == [("usb-3-2", "weact_b")]
     settings.save({"displays": {"usb-3-2": {"enabled": True}}}, str(config))
     assert wait_for(lambda: "usb-3-2" in app.sessions)
+    assert app.status()["disabled"] == []
     settings.save({"displays": {"usb-3-2": {"enabled": False}}}, str(config))
     assert wait_for(lambda: "usb-3-2" not in app.sessions)
 

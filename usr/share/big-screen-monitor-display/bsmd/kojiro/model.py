@@ -89,7 +89,7 @@ OPTIONS = {
               "date_format": ("choice", ("auto", "dmy", "mdy", "ymd"), "auto")},
     "distro": {"logo": ("choice", ("auto", "none"), "auto"), "name": ("text", 40, ""),
                "show_name": ("bool", None, True), "circle": ("bool", None, True)},
-    "cores": {"max": ("int", (2, 64), 16)},
+    "cores": {"max": ("int", (2, 64), 64)},
     "ip": {"iface": ("text", 32, "auto")},
     "processes": {"count": ("int", (1, 8), 4), "sort": ("choice", ("cpu", "memory"), "cpu")},
     "text": {"text": ("text", 80, "Kojiro")},
@@ -132,6 +132,9 @@ COMMON = {
     "crit": ("float", (0.0, 200.0), 0.0),
     "blink_critical": ("bool", None, True),
 }
+
+# Common properties whose default is another one for a type.
+TYPE_DEFAULTS = {"clock": {"align": "center"}, "distro": {"align": "center"}}
 
 THEME = {
     "font": ("font", None, "default"),
@@ -185,6 +188,11 @@ def type_label(widget_type):
 
 def default_refresh(widget_type):
     return WIDGET_TYPES[widget_type][4]
+
+
+def _common(widget_type):
+    own = TYPE_DEFAULTS.get(widget_type, {})
+    return {key: (*spec[:2], own.get(key, spec[2])) for key, spec in COMMON.items()}
 
 
 def _coerce(spec, value):
@@ -243,7 +251,7 @@ def _geometry(value, default):
 def new_widget(widget_type, widget_id, x=0.1, y=0.1, ref=(800, 480), **overrides):
     """A widget of ``widget_type`` with default size and options."""
     label, _styles, style, (w, h), _refresh, _metric = WIDGET_TYPES[widget_type]
-    widget = {key: spec[2] for key, spec in COMMON.items()}
+    widget = {key: spec[2] for key, spec in _common(widget_type).items()}
     widget.update({"id": widget_id, "type": widget_type, "style": style, "x": x, "y": y,
                    "w": w / ref[0], "h": h / ref[1],
                    "opts": {key: spec[2] for key, spec in OPTIONS.get(widget_type, {}).items()}})
@@ -263,7 +271,7 @@ def validate_widget(data, problems, prefix="widget"):
     if not isinstance(widget_id, str) or not WIDGET_ID.match(widget_id):
         problems.append(f"{prefix}: invalid id {reprlib.repr(widget_id)}")
         return None
-    clean = _section(data, COMMON, f"{prefix}.{widget_id}", problems)
+    clean = _section(data, _common(widget_type), f"{prefix}.{widget_id}", problems)
     styles = WIDGET_TYPES[widget_type][1]
     clean.update({"id": widget_id, "type": widget_type,
                   "style": data.get("style") if data.get("style") in styles else WIDGET_TYPES[widget_type][2]})

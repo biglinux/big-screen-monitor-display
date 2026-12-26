@@ -12,18 +12,18 @@ import logging
 import os
 import sys
 
-from bsmd import __version__, control
-from bsmd.i18n import N_, _, ngettext
+from bsmd import __version__, control, userstate
+from bsmd.i18n import _, ngettext
 
-from traykit import autostart
-from traykit.base import TrayApp
-from traykit.icons import dot_icon, screen_icon
+from traykit import autostart, states
+from traykit.base import TrayApp, clear_menu, menu_text
+from traykit.icons import dot_icon, panel_foreground, screen_icon
 from traykit.qt import (QAction, QActionGroup, QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QIcon, QLabel,
-                        QMenu, QMessageBox, QPixmap, QPushButton, QSize, QSlider, QTimer, QToolButton, QWidget,
-                        Qt, QtCore)
-from traykit.window import FlowLayout, PanelWindow, muted_label, section_label
+                        QMessageBox, QPixmap, QPushButton, QSize, QSlider, QTimer, QToolButton, QWidget, Qt, QtCore,
+                        exec_app)
+from traykit.window import Chips, FlowLayout, PanelWindow, muted_label, section_label
 
-from . import catalog, states
+from . import catalog
 
 log = logging.getLogger("bsmd.screentray")
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -33,16 +33,9 @@ CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser(
 CARD_SIZE = QSize(168, 112)
 ALL = ""
 
-# Colour of screentray.states -> status pill of the window (traykit.window.STATES).
-PILL = {states.GREEN: "ok", states.YELLOW: "warning", states.RED: "error", states.GREY: "off"}
 # Settings a display must support to receive them (key -> capability in the status).
 NEEDS = {"brightness": "brightness"}
-
-
-def state_file():
-    """Tray choices of this user (last selected display, brightness to restore)."""
-    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                        "big-screen-monitor-display", "screen-tray.json")
+STATE = "screen-tray.json"        # last selected display, brightness to restore
 
 
 def display_name(entry):
@@ -61,33 +54,13 @@ def display_size(entry, orientation):
     return int(width), int(height)
 
 
-def _load_state():
-    try:
-        with open(state_file(), encoding="utf-8") as handle:
-            data = json.load(handle)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _save_state(data):
-    path = state_file()
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-        os.replace(tmp, path)
-    except OSError as error:
-        log.warning("could not save %s: %s", path, error)
-
-
 class ThemeCard(QToolButton):
     """Focusable, checkable card: thumbnail, name; the summary is the tooltip."""
 
     def __init__(self, theme):
         super().__init__()
         self.theme = theme
+        self.thumbnail = None               # key of the picture shown
         self.setCheckable(True)
         self.setAutoRaise(False)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
@@ -123,16 +96,6 @@ QToolButton:checked {
     font-weight: 600;
 }
 QToolButton:disabled { color: palette(placeholder-text); }
-"""
-CHIP_STYLE = """
-QPushButton {
-    border: 1px solid palette(mid);
-    border-radius: 12px;
-    padding: 3px 12px;
-    background: palette(button);
-}
-QPushButton:hover { border-color: palette(highlight); }
-QPushButton:checked { border: 2px solid palette(highlight); background: palette(alternate-base); font-weight: 600; }
 """
 
 
@@ -181,12 +144,9 @@ class ScreenWindow(PanelWindow):
 
         self.variant_title = section_label("")
         body.addWidget(self.variant_title)
-        self.variant_host = QWidget()
-        self.variant_host.setStyleSheet(CHIP_STYLE)
-        self.variant_grid = FlowLayout(self.variant_host)
-        body.addWidget(self.variant_host)
-        self.variant_group = QButtonGroup(self)
-        self.variant_buttons = []
+        self.variants = Chips(lambda variant: owner.choose_theme(self.variant_theme.id, variant))
+        self.variant_theme = None
+        body.addWidget(self.variants)
         self.more_note = muted_label()
         body.addWidget(self.more_note)
 
@@ -222,32 +182,21 @@ class ScreenWindow(PanelWindow):
         self._slider_timer = QTimer(self)
         self._slider_timer.setSingleShot(True)
         self._slider_timer.setInterval(450)
-        self._slider_timer.timeout.connect(lambda: owner.set_brightness(self.slider.value()))
+        self._slider_timer.timeout.connect(self.send_brightness)
+        self._send_brightness = owner.set_brightness
         self.slider.valueChanged.connect(self._slider_moved)
 
         # Orientation.
         body.addWidget(section_label(_("Orientation")))
-        orient_host = QWidget()
-        orient_host.setStyleSheet(CHIP_STYLE)
-        orient = FlowLayout(orient_host)
-        self.orient_group = QButtonGroup(self)
-        self.orient_buttons = {}
-        for key, name in catalog.ORIENTATIONS:
-            button = QPushButton(_(name))
-            button.setCheckable(True)
-            button.clicked.connect(lambda _c=False, k=key: owner.set_orientation(k))
-            self.orient_group.addButton(button)
-            self.orient_buttons[key] = button
-            orient.addWidget(button)
-        body.addWidget(orient_host)
+        self.orientations = Chips(owner.set_orientation, [(key, _(name)) for key, name in catalog.ORIENTATIONS])
+        body.addWidget(self.orientations)
         body.addStretch(1)
 
         self.settings_button = self.add_footer_button(_("Configuration…"), owner.open_configuration,
                                                       _("Open the complete configuration window"))
         self.service_button = self.add_footer_button(_("Restart Service"), owner.service_action)
         self.add_footer_stretch()
-        self.autostart = self.add_session_option(_("Start with the session"),
-                                                 autostart.is_enabled(owner.app_id), owner.set_autostart)
+        self.add_session_option(_("Start with the session"), autostart.is_enabled(owner.app_id), owner.set_autostart)
         self._syncing = False
 
     def _reflow(self, columns):
@@ -281,44 +230,40 @@ class ScreenWindow(PanelWindow):
         if not self._syncing:
             self._slider_timer.start()
 
-    def set_variants(self, theme, current, owner):
-        for button in self.variant_buttons:
-            self.variant_group.removeButton(button)
-            self.variant_grid.removeWidget(button)      # see DeepCoolWindow.set_modes
-            button.deleteLater()
-        self.variant_buttons = []
-        has = bool(theme and theme.variants)
-        self.variant_title.setVisible(has)
-        self.variant_host.setVisible(has)
-        if not has:
-            return
-        self.variant_title.setText(_("Colour scheme") if theme.key != "planet_accent" else _("Accent colour"))
-        for variant in theme.variants:
-            button = QPushButton(_(variant.name))
-            button.setCheckable(True)
-            button.setChecked(variant.id == current)
-            button.clicked.connect(lambda _c=False, t=theme.id, v=variant.id: owner.choose_theme(t, v))
-            self.variant_group.addButton(button)
-            self.variant_buttons.append(button)
-            self.variant_grid.addWidget(button)
+    def brightness_moving(self):
+        """The slider holds a value that was not sent yet."""
+        return self._slider_timer.isActive() or self.slider.isSliderDown()
+
+    def send_brightness(self):
+        self._slider_timer.stop()
+        self._send_brightness(self.slider.value())
+
+    def set_variants(self, theme, current):
+        self.variant_theme = theme
+        variants = theme.variants if theme else ()
+        self.variants.offer([(variant.id, _(variant.name)) for variant in variants], current)
+        self.variant_title.setVisible(bool(variants))
+        self.variants.setVisible(bool(variants))
+        if variants:
+            self.variant_title.setText(_("Colour scheme") if theme.key != "planet_accent" else _("Accent colour"))
 
 
 class ScreenTray(TrayApp):
     app_id = "big-screen-monitor-tray"
     icon_name = "big-screen-monitor-tray"
+    purpose = "Theme, brightness and orientation of the USB displays, from an icon in the panel."
 
     def __init__(self, app, autostarted=False):
         super().__init__(app, autostarted)
-        self.local = _load_state()
+        self.local = userstate.load(STATE)
         # The last display chosen in the menu or the window survives restarts; when it is
         # unplugged it stays selected (shown as unavailable), never silently replaced.
         target = self.local.get("target")
         self.target_id = target if isinstance(target, str) else ALL
-        self._menu_signature = None
         self._thumbs = None
-        self._thumbs_pending = None
-        self._thumb_keys = {}
-        self.menu = QMenu()
+        self._thumb_keys = {}                   # key -> theme of the pictures the gallery wants now
+        self._thumbs_asked = set()              # keys the running renderer was given
+        self._thumbs_failed = set()
         # Phones already paired over USB become displays again when plugged in
         # (Android Open Accessory, asked from this session: bsmd/displays/android/aoa.py).
         from bsmd.displays.android.aoa import AutoSwitcher
@@ -339,15 +284,15 @@ class ScreenTray(TrayApp):
         if palette_changed is not None:
             palette_changed.connect(lambda *_a: self.refresh_tray())
 
-    def tray_menu(self):
-        return self.menu
-
-    def tray_icon(self):
-        return screen_icon(self._icon_state())
-
     # ------------------------------------------------------------ model
     def screens(self):
         return [entry for entry in self.status.displays if control.is_screen(entry)]
+
+    def switched_off(self):
+        """Screens that are connected and switched off in the settings."""
+        names = self.values.get("displays") or {}
+        return [dict(entry, settings={"name": (names.get(entry.get("id")) or {}).get("name")})
+                for entry in self.status.disabled if control.is_screen(entry)]
 
     def target_available(self):
         """False when the remembered display is not in the service status now."""
@@ -381,8 +326,8 @@ class ScreenTray(TrayApp):
 
     def display_states(self):
         """State of every display in the menu, plus a chosen display that is gone."""
-        result = [self.display_state(entry) for entry in self.screens()]
-        if not self.target_available():
+        result = [self.display_state(entry) for entry in self.screens() + self.switched_off()]
+        if self.target_id and self.target_id not in [state.id for state in result]:
             result.append(states.classify({"id": self.target_id, "_name": self.target_label(), "_absent": True},
                                           service_running=self.status.running))
         return result
@@ -390,21 +335,16 @@ class ScreenTray(TrayApp):
     def target_states(self):
         if self.target_id:
             return [s for s in self.display_states() if s.id == self.target_id]
-        return [self.display_state(entry) for entry in self.screens()]
+        # One switched off on purpose is no problem of the others.
+        return [self.display_state(entry) for entry in self.screens() or self.switched_off()]
 
     def _icon_state(self):
         """Colour of the status dot: grey (service), else the worst of the target displays."""
         return states.aggregate(self.target_states(), self.status.running)
 
     def _state_text(self):
-        colour, label, count = states.summary(self.target_states(), self.status.running)
-        if self.status.state == "missing":
-            label = N_("Service not running")
-        text = _(label)
-        if count > 1:
-            text = ngettext("{count} display: {state}", "{count} displays: {state}", count).format(
-                count=count, state=text)
-        return PILL[colour], text
+        colour, label = states.summary(self.target_states(), self.status.running)
+        return states.PILL[colour], _(label) if self.status.running else self.service_text()
 
     def supports(self, key, entry):
         need = NEEDS.get(key)
@@ -413,15 +353,12 @@ class ScreenTray(TrayApp):
     def brightness_supported(self):
         return any(self.supports("brightness", entry) for entry in self.target_entries())
 
-    def orientation_supported(self):
-        # Every raster display can be rotated (the service rotates the frames); a gone one cannot.
-        return bool(self.target_entries())
-
     def select_target(self, display_id):
         """Display that receives the menu's and the window's changes ("" = all of them)."""
         display_id = display_id or ALL
         if display_id == self.target_id:
             return
+        self.flush()
         self.target_id = display_id
         self.local["target"] = display_id
         entry = next((e for e in self.screens() if e.get("id") == display_id), None)
@@ -429,7 +366,7 @@ class ScreenTray(TrayApp):
             self.local["target_name"] = display_name(entry)
         elif not display_id:
             self.local.pop("target_name", None)
-        _save_state(self.local)
+        userstate.save(STATE, self.local)
         log.info("commands now go to %s", display_id or "all displays")
         self._sync_target_combo()
         self.sync()
@@ -446,7 +383,7 @@ class ScreenTray(TrayApp):
         entry = next((e for e in self.screens() if e.get("id") == self.target_id), None)
         if entry is not None and self.local.get("target_name") != display_name(entry):
             self.local["target_name"] = display_name(entry)
-            _save_state(self.local)
+            userstate.save(STATE, self.local)
         self._sync_target_combo()
         self.sync()
 
@@ -476,8 +413,11 @@ class ScreenTray(TrayApp):
     def _target_changed(self, index):
         self.select_target(self.window.target.itemData(index) or ALL)
 
+    def flush(self):
+        if self.window is not None and self.window.brightness_moving():
+            self.window.send_brightness()
+
     def sync(self):
-        """Window, menu, icon and tooltip from the status and the settings."""
         values = self.effective()
         kind, text = self._state_text()
         entries = self.target_entries()
@@ -491,40 +431,43 @@ class ScreenTray(TrayApp):
             if self.status.state != "running":
                 window.empty.setText(_("The monitor service is not running, so nothing reaches the displays. "
                                        "Start it below (administrator authorization)."))
-            elif not self.target_available():
+            elif not self.target_available() and self.target_id not in [e.get("id") for e in self.switched_off()]:
                 window.empty.setText(_("“{name}” is not connected now. Its theme can still be chosen (used when it "
                                        "connects again); brightness and orientation wait for it. Choose another "
                                        "display above.").format(name=self.target_label()))
-            elif not self.screens():
+            elif not self.screens() and not self.switched_off():
                 window.empty.setText(_("Connect a USB display. It appears here a moment after it is plugged in; "
                                        "your choices below are kept and used when it connects."))
             else:
-                window.empty.setText("")
+                problems = [state for state in self.target_states() if state.detail]
+                window.empty.setText("\n".join(
+                    _(state.detail) if len(problems) == 1 else f"{state.name}: {_(state.detail)}"
+                    for state in problems))
             window.empty.setVisible(bool(window.empty.text()))
             theme_id = values.get("theme", "standard")
             for tid, card in window.cards.items():
                 card.setChecked(tid == theme_id)
             theme = catalog.BY_ID.get(theme_id)
-            window.set_variants(theme, theme.current_variant(values) if theme else "", self)
+            window.set_variants(theme, theme.current_variant(values) if theme else "")
             window.more_note.setText(_("More options for this theme are in the configuration window.")
                                      if theme_id in ("kojiro", "big_media_player", "brother_away") else "")
             window.more_note.setVisible(bool(window.more_note.text()))
             brightness = int(values.get("brightness", 70))
             supported = self.brightness_supported() or (not has_screen and self.target_available())
-            window.slider.setValue(max(catalog.BRIGHTNESS_MIN, brightness))
-            window.bright_value.setText(f"{brightness}%" if brightness else _("Off"))
+            if not window.brightness_moving():
+                window.slider.setValue(max(catalog.BRIGHTNESS_MIN, brightness))
+                window.bright_value.setText(f"{brightness}%" if brightness else _("Off"))
             for widget in [window.slider, window.power, *window.preset_buttons]:
                 widget.setEnabled(supported)
             window.power.setText(_("Turn On") if brightness == 0 else _("Turn Off"))
             window.power.setToolTip(_("Switch the backlight off and on again; the theme keeps running."))
-            window.bright_note.setText("" if supported else
+            window.bright_note.setText("" if supported or not self.target_available() else
                                        _("This display has no adjustable backlight (its firmware does not offer "
                                          "it)."))
-            window.bright_note.setVisible(not supported)
-            orientation = values.get("orientation", "horizontal")
-            for key, button in window.orient_buttons.items():
-                button.setChecked(key == orientation)
-                button.setEnabled(self.target_available())
+            window.bright_note.setVisible(bool(window.bright_note.text()))
+            window.orientations.offer([(key, _(name)) for key, name in catalog.ORIENTATIONS],
+                                      values.get("orientation", "horizontal"))
+            window.orientations.setEnabled(self.target_available())
             window.service_button.setText(_("Start Service") if self.status.state != "running"
                                           else _("Restart Service"))
             window._syncing = False
@@ -536,7 +479,6 @@ class ScreenTray(TrayApp):
     def refresh_tray(self):
         if self.tray is None:
             return
-        self.tray.setIcon(screen_icon(self._icon_state()))
         values = self.effective()
         kind, text = self._state_text()
         theme = catalog.BY_ID.get(values.get("theme", "standard"))
@@ -547,7 +489,8 @@ class ScreenTray(TrayApp):
             lines.append(_("Theme: {name}").format(name=_(theme.name)))
         if self.brightness_supported():
             lines.append(_("Brightness: {value}%").format(value=values.get("brightness", 70)))
-        self.tray.setToolTip("\n".join(lines))
+        dot, foreground = self._icon_state(), panel_foreground().name()
+        self.show_in_tray((dot, foreground), lambda: screen_icon(dot, foreground), lines)
 
     # ------------------------------------------------------------ menu
     def _rebuild_menu(self, values, kind, text):
@@ -560,11 +503,9 @@ class ScreenTray(TrayApp):
             return                       # rebuilding an open menu would close it
         self._menu_signature = signature
         menu = self.menu
-        menu.clear()
+        clear_menu(menu)
         # Service first, then the displays: a stopped service is never shown as a display problem.
-        service = (_("Service running") if self.status.running else
-                   _("Service not running") if self.status.state == "missing" else _("Service stopped"))
-        header = menu.addAction(dot_icon(states.GREEN if self.status.running else states.GREY), service)
+        header = menu.addAction(dot_icon(states.GREEN if self.status.running else states.GREY), self.service_text())
         header.setEnabled(False)
         self._add_display_menu(menu, displays)
         menu.addSeparator()
@@ -631,13 +572,14 @@ class ScreenTray(TrayApp):
             return
         if len(displays) == 1 and self.target_id in (ALL, displays[0].id):
             only = displays[0]
-            line = menu.addAction(dot_icon(only.colour), f"{only.name} — {_(only.label)}")
-            line.setToolTip(_(only.detail) if only.detail else "")
+            line = menu.addAction(dot_icon(only.colour), menu_text(f"{only.name} — {_(only.label)}"))
             line.setEnabled(False)
+            if only.detail and self.status.running:
+                menu.addAction(_(only.detail)).setEnabled(False)
             return
         connected = sum(1 for s in displays if s.state == states.CONNECTED)
         sub = menu.addMenu(QIcon.fromTheme("video-display-symbolic"),
-                           _("Display: {name}").format(name=self.target_label()))
+                           menu_text(_("Display: {name}").format(name=self.target_label())))
         sub.setToolTipsVisible(True)
         group = QActionGroup(sub)
         group.setExclusive(True)
@@ -650,7 +592,7 @@ class ScreenTray(TrayApp):
         sub.addAction(every)
         sub.addSeparator()
         for state in displays:
-            action = QAction(dot_icon(state.colour), f"{state.name} — {_(state.label)}", sub, checkable=True)
+            action = QAction(dot_icon(state.colour), menu_text(f"{state.name} — {_(state.label)}"), sub, checkable=True)
             action.setChecked(state.id == self.target_id)
             if state.detail:
                 action.setToolTip(_(state.detail))
@@ -658,33 +600,30 @@ class ScreenTray(TrayApp):
             group.addAction(action)
             sub.addAction(action)
 
-    def set_autostart(self, enabled):
-        super().set_autostart(enabled)
-        if self.window is not None:
-            self.window.autostart.blockSignals(True)
-            self.window.autostart.setChecked(autostart.is_enabled(self.app_id))
-            self.window.autostart.blockSignals(False)
-        self._menu_signature = None
-        self.sync()
-
     # ------------------------------------------------------------ changes
-    def overridden_by(self, updates):
-        """Displays whose own choice for one of ``updates`` "All displays" would replace."""
+    def overridden_by(self, updates, apart=None):
+        """Displays, but ``apart``, whose own choice for one of ``updates`` "All displays" would replace."""
         displays = self.values.get("displays") or {}
-        names = {entry.get("id"): display_name(entry) for entry in self.screens()}
+        names = {entry.get("id"): display_name(entry) for entry in self.status.displays + self.status.disabled}
         found = []
         for display_id, entry in displays.items():
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or display_id == apart:
                 continue
             if any(key in entry and entry[key] != value for key, value in updates.items()):
-                found.append(names.get(display_id, display_id))
+                found.append(entry.get("name") or names.get(display_id, display_id))
         return sorted(found)
 
     def confirm(self, title, text):
-        """Ask before replacing per-display choices (tests replace this)."""
-        answer = QMessageBox.question(self.window if self.window is not None and self.window.isVisible() else None,
-                                      title, text)
-        return answer == QMessageBox.StandardButton.Yes
+        """Ask before replacing per-display choices."""
+        box = QMessageBox(self.window if self.window is not None and self.window.isVisible() else None)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(text)
+        replace = box.addButton(_("Replace"), QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton(_("Cancel"), QMessageBox.ButtonRole.RejectRole))
+        exec_app(box)
+        return box.clickedButton() is replace
 
     def apply(self, updates):
         """Write ``updates`` for the target: one display, or every display.
@@ -692,33 +631,37 @@ class ScreenTray(TrayApp):
         * a chosen display that is gone keeps its theme choices (used when it comes
           back), but brightness and orientation are not sent anywhere else;
         * "All displays" over displays with their own choice asks first, because
-          their individual setting is replaced for good;
+          their individual setting is replaced for good; with a single screen
+          connected only that one changes, and the others keep theirs;
         * a setting that needs a capability (brightness) only goes to the displays
           that have it."""
         if not self.target_available() and set(updates) & {"brightness", "orientation"}:
             log.info("not applied: %s is not connected", self.target_id)
             return False
         screens = self.screens()
-        if not self.target_id and len(screens) > 1:
-            replaced = self.overridden_by(updates)
-            if replaced and not self.confirm(
+        target = self.target_id
+        if not target:
+            only = screens[0].get("id") if len(screens) == 1 else None
+            replaced = self.overridden_by(updates, apart=only)
+            if replaced and only:
+                target = only
+            elif replaced and not self.confirm(
                     _("Apply to all displays?"),
                     _("These displays have their own setting, which will be replaced: {names}.")
                     .format(names=", ".join(replaced))):
                 self.sync()
                 return False
         values = self.values
-        single = screens[0].get("id") if not self.target_id and len(screens) == 1 else None
         for key, value in updates.items():
-            if self.target_id:
-                values = control.set_display(values, self.target_id, key, value)
+            if target:
+                values = control.set_display(values, target, key, value)
             elif key in NEEDS and screens and not all(self.supports(key, entry) for entry in screens):
                 for entry in screens:
                     if self.supports(key, entry):
                         values = control.set_display(values, entry.get("id"), key, value)
             else:
                 values = control.set_global(values, key, value, clear_overrides=True)
-        log.info("apply %s to %s", updates, self.target_id or single or "all displays")
+        log.info("apply %s to %s", updates, target or "all displays")
         self.save(values, lambda ok, message: self.window and ok and message and
                   self.window.show_message(message))
         self.sync()
@@ -746,7 +689,7 @@ class ScreenTray(TrayApp):
         restore = self.local.setdefault("restore_brightness", {})
         if current > 0:
             restore[key] = current
-            _save_state(self.local)
+            userstate.save(STATE, self.local)
             self.apply({"brightness": 0})
         else:
             self.apply({"brightness": int(restore.get(key) or 70)})
@@ -755,34 +698,10 @@ class ScreenTray(TrayApp):
         if orientation != self.effective().get("orientation"):
             self.apply({"orientation": orientation})
 
-    def service_action(self):
-        if self.status.state == "running":
-            self.restart_service()
-            return
-
-        def finished(result, error):
-            ok, message = result if error is None else (False, str(error))
-            if not ok:
-                self.notify(_("Could not start the service"), message, error=True)
-            self.poll(force=True)
-
-        self.run_async(lambda: control.service("enable"), finished)
-
     # ------------------------------------------------------------ thumbnails
     def show_window(self, no_tray=False):
         super().show_window(no_tray)
         self.request_thumbnails()
-
-    def _thumb_jobs(self):
-        values = self.effective()
-        entries = self.target_entries()
-        size = display_size(entries[0], values.get("orientation", "horizontal")) if entries else (480, 320)
-        theme_id = values.get("theme", "standard")
-        jobs = []
-        for theme in catalog.THEMES:
-            variant = theme.current_variant(values) if theme.variants else ""
-            jobs.append((theme.id, "", catalog.theme_values(theme.id, variant)))
-        return size, jobs, theme_id
 
     def _key(self, theme_id, overrides, size):
         theme = catalog.BY_ID[theme_id]
@@ -792,26 +711,31 @@ class ScreenTray(TrayApp):
         blob = json.dumps([__version__, theme_id, size, relevant], sort_keys=True, default=str)
         return hashlib.sha1(blob.encode()).hexdigest()[:16]
 
+    def _show_thumbnail(self, theme_id, key):
+        """Whether the card shows the picture ``key``, now or already."""
+        card = self.window.cards[theme_id]
+        path = os.path.join(CACHE_DIR, f"{key}.png")
+        if card.thumbnail != key and os.path.exists(path):
+            card.set_picture(path)
+            card.thumbnail = key
+        return card.thumbnail == key
+
     def request_thumbnails(self):
         if self.window is None:
             return
-        size, jobs, _theme = self._thumb_jobs()
+        values, entries = self.effective(), self.target_entries()
+        size = display_size(entries[0], values.get("orientation", "horizontal")) if entries else (480, 320)
+        self._thumb_keys = {}
         items = []
-        for theme_id, _variant, overrides in jobs:
-            key = self._key(theme_id, overrides, size)
-            self._thumb_keys[key] = theme_id
-            path = os.path.join(CACHE_DIR, f"{key}.png")
-            if os.path.exists(path):
-                self.window.cards[theme_id].set_picture(path)
-            else:
-                items.append({"key": key, "theme": theme_id, "values": overrides})
-        if not items:
-            return
-        job = {"size": list(size), "out": CACHE_DIR, "items": items}
-        if self._thumbs is not None:
-            self._thumbs_pending = job                 # one renderer at a time; keep the latest request
-            return
-        self._start_thumbs(job)
+        for theme in catalog.THEMES:
+            chosen = catalog.theme_values(theme.id, theme.current_variant(values) if theme.variants else "")
+            key = self._key(theme.id, chosen, size)
+            self._thumb_keys[key] = theme.id
+            if not self._show_thumbnail(theme.id, key) and key not in self._thumbs_failed:
+                items.append({"key": key, "theme": theme.id, "values": chosen})
+        if items and self._thumbs is None:          # one renderer at a time; its end asks for the rest
+            self._thumbs_asked = {item["key"] for item in items}
+            self._start_thumbs({"size": list(size), "out": CACHE_DIR, "items": items})
 
     def _start_thumbs(self, job):
         process = QtCore.QProcess(self)
@@ -832,14 +756,15 @@ class ScreenTray(TrayApp):
             word, _sep, rest = line.partition(" ")
             key = rest.split(" ")[0]
             theme_id = self._thumb_keys.get(key)
-            if word == "done" and theme_id and self.window is not None:
-                self.window.cards[theme_id].set_picture(os.path.join(CACHE_DIR, f"{key}.png"))
+            if word == "done":
+                self._thumbs_asked.discard(key)
+                if theme_id and self.window is not None:
+                    self._show_thumbnail(theme_id, key)
             elif word == "fail":
                 log.warning("thumbnail failed: %s", rest)
 
     def shutdown(self):
         super().shutdown()
-        self._thumbs_pending = None
         process, self._thumbs = self._thumbs, None
         if process is not None:
             process.blockSignals(True)            # no callback on a half-destroyed app
@@ -851,6 +776,7 @@ class ScreenTray(TrayApp):
         self._thumbs_output(process)
         process.deleteLater()
         self._thumbs = None
-        if self._thumbs_pending is not None:
-            job, self._thumbs_pending = self._thumbs_pending, None
-            self._start_thumbs(job)
+        self._thumbs_failed |= self._thumbs_asked        # not made now, not made two seconds later
+        self._thumbs_asked = set()
+        if self.window is not None and self.window.isVisible():
+            self.request_thumbnails()

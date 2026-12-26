@@ -74,7 +74,7 @@ class ThemeGallery:
             card = ui.Card(_(info.name.split(" — ")[0]), _(SHORT.get(info.id, info.description)),
                            icon="applications-graphics-symbolic")
             self.grid.add_card(info.id, card)
-        self.grid.set_filter_func(self._matches)
+        self.grid.filter(self._matches)
         intro = ui.caption(_("Every preview is drawn by the same engine that feeds the display, at the size of "
                              "your display. Pick a theme to see it larger and adjust it."))
         self.empty = Adw.StatusPage(icon_name="system-search-symbolic", title=_("No theme found"),
@@ -87,13 +87,13 @@ class ThemeGallery:
     # ------------------------------------------------------------ cards
     def _search_changed(self):
         self.grid.invalidate_filter()
-        self.empty.set_visible(not any(self._matches_id(key) for key in self.grid.cards))
+        self.empty.set_visible(not any(self._matches(key) for key in self.grid.cards))
 
-    def _matches(self, child):
+    def _matches(self, theme_id):
         text = self.search.get_text().strip().lower()
         if not text:
             return True
-        info = themes.REGISTRY[child.get_child().key]
+        info = themes.REGISTRY[theme_id]
         haystack = " ".join((_(info.name), _(info.description), _(SHORT.get(info.id, "")), info.id)).lower()
         return text in haystack
 
@@ -102,25 +102,14 @@ class ThemeGallery:
         values = self.window.values
         saved = self.window.saved
         size = self.window._device_size()
-        visible = 0
         for theme_id, card in self.grid.cards.items():
             info = themes.REGISTRY[theme_id]
             card.set_selected(values.get("theme") == theme_id, _("Selected"))
-            in_use = saved.get("theme") == theme_id or any(
-                isinstance(entry, dict) and entry.get("theme") == theme_id
-                for entry in (saved.get("displays") or {}).values())
-            card.set_badge(_("In use") if in_use else None)
+            card.set_badge(_("In use") if self.window._theme_used(theme_id, saved) else None)
             key = ("theme", theme_id, size, theme_signature(values, info))
             snapshot = dict(values)
             self.window.thumbnailer.request(key, lambda t=theme_id, v=snapshot: render_theme(t, v, size),
                                             card.set_texture)
-            visible += 1 if self._matches_id(theme_id) else 0
-        self.empty.set_visible(visible == 0)
-
-    def _matches_id(self, theme_id):
-        text = self.search.get_text().strip().lower()
-        info = themes.REGISTRY[theme_id]
-        return not text or text in " ".join((_(info.name), _(info.description), info.id)).lower()
 
     # ------------------------------------------------------------ detail pages
     def open_theme(self, theme_id):
@@ -129,7 +118,7 @@ class ThemeGallery:
             page = self._build_detail(theme_id)
             self.details[theme_id] = page
         self._sync_detail(theme_id)
-        self.nav.push(page)
+        ui.open_page(self.nav, self.page, page)
 
     def _build_detail(self, theme_id):
         info = themes.REGISTRY[theme_id]
@@ -138,7 +127,6 @@ class ThemeGallery:
         use = Gtk.Button(label=_("Use This Theme"), tooltip_text=_("Select it for every display; Apply sends it"))
         use.add_css_class("suggested-action")
         use.connect("clicked", lambda _b: self._use(theme_id))
-        header_end = [use]
         about = Adw.PreferencesGroup(title=_("About"))
         description = Adw.ActionRow(title=_(info.description), title_lines=4)
         description.add_css_class("property")
@@ -164,7 +152,7 @@ class ThemeGallery:
         for group in side:
             options.append(group)
         content = ui.page_layout(ui.adaptive_split(preview, options), maximum=1400)
-        page = ui.navigation_page(title, content, tag=f"theme-{theme_id}", header_end=header_end)
+        page = ui.navigation_page(title, content, tag=f"theme-{theme_id}", main_action=use)
         page.use_button = use
         return page
 
@@ -187,8 +175,8 @@ class ThemeGallery:
         if changed:
             self.window.values["displays"] = displays
             self.window._refresh_dirty()
-            if hasattr(self.window, "displays_page"):
-                self.window.displays_page.refresh(force=True)
+            self.window.displays_page.sync_pages()
+            self.window.displays_page.refresh(force=True)
         self._sync_detail(theme_id)
         self.refresh()
         self.window.toast(_("Theme selected. Press Apply to send it to the display."))

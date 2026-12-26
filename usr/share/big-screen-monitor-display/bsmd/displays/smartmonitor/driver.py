@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from ..base import (DISCONNECTED, NEEDS_REPLUG, NOT_FOUND, PROTOCOL, TIMEOUT, DeviceInfo, DisplayError, TelemetryDriver,
                     Transfer)
 from ..deepcool.hid import Hidraw
-from . import layout, protocol
+from . import fields, layout, protocol, settled
 
 log = logging.getLogger("bsmd.smartmonitor")
 
@@ -45,7 +45,7 @@ MEDIA_INTERVAL = {"economy": 1.0, "balanced": 0.25, "auto": 0.2, "fluid": 0.1}
 IDLE_INTERVAL = 1.0
 CLOCK_EVERY = 1.0             # the clock / backlight report
 DATA_WAIT = 15.0              # the first picture waits this long for data being sampled
-PRECAPTURE_IDLE = 45.0        # quiet this long: the other themes are adapted ahead of a switch
+PRECAPTURE_IDLE = 45.0        # quiet this long after a switch: the other themes are adapted ahead of the next
 FLASH_SETTLE = 4.0            # a new picture waits until the settings stop changing (editing a theme)
 STUCK_REPROBE = 60.0          # a stuck panel on the same USB address is tried again this often
 
@@ -56,6 +56,24 @@ STUCK_REPROBE = 60.0          # a stuck panel on the same USB address is tried a
 # stuck: {usb_path: (bus:address, when)}, so retries cost nothing until the
 # panel is plugged in again (it then gets a new address).
 _STUCK = {}
+
+# A panel that breaks every upload has its flash erased and written each time: wait after a
+# failed one, twice as long each time. {usb_path: FailedUpload}, kept here because the
+# runtime makes a new driver after an error, like the picture each panel shows.
+UPLOAD_WAIT, UPLOAD_WAIT_MAX = 60.0, 3600.0
+REPLUG_EVERY = 600.0          # a panel plugged in again is tried at once, but one that keeps dropping off is not
+_FAILED_UPLOADS = {}
+_SHOWN = {}
+
+
+@dataclass
+class FailedUpload:
+    theme: str
+    failures: int
+    when: float
+    until: float              # the next attempt
+    address: str = ""         # "bus:address" while it waits: a replugged panel gets another one
+    replugged: float = -1e9   # when a replug last brought an attempt forward
 
 
 class _Hid(Hidraw):
@@ -74,6 +92,7 @@ class Frame:
     values: dict = field(default_factory=dict)
     brightness: int = 70
     created: float = field(default_factory=time.time)
+    waits: bool = False       # its data is still being sampled
 
     def describe(self):
         return {"layout": self.key, "theme": self.spec.get("theme", "dashboard"),
@@ -111,11 +130,13 @@ STUCK_UPLOAD_MESSAGE = ("the panel stopped answering after an interrupted theme 
 
 def _lacks_data(settings, stats):
     """True when a theme shows optional data the collector only samples while that
-    theme is shown (Kojiro fans, the Standard process list): adapted ahead now, it
-    would leave them out."""
+    theme is shown (Kojiro fans, the Standard process list) or a rate whose second
+    sample is still to come: adapted ahead now, it would leave them out."""
     from ...runtime import _telemetry_needs
     needs = _telemetry_needs(settings) or {}
-    return bool((needs.get("fans") and not stats.get("fans")) or (needs.get("processes") and not stats.get("procs")))
+    return bool(stats.get("cpu_power_status") == "warming" or
+                (needs.get("fans") and not stats.get("fans")) or
+                (needs.get("processes") and not stats.get("procs")))
 
 
 def state_dir():
@@ -152,7 +173,11 @@ class SmartMonitorHid(TelemetryDriver):
         self.brightness = 70
         safe = (usb_path or "default").replace("/", "_")
         self.state_path = state_path or os.path.join(state_dir(), f"smartmonitor-{safe}.json")
-        self.flashed = self._load_state()
+        state = self._load_state()
+        self.flashed = state.get("layout")           # look of the picture on the panel, None when not known
+        self._saved = {name: state.get(name) for name in ("held", "changed")}      # Settled.state of that picture
+        self.settled = settled.Settled(state, None)
+        self._upload_waits = True      # a picture still has to be sent, until a frame shows otherwise
         self.on_progress = None        # set by the runtime: called per block, returns True to abort
         self.picture = None            # layout.Compiled being shown
         self.last_flash = -1e9
@@ -165,27 +190,43 @@ class SmartMonitorHid(TelemetryDriver):
         self._wanted = (None, -1e9, False)   # (picture key asked for, since, while editing): FLASH_SETTLE
         self.precapture = True         # adapt the other themes ahead of a switch (see PRECAPTURE_IDLE)
         self._pre = None               # the thread doing it
-        self._pre_done = None          # signature of the settings it was done for
+        self._pre_theme = None         # the theme on the panel when it was last done
         self._started = time.monotonic()
 
     # ------------------------------------------------------------ state
     def _load_state(self):
         try:
             with open(self.state_path, encoding="utf-8") as handle:
-                return json.load(handle).get("layout")
-        except (OSError, ValueError, AttributeError):
-            return None
+                state = json.load(handle)
+        except (OSError, ValueError):
+            return {}
+        return state if isinstance(state, dict) else {}
 
-    def _save_state(self, key, size):
+    def _save_state(self, look):
+        self._saved = self.settled.state()
         try:
             os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
             tmp = self.state_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as handle:
-                json.dump({"layout": key, "bytes": size, "flashed": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, handle)
+                json.dump({**self._saved, "layout": look}, handle)
             os.replace(tmp, self.state_path)
         except OSError as error:
             log.warning("could not remember the flashed SmartMonitor layout: %s", error)
-        self.flashed = key
+        self.flashed = look
+
+    def _remember(self):
+        """What the picture is drawn for, before it is sent: the limit on the pictures nobody
+        asked for counts one that fails too."""
+        if self.settled.state() != self._saved:
+            self._save_state(self.flashed)
+
+    def forget_picture(self):
+        """Flash again on the next frame, drawn for the computer as it is then: the panel may
+        hold a picture this program did not send (another unit on the port, the vendor's
+        program)."""
+        _FAILED_UPLOADS.pop(self.usb_path, None)
+        self.settled = settled.Settled({"changed": self.settled.changed}, None)
+        self._save_state(None)
 
     # ------------------------------------------------------------ contract
     def open(self):
@@ -208,15 +249,27 @@ class SmartMonitorHid(TelemetryDriver):
                 _STUCK[self.usb_path] = (address, time.monotonic())
             raise DisplayError(NEEDS_REPLUG, STUCK_MESSAGE, getattr(error, "cause", None)) from None
         _STUCK.pop(self.usb_path, None)
+        failed = _FAILED_UPLOADS.get(self.usb_path)
+        if failed is not None and failed.address and address != failed.address:
+            failed.address, now = address, time.monotonic()
+            if now - failed.replugged >= REPLUG_EVERY:
+                failed.until = failed.replugged = now
         self.info = DeviceInfo(self.DRIVER, self.MODEL, *layout.SIZE, f"usb {self.usb_path}",
                                {"hidraw": self.hid.path, "product": self.product, "flashed_layout": self.flashed or "",
                                 "protocol": "SmartMonitor HID (img.dat + channels)"})
         return self.info
 
     def build_frame(self, settings, stats, now=None):
-        theme_spec = layout.spec(settings, stats)
+        now_mono, theme = time.monotonic(), settings.get("theme")
+        if self.settled.theme != theme:
+            self.settled = settled.Settled(self._saved, theme)
+        # Until its data is sampled the first frame waits, and says nothing about the computer.
+        waits = self.picture is None and _lacks_data(settings, stats) and now_mono - self._started < DATA_WAIT
+        held = settled.Settled({}, theme) if waits else self.settled
+        stats = held.view(stats, fields.chosen_card(settings), now_mono)
+        theme_spec = layout.spec(settings, stats, missing=held.held["missing"])
         frame = Frame(layout.key(theme_spec), theme_spec, dict(settings), dict(stats),
-                      brightness=int(settings.get("brightness", 70)))
+                      brightness=int(settings.get("brightness", 70)), waits=waits)
         picture = self.picture
         if picture is not None and picture.source_key == frame.key:
             frame.values = layout.values(picture, stats, now)
@@ -302,22 +355,33 @@ class SmartMonitorHid(TelemetryDriver):
     def present(self, frame):
         start = time.monotonic()
         sent = 0
-        if self.picture is None and _lacks_data(frame.settings, frame.stats) and \
-                start - self._started < DATA_WAIT:
-            return Transfer(0, 0, False, 0.0)            # the first picture waits for its data
+        if frame.waits:
+            return Transfer(0, 0, False, 0.0)
         picture = self._adapt(frame)
-        if picture.key != self.flashed:
+        self._upload_waits = picture.look != self.flashed
+        if self._upload_waits and self._must_wait(picture, start):
+            # The picture before it is still there unless the upload got as far as erasing it.
+            picture = _SHOWN.get(self.usb_path)
+            if picture is None or picture.look != self.flashed:
+                sent = self._send_clock(frame, start)
+                return Transfer(sent, int(bool(sent)), False, time.monotonic() - start)
+            frame.values = layout.values(picture, frame.stats)
+        elif self._upload_waits:
+            self._remember()
             sent += self.flash(picture)
+            self._upload_waits = False
             self._clock_at = -1e9                        # the panel restarted
+        elif picture.source_key == frame.key:            # another computer, the same picture
+            if self.settled.changed > (self._saved["changed"] or 0.0):
+                self.settled.undrawn()
+            self._remember()
+        _SHOWN[self.usb_path] = picture
         if not frame.values:
             frame.values = layout.values(picture, frame.stats)
         media = frame.stats.get("media") if isinstance(frame.stats.get("media"), dict) else {}
         self._playing = bool(media.get("present")) and media.get("status") == "Playing"
-        self.brightness = frame.brightness
         now = time.monotonic()
-        if now - self._clock_at >= CLOCK_EVERY or self._clock_brightness != self.brightness:
-            sent += self.hid.write(protocol.datetime_report(datetime.datetime.now(), self.brightness))
-            self._clock_at, self._clock_brightness = now, self.brightness
+        sent += self._send_clock(frame, now)
         # Every value in every update. Measured: sending only the changed channels left
         # the panel showing frozen values after a flash, although it took the reports.
         for packet in protocol.sensor_reports(frame.values):
@@ -326,21 +390,30 @@ class SmartMonitorHid(TelemetryDriver):
         self._maybe_precapture(frame, now)
         return Transfer(sent, 1, True, time.monotonic() - start)
 
+    def _send_clock(self, frame, now):
+        self.brightness = frame.brightness
+        if now - self._clock_at < CLOCK_EVERY and self._clock_brightness == self.brightness:
+            return 0
+        sent = self.hid.write(protocol.datetime_report(datetime.datetime.now(), self.brightness))
+        self._clock_at, self._clock_brightness = now, self.brightness
+        return sent
+
     def _maybe_precapture(self, frame, now):
-        """Adapt the other themes in the background once things are quiet, so that
-        switching theme only costs the flash (a capture takes 2 to 10 s)."""
+        """Adapt the other themes in the background once things are quiet after a switch:
+        the next one then only costs the flash (a capture takes 2 to 10 s). Not before the
+        first switch: the pictures hold the date, so most would never be shown."""
+        current = frame.settings.get("theme")
+        if self._pre_theme is None:
+            self._pre_theme = current
+        if current == self._pre_theme:
+            return
         if not self.precapture or (self._pre is not None and self._pre.is_alive()):
             return
         if (self._job is not None and not self._job["done"].is_set()) or \
                 now - max(self._wanted[1], self.last_flash, self._started) < PRECAPTURE_IDLE:
             return
-        settings = {k: v for k, v in frame.settings.items() if k != "theme"}
-        signature = layout.key({"settings": settings, "hw": layout._hardware(frame.stats)})
-        if signature == self._pre_done:
-            return
-        self._pre_done = signature
+        self._pre_theme = current
         stats = {k: v for k, v in frame.stats.items() if k != "media"}
-        current = frame.settings.get("theme")
 
         def work():
             from . import capture
@@ -486,16 +559,46 @@ class SmartMonitorHid(TelemetryDriver):
                  picture.spec.get("theme", "dashboard"), len(data), (len(data) + protocol.BLOCK - 1) // protocol.BLOCK,
                  self.usb_path)
         started = time.monotonic()
-        sent = self.upload(data)
+        try:
+            sent = self.upload(data)
+        except DisplayError as error:
+            if error.kind == NEEDS_REPLUG or "interrupted" in str(error):
+                raise
+            failed, now = _FAILED_UPLOADS.get(self.usb_path), time.monotonic()
+            failures = failed.failures if failed else 0
+            wait = min(UPLOAD_WAIT_MAX, UPLOAD_WAIT * 2 ** min(failures, 10))
+            _FAILED_UPLOADS[self.usb_path] = FailedUpload(
+                picture.source_spec.get("theme"), failures + 1, now, now + wait,
+                replugged=failed.replugged if failed else -1e9)
+            raise DisplayError(error.kind, f"{error.args[0]}; the next upload waits "
+                               f"{self.retry_in() / 60:.0f} min", error.cause) from None
+        _FAILED_UPLOADS.pop(self.usb_path, None)
         self.uploads += 1
         self.last_flash = time.monotonic()
-        self._save_state(picture.key, len(data))
+        self._save_state(picture.look)
         log.info("SmartMonitor picture flashed in %.1f s", time.monotonic() - started)
         self._await_restart()
         if self.info is not None:
-            self.info.details["flashed_layout"] = picture.key
+            self.info.details["flashed_layout"] = picture.look
             self.info.details["hidraw"] = self.hid.path
         return sent
+
+    def _must_wait(self, picture, now):
+        """Whether ``picture`` waits after a failed upload. Another theme does not: the
+        person may be getting rid of the one that fails."""
+        failed = _FAILED_UPLOADS.get(self.usb_path)
+        if failed is not None and failed.theme != picture.source_spec.get("theme"):
+            del _FAILED_UPLOADS[self.usb_path]
+        elif failed is not None and not failed.address and now - failed.when > REENUMERATE_WAIT:
+            failed.address = usb_address(self.usb_path)      # not sooner: it restarts by itself after a failure
+        return bool(self.retry_in())
+
+    def retry_in(self):
+        """Seconds until a picture whose upload failed is sent again; None when none waits."""
+        failed = _FAILED_UPLOADS.get(self.usb_path) if self._upload_waits else None
+        if failed is None:
+            return None
+        return max(0.0, failed.until - time.monotonic())
 
     def upload(self, data):
         """Upload ``img.dat`` bytes, recovering from a transfer left open or refused."""
@@ -534,6 +637,7 @@ class SmartMonitorHid(TelemetryDriver):
     def _upload(self, data):
         self._progress("entering upload mode")
         self._enter_ymodem()
+        self._save_state(None)          # the first block erases the picture the panel holds
         sent = self._send(protocol.metadata_block("img.dat", len(data)), protocol.ACK_MORE, "metadata")
         total = (len(data) + protocol.BLOCK - 1) // protocol.BLOCK
         for index, (reports, want) in enumerate(protocol.data_blocks(data), start=1):

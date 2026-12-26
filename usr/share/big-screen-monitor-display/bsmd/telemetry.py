@@ -210,7 +210,7 @@ def _empty_gpu(path=None, name="GPU"):
     # measured (amdgpu's gpu_busy_percent, NVML) or is just the 0 placeholder,
     # so a theme shows "—" instead of a fake 0 % (Intel, NVIDIA without NVML).
     return {"path": path, "name": name, "percent": 0.0, "usage_known": False, "mem_used_mb": 0, "mem_total_mb": 0,
-            "enc_percent": 0.0, "temp": "?°C", "temp_value": None, "vendor": "", "pci_slot": "",
+            "enc_percent": None, "temp": "?°C", "temp_value": None, "vendor": "", "pci_slot": "",
             "usage_history": [0] * HISTORY_LEN, "mem_history": [0] * HISTORY_LEN}
 
 
@@ -334,13 +334,6 @@ class EnergyCounter:
                 except OSError:
                     continue
         return cls([], "", "unavailable")
-
-    def _read_total(self):
-        total = 0
-        for path, _limit in self.sources:
-            with open(path, encoding="ascii") as handle:
-                total += int(handle.read().strip())
-        return total
 
     def sample(self, now):
         """Watts since the previous sample, or None (status says why)."""
@@ -516,6 +509,7 @@ class Collector:
         self._stop = threading.Event()
         self._active = threading.Event()      # cleared while no display is there to show anything
         self._active.set()
+        self.sampled = threading.Event()      # set while SYSTEM_STATS holds readings
         self._thread = None
         self._last = {}
         self._want_processes = True    # the runtime turns it off for themes without a process list
@@ -621,6 +615,7 @@ class Collector:
         while not self._stop.is_set():
             if not self._active.is_set():
                 SYSTEM_STATS["valid"] = False      # a display plugged in later waits for a new sample
+                self.sampled.clear()
                 self._procs_warmup = True
                 if self.heartbeat:
                     self.heartbeat.progress()
@@ -668,6 +663,7 @@ class Collector:
         _advance_marquee(longest, "gpu_marquee_offset", "gpu_marquee_dir")
         SYSTEM_STATS["valid"] = True
         SYSTEM_STATS["sampled_at"] = time.time()
+        self.sampled.set()
 
     def _sample_cpu(self):
         total = psutil.cpu_percent(interval=None)
@@ -1010,7 +1006,7 @@ class Collector:
         vcn = os.path.join(device, "vcn_busy_percent")
         if os.path.exists(vcn):
             value = _read(vcn)
-            gpu["enc_percent"] = float(value) if value.isdigit() else 0.0
+            gpu["enc_percent"] = float(value) if value.isdigit() else None
             gpu["video_engine"] = "VCN"        # AMD: one figure for encode + decode
         hwmon = gpu.get("hwmon")
         if hwmon:

@@ -290,9 +290,6 @@ SCHEMA = {
 for _key in GK_KEYS:
     SCHEMA[_key] = (*BOOL, _key not in GK_DEFAULT_OFF)
 
-# Keys whose change needs the driver to be reopened (no process restart).
-DEVICE_KEYS = ("model",)
-
 # Per-display entries ("displays": {"usb-5-1.4.4": {...}}): these keys plus
 # any SCHEMA key a display may override (theme, orientation, brightness,
 # theme options...). Global-only keys cannot be overridden.
@@ -588,13 +585,13 @@ def atomic_write_json(path, data, mode=0o644, durable=False):
     """Write JSON atomically (temp file + rename). ``durable`` waits for the disk:
     only for the settings, never for state written while frames are drawn."""
     text = json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-    _atomic_write(path, text.encode("utf-8"), mode, durable)
+    atomic_write(path, text.encode("utf-8"), mode, durable)
 
 
-def _atomic_write(path, content, mode=0o644, durable=False):
+def atomic_write(path, content, mode=0o644, durable=False):
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=directory)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=directory)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(content)
@@ -665,7 +662,7 @@ def _write(settings, path):
         problems.append(f"the damaged settings file was kept as {kept}")
     else:
         with contextlib.suppress(OSError):
-            _atomic_write(backup_path(path), previous)
+            atomic_write(backup_path(path), previous)
     atomic_write_json(path, clean, durable=True)
     return clean, problems
 

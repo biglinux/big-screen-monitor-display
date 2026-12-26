@@ -61,7 +61,6 @@ OVERRIDE_KEYS = ("theme", "brightness", "orientation", "std_scheme", "gk_theme_c
                  "android_auto_rotate", "android_keep_screen_on", "android_burn_in")
 # Big Media Player controls a touch panel may send to the media agent (MPRIS).
 MEDIA_ACTIONS = ("play_pause", "next", "previous", "volume_up", "volume_down", "mute")
-PAGES = ("bar", "menu", "themes", "style", "orientation", "test")
 
 # Adwaita (dark) colours, as in the configuration window.
 HEADER = (36, 36, 40, 250)

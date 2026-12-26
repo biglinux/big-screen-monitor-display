@@ -6,6 +6,7 @@ error), ``detail`` and an optional ``fix`` naming a helper action
 """
 
 import grp
+import math
 import os
 import stat
 import subprocess
@@ -13,11 +14,20 @@ import time
 
 from . import SERVICE_NAME, control, runtime, settings
 from .displays import discovery
-from .i18n import _, ngettext
+from .i18n import N_, _, ngettext
 
 UDEV_RULE = "/usr/lib/udev/rules.d/70-big-screen-monitor-display.rules"
 HELPER = "/usr/lib/big-screen-monitor-display/bsm-helper"
 SERVICE_GROUP = "big-screen-monitor"
+# Names of what the service, systemd and the discovery report, the same in every window.
+STATE_TEXT = {"healthy": N_("Working"), "degraded": N_("Transient errors"), "recovering": N_("Reconnecting"),
+              "disconnected": N_("Not connected"), "retrying": N_("Retrying"), "failed": N_("Not responding"),
+              "starting": N_("Starting"), "stopped": N_("Stopped")}
+UNIT_STATE = {"active": N_("Running"), "inactive": N_("Stopped"), "failed": N_("Failed"),
+              "activating": N_("Starting"), "deactivating": N_("Stopping"), "enabled": N_("Enabled"),
+              "disabled": N_("Disabled"), "masked": N_("Blocked (masked)"), "not-found": N_("Not installed")}
+CONFIDENCE = {"confirmed": N_("Confirmed"), "probable": N_("Probable"), "ambiguous": N_("Ambiguous — choose the model"),
+              "unknown": N_("Unknown")}
 
 
 def systemctl_query(*args):
@@ -27,6 +37,11 @@ def systemctl_query(*args):
         return result.stdout.strip() or result.stderr.strip()
     except (OSError, subprocess.SubprocessError) as error:
         return f"error: {error}"
+
+
+def unit_state(answer):
+    """What :func:`systemctl_query` answered, in the user's words; an error stays as it is."""
+    return _(UNIT_STATE[answer]) if answer in UNIT_STATE else answer
 
 
 def find_usb_devices(sysfs=discovery.SYSFS):
@@ -57,9 +72,16 @@ def _node_access(node):
     return (stat.S_IMODE(info.st_mode), group), None
 
 
-def _check(id_, title, ok, detail, severity="error", fix=None):
+def _check(id_, title, ok, detail, severity="error", fix=None, display=None):
     return {"id": id_, "title": title, "ok": bool(ok), "detail": detail,
-            "severity": "info" if ok else severity, "fix": None if ok else fix}
+            "severity": "info" if ok else severity, "fix": None if ok else fix, "display": display}
+
+
+def _recovery(status):
+    """Fix of a display or of the service: only Reconnect sends a picture that waits before its time."""
+    if describe_upload_wait(status):
+        return {"fix": "reconnect", "display": status.get("id")}
+    return {"fix": "recover" if status.get("state") in ("degraded", "failed", "retrying") else None}
 
 
 def run_checks(status_file=None):
@@ -67,12 +89,13 @@ def run_checks(status_file=None):
     active = systemctl_query("is-active")
     enabled = systemctl_query("is-enabled")
     checks.append(_check("service_active", _("Background service running"), active == "active",
-                         _("State: {state}").format(state=active), fix="restart"))
+                         _("State: {state}").format(state=unit_state(active)), fix="restart"))
     checks.append(_check("service_enabled", _("Service starts with the computer"), enabled == "enabled",
-                         _("State: {state}").format(state=enabled), severity="warning", fix="enable"))
+                         _("State: {state}").format(state=unit_state(enabled)), severity="warning",
+                         fix="enable"))
 
     devices = find_usb_devices()
-    names = ", ".join(f"{d['name']} ({d['id']}, {d['confidence']})" for d in devices)
+    names = ", ".join(f"{d['name']} ({d['id']}, {_(CONFIDENCE[d['confidence']])})" for d in devices)
     checks.append(_check("device_present", _("Display connected over USB"), bool(devices),
                          names or _("No supported display found. Check the cable and try another USB port."),
                          fix=None))
@@ -123,13 +146,14 @@ def run_checks(status_file=None):
     else:
         age = time.time() - os.path.getmtime(status_file or runtime.find_status_file())
         fresh = age < control.STATUS_STALE_AFTER
-        checks.append(_check("status", _("Service health report"), fresh,
-                             _("Updated {age:.0f}s ago, state: {state}").format(age=age, state=status.get("state")),
-                             fix="restart"))
         state = status.get("state")
+        checks.append(_check("status", _("Service health report"), fresh,
+                             _("Updated {age:.0f}s ago, state: {state}").format(
+                                 age=age, state=_(STATE_TEXT.get(state, str(state)))), fix="restart"))
+        waiting = [display for display in status.get("displays") or [] if describe_upload_wait(display)]
         checks.append(_check("link", _("Communication with the display"), state in ("healthy",),
                              describe_state(status), severity="warning" if state == "degraded" else "error",
-                             fix="recover" if state in ("degraded", "failed", "retrying") else None))
+                             **_recovery(waiting[0] if waiting else status)))
         checks.append(_check("pipeline", _("Rendering and transfer pipeline"), not status.get("stalled"),
                              _("A pipeline thread stopped making progress.") if status.get("stalled")
                              else _("All threads are progressing."), fix="restart"))
@@ -137,8 +161,8 @@ def run_checks(status_file=None):
             device = display.get("device") or {}
             title = _("Display {name}").format(name=display.get("name") or display.get("id"))
             checks.append(_check(f"display:{display.get('id')}", title, display.get("state") == "healthy",
-                                 describe_state(display), severity="warning", fix="recover"
-                                 if display.get("state") in ("degraded", "failed", "retrying") else None))
+                                 describe_state(display), severity="warning",
+                                 **_recovery(display)))
         for pending in status.get("pending") or []:
             checks.append(_check(f"pending:{pending.get('id')}", _("Display waiting for a model choice"), False,
                                  _("{ids} at {port}: choose its model in My Displays.").format(
@@ -153,11 +177,24 @@ def run_checks(status_file=None):
     return {"checks": checks, "status": status, "devices": devices}
 
 
+def describe_upload_wait(status):
+    """When the display gets the picture whose upload failed; "" when none waits."""
+    seconds = status.get("upload_retry_s")
+    if status.get("state") != "degraded" or seconds is None:
+        return ""
+    return _("The picture could not be sent to the display. The next attempt is in {minutes} min; "
+             "Reconnect tries now.").format(minutes=max(1, math.ceil(seconds / 60)))
+
+
 def describe_state(status):
+    waits = describe_upload_wait(status)
+    if waits:
+        return waits
     state = status.get("state")
     device = status.get("device") or {}
     texts = {
-        "healthy": _("Working normally ({model} {w}x{h})."),
+        "healthy": _("Working normally ({model} {w}x{h}).") if device.get("width")
+        else _("Working normally ({model})."),       # a cooler has no pixels
         "degraded": _("Transient errors; retrying automatically."),
         "recovering": _("Reconnecting to the display..."),
         "disconnected": _("Display not found; waiting for it to be connected."),

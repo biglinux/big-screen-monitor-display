@@ -258,25 +258,18 @@ class AccessoryBridge:
 
 
 class AccessoryWatcher:
-    """Service side: adopts phones that switched to accessory mode (hot-plug scan)."""
+    """Service side: adopts phones that switched to accessory mode."""
 
-    EVERY = 1.0
-
-    def __init__(self, hub, scan=None, usb_core=None, usb_util=None, clock=time.monotonic):
+    def __init__(self, hub, usb_core=None, usb_util=None, clock=time.monotonic):
         self.hub = hub
-        self.scan = scan
         self.usb_core = usb_core
         self.usb_util = usb_util
         self.clock = clock
         self.bridges = {}            # usb path -> (AccessoryBridge, Link)
-        self.last = -1e9
         self.error = None
 
-    def step(self, settings):
-        now = self.clock()
-        if now - self.last < self.EVERY:
-            return
-        self.last = now
+    def step(self, settings, devices):
+        """Adopt the accessories among ``devices``, the USB devices of the latest discovery."""
         for path, (bridge, link) in list(self.bridges.items()):
             if bridge.released.is_set():
                 del self.bridges[path]
@@ -285,8 +278,7 @@ class AccessoryWatcher:
         if not settings.get("android_usb", True):
             self.error = None
             return
-        accessories = [device for device in (self.scan or _scan_usb)()
-                       if device.vid == GOOGLE_VID and device.pid in ACCESSORY_PIDS]
+        accessories = [device for device in devices if device.vid == GOOGLE_VID and device.pid in ACCESSORY_PIDS]
         if not accessories:
             self.error = None
         for device in accessories:
@@ -333,8 +325,3 @@ class AccessoryWatcher:
             bridge.close()
         for bridge in bridges:
             bridge.released.wait(1.0)
-
-
-def _scan_usb():
-    from ..discovery import scan_usb
-    return scan_usb()

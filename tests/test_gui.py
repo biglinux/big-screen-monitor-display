@@ -10,10 +10,12 @@ the running service are never touched.
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -22,6 +24,8 @@ from bsmd import settings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.abspath(os.path.join(HERE, "..", "usr", "share", "big-screen-monitor-display"))
+# A line GTK writes about the driven window, not about a portal started on its bus.
+PROGRAM_ERROR = re.compile(r"\((gui_driver\.py|big-screen-monitor-display):.*-(CRITICAL|WARNING) \*\*")
 
 
 def gui_available():
@@ -62,9 +66,9 @@ def simulated(display_id, size):
             "recoveries": 0}
 
 
-def drive(tmp_path, scenario, displays=None, extra=None):
+def drive(tmp_path, scenario, displays=None, extra=None, values=None):
     config = tmp_path / "settings.json"
-    settings.save(settings.defaults(), str(config))
+    settings.save(dict(settings.defaults(), **(values or {})), str(config))
     status = tmp_path / "status.json"
     if displays is not None:
         fake_status(status, displays, extra)
@@ -83,6 +87,7 @@ def drive(tmp_path, scenario, displays=None, extra=None):
     line = next((ln for ln in text.splitlines() if ln.startswith("RESULT ")), None)
     assert line, text[-5000:]
     result = json.loads(line[7:])
+    result["errors"] += [ln for ln in text.splitlines() if PROGRAM_ERROR.match(ln)]
     assert result["errors"] == [], "\n".join(result["errors"])
     return result["checks"]
 
@@ -92,8 +97,8 @@ def test_window_flows(tmp_path):
     checks = drive(tmp_path, "main", [simulated("simulated", (480, 320)), simulated("simulated-1", (320, 480))])
     assert checks["sections"] == ["home", "displays", "themes", "kojiro", "big_media_player", "brother_away",
                                   "performance", "diagnostics", "preferences"]
-    for name in ("all_sections_built", "unfocused_preview_still", "visible_preview_renders", "hidden_previews_idle",
-                 "renderers_inactive",
+    for name in ("all_sections_built", "sliders_leave_the_wheel", "unfocused_preview_still",
+                 "visible_preview_renders", "hidden_previews_idle", "renderers_inactive",
                  "bar_hidden_initially", "bar_shown_after_edit", "apply_enabled", "applied_value_saved",
                  "bar_hidden_after_apply", "discard_restores", "brightness_synced", "restore_loads_defaults",
                  "restore_not_saved", "use_theme_selects", "search_filters", "story_queued", "skin_selected",
@@ -136,6 +141,7 @@ def cooler(display_id):
 def test_deepcool_cooler_pages(tmp_path):
     checks = drive(tmp_path, "deepcool", [simulated("simulated", (480, 320)), cooler("usb-3-2")])
     for name in ("cooler_card", "cooler_card_thumbnail", "cooler_detail", "cooler_override", "cooler_diagnostics",
+                 "cooler_page_freed", "rival_told", "rival_gone",
                  "panel_detail_still_raster", "dashboard_face"):
         assert checks[name] is True, name
     assert "Numeric display" in checks["cooler_card_text"] and "CPU Essentials" in checks["cooler_card_text"]
@@ -143,6 +149,60 @@ def test_deepcool_cooler_pages(tmp_path):
     assert "CPU temperature: 62 °C" in checks["cooler_values"] and "CPU power: —" in checks["cooler_values"]
     assert "permission" in checks["cooler_missing"] and "Sent as 0" in checks["cooler_missing"]
     assert checks["dashboard_resolution"].startswith("Numeric display")
+    assert checks["diagnose_reconnect"] == [{"action": "reconnect", "display": "usb-3-2"}]
+
+
+def smartmonitor(display_id):
+    return {"id": display_id, "name": None, "connected": True, "state": "healthy", "state_since_s": 12,
+            "device": {"model": "SmartMonitor", "width": 480, "height": 320},
+            "source": {"profile": "smartmonitor_hid", "name": "SmartMonitor", "transport": "hid"},
+            "capabilities": {"output": "telemetry", "brightness": False}, "stats": {"fps": 1.0, "frames_sent": 3},
+            "settings": {"theme": "standard"}, "recoveries": 0, "metrics": {"fields": {}}}
+
+
+@needs_gui
+def test_smartmonitor_page_shows_its_own_values(tmp_path):
+    own = {"sm_planet_minutes": "30", "sm_ba_scene_minutes": "0"}
+    checks = drive(tmp_path, "smartmonitor", [smartmonitor("usb-1-4")], values={"displays": {"usb-1-4": own}})
+    assert checks["shown"] == ["Every 30 minutes", "Off: one scene per time of day", True, False]
+    assert checks["songs_off"] == [False, False]
+    assert checks["songs_as_default"] is False
+    assert checks["own_values"] == {"sm_ba_scene_minutes": "0", "sm_std_processes": "30"}
+
+
+def turing(display_id):
+    entry = simulated(display_id, (480, 320))
+    entry["device"]["model"] = f"Panel {display_id}"
+    entry.update(source={"profile": "turing_rev_a", "name": "Turing", "transport": "serial"})
+    return entry
+
+
+@needs_gui
+def test_display_page_follows_its_display(tmp_path):
+    checks = drive(tmp_path, "display_pages", [turing("usb-1-2"), turing("usb-1-3")])
+    assert checks["model_rows"] == 1 and checks["model_keeps_focus"] is True
+    assert checks["edited"] == {"profile": "turing_rev_c", "theme": "planet", "brightness": 30, "name": "Desk"}
+    assert checks["discarded"] == ["Default", "Default", ""]
+    assert checks["default_named"] is True
+    assert checks["opened_from_home"] == [["Panel usb-1-3", 2], ["Panel usb-1-2", 2], ["Panel usb-1-3", 2],
+                                          ["Panel usb-1-3", 2]]
+    assert checks["closed_pages_freed"] == [0, 1]
+    assert checks["present"] == [True, False]
+    assert checks["gone"] == [True, False, False, True, "Desk"]
+    assert checks["forgotten"] == [{}, ["usb-1-3"], True]
+
+
+@needs_gui
+def test_closing_with_changes_asks(tmp_path):
+    checks = drive(tmp_path, "closing", [simulated("simulated", (480, 320))])
+    for name in ("asks", "escape_keeps", "second_close_cancels", "refused_save_keeps", "saved_and_closed"):
+        assert checks[name] is True, name
+    assert checks["default"] == "cancel"
+
+
+@needs_gui
+def test_closing_discards_when_told(tmp_path):
+    assert drive(tmp_path, "discarding", [simulated("simulated", (480, 320))])["closed"] is True
 
 
 @needs_gui
@@ -160,6 +220,15 @@ def test_service_stopped_states(tmp_path):
     assert "not running" in checks["state_card_title"]
     assert checks["sidebar_status"] == "Service stopped"
     assert "not running" in checks["diag_card_title"]
+
+
+@needs_gui
+def test_diagnostic_tools_run_once_and_tell_the_result(tmp_path):
+    checks = drive(tmp_path, "tools", [simulated("simulated", (480, 320))])
+    assert (checks["held"], checks["asked"], checks["free_again"]) == (True, 1, True)
+    assert checks["saved"] == "report"
+    assert checks["saved_told"] == [f"Report saved to {tmp_path}/config/R&D <1>.txt"]
+    assert checks["failure_told"] == "Could not save the report"
 
 
 @needs_gui
@@ -271,6 +340,14 @@ def test_gui_preferences_are_per_user(config_gui, tmp_path, monkeypatch):
     assert preferences_page.load_gui_settings() == {}
 
 
+@needs_gui
+def test_style_that_cannot_be_saved_is_told(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "big-screen-monitor-display").write_text("a file where the folder should be")
+    checks = drive(tmp_path, "style", [simulated("simulated", (480, 320))])
+    assert checks["told"] == "The style could not be saved" and checks["applied"] is True
+
+
 def test_pairing_code_carries_the_vpn_address(config_gui):
     import urllib.parse
     from gui.android_page import pairing_url
@@ -283,23 +360,6 @@ def test_pairing_code_carries_the_vpn_address(config_gui):
     query = urllib.parse.parse_qs(urllib.parse.urlparse(pairing_url(status, "t" * 16, "s")).query)
     assert query["a"][0].split(",")[:2] == ["192.168.0.235", "100.109.119.104"]
     assert len(query["a"][0].split(",")) == 5
-
-
-def test_add_android_option_opens_the_pairing_code(config_gui, monkeypatch):
-    seen = {}
-
-    class App:                       # the real one sets the GLib application name once per process
-        def __init__(self, screenshot=None, page=None, add_android=False):
-            seen.update(add=add_android, page=page)
-
-        def run(self, argv):
-            seen["argv"] = argv
-            return 0
-    monkeypatch.setattr(config_gui, "ConfigApp", App)
-    assert config_gui.main(["prog", "--add-android"]) == 0
-    assert seen == {"add": True, "page": None, "argv": ["prog"]}
-    assert config_gui.main(["prog", "--page", "displays"]) == 0
-    assert seen == {"add": False, "page": "displays", "argv": ["prog"]}
 
 
 @pytest.mark.parametrize("libadwaita", ["1.6", "1.7+"])
@@ -373,7 +433,7 @@ def test_android_in_my_displays(tmp_path):
     assert checks["android_group"] is True and checks["android_card"] is True
     assert checks["android_card_title"] == "Galaxy S24"
     assert "Kojiro" in checks["android_card_subtitle"]        # the theme the phone really shows
-    assert checks["android_request_rows"] == 2              # one request + one paired phone
+    assert checks["android_request_rows"] == [1, 1]         # one request, one paired phone
     code, advice = checks["android_request_text"].split("\n")
     assert code.startswith("Code 123 456") and "confirm it there first" in advice
     assert "192.168.1.20" in checks["android_state"]
@@ -385,6 +445,147 @@ def test_android_in_my_displays(tmp_path):
     assert checks["android_pair_closed"] is True
     assert "releases/latest/download/big-screen-monitor-display.apk" in checks["android_steps"]
     assert 0 < checks["android_steps_width"] <= 560 - 48
+
+
+@needs_gui
+def test_options_reach_the_open_window(tmp_path):
+    checks = drive(tmp_path, "second_start", [simulated("simulated", (480, 320))], ANDROID_STATUS)
+    assert checks["page"] == [0, "diagnostics"]
+    assert checks["add_android"] == [0, "displays", True]
+    assert checks["unknown_page"][0] == 1 and "no-such-page" in checks["unknown_page"][1]
+    assert checks["no_value"][0] == 1 and "--page" in checks["no_value"][1]
+    assert "Traceback" not in checks["unknown_page"][1] + checks["no_value"][1]
+    assert "--add-android" in checks["help"][1] and "--page" in checks["help"][1]
+
+
+@needs_gui
+def test_player_page_follows_the_player(tmp_path):
+    checks = drive(tmp_path, "player", [simulated("simulated", (480, 320))])
+    assert checks["without_a_bus"] == [False, False]
+    assert checks["fits_wide"] is True and checks["minimum_width"] <= 360
+    assert checks["whole_name_in_tooltip"] is True and checks["player_listed"] is True
+    assert checks["enabled"] == checks["offered_again"] == [True, "Next"]
+    assert checks["not_offered"] == [False, "Not available for this media"]
+    assert checks["problem"] == [True, "This control is not available for the current media."]
+    assert checks["problem_gone"] is False
+    assert checks["shortcuts"] == ["play_pause", "previous", "next", "volume_up", "volume_down", "mute"]
+    assert checks["wrong_colour"] == ["", True, True] and checks["colour"] == ["#aabbcc", False]
+    assert checks["text_limit"] is True
+
+
+@needs_gui
+def test_window_out_of_sight_rests(tmp_path):
+    checks = drive(tmp_path, "unseen", [simulated("simulated", (480, 320))])
+    assert (checks["scans_per_status"], checks["scans_per_plug"], checks["scans_per_other_event"]) == (0, 1, 0)
+    assert checks["awake"][0] is True
+    assert checks["asleep"] == [False, False, False]
+    assert checks["status_unread"] is True
+    assert checks["back_at_once"] == [999, True, True]
+    assert checks["sensors_rest_without_themes"] is False
+
+
+@needs_gui
+def test_home_keeps_the_choice_and_tells_states_apart(tmp_path):
+    checks = drive(tmp_path, "home", [turing("usb-1-2"), turing("usb-1-3")])
+    assert checks["choice_kept"] == [["Panel usb-1-3", ""], 2]
+    assert checks["failed"] == checks["failed_with_unknown_device"] == "The display is not responding"
+    assert checks["focus_kept"] is True
+    assert checks["disconnected"] == "The display is not connected"
+    assert checks["stale"] == ["No display connected", "The monitor service is not running", "Service stopped"]
+
+
+@needs_gui
+def test_pairing_asks_only_on_a_click_and_shows_the_result(tmp_path):
+    pytest.importorskip("qrcode")
+    status = {"android": dict(ANDROID_STATUS["android"], requests=[])}
+    checks = drive(tmp_path, "pairing", [simulated("simulated", (480, 320))], status)
+    assert checks["refused"] == [["android_pair_open"], False, True]
+    assert checks["accepted"] == [["android_pair_open"] * 2, True]
+    assert checks["expired"] == [["android_pair_open"] * 2, False, True]
+    assert checks["request_in_dialog"] == [True] * 4
+    assert checks["expired_ticket_not_closed"] == ["android_pair_open"] * 2
+    assert checks["home_card"] == [True, "R&D <b>phone</b> wants to connect"]
+    assert checks["request_focused"] == ["displays", "Refuse"]
+    assert checks["added"] == [True, False, True]
+    assert checks["used_ticket_not_closed"] == ["android_pair_open"] * 3
+    assert checks["last_seen"] == ["last seen 2 h ago", "last seen 3 h ago"]
+    assert checks["dialogs_freed"] == 0 and checks["open_ticket_closed"] == 4
+
+
+def kojiro_panels():
+    return [dict(simulated("wide", (480, 320)), name="Wide"), dict(simulated("tall", (600, 1024)), name="Tall")]
+
+
+@needs_gui
+def test_kojiro_layout_of_each_display(tmp_path):
+    checks = drive(tmp_path, "kojiro_targets", kojiro_panels())
+    assert checks["listed"] == [["All displays", "Tall (uses the common layout)", "Wide (uses the common layout)"],
+                                ["Wide — 480x320", "Tall — 600x1024"]]
+    assert checks["cancelled"] == [None, 0, {}]
+    assert checks["created"] == ["wide", 2, [480, 320]]
+    assert checks["only_that_display"] is True
+    assert checks["cancel_keeps_the_canvas"] == ["wide", 2, 250]
+    assert checks["back_to_common"] == [True, False, None, {}, 100]
+    assert checks["own_layout_again"] == ["wide", 250]
+    assert checks["plugged_later"] == [True, True, "wide"]
+    assert checks["restored"] == [None, {}, 100]
+
+
+@needs_gui
+def test_kojiro_tabs_follow_the_layout(tmp_path):
+    checks = drive(tmp_path, "kojiro_tabs", kojiro_panels())
+    assert checks["undo_moves_the_slider"] == [300, 100, 300]
+    assert checks["hidden_and_locked"] == [False, False, "view-conceal-symbolic", True, False]
+    assert checks["layers_keep_their_rows"] is True
+    assert checks["canvas"] == ["application", True]
+    assert checks["preset_undone"] is True
+    assert checks["full"] == [64, "Widget limit reached."]
+
+
+@needs_gui
+def test_kojiro_files_are_not_lost_in_silence(tmp_path):
+    checks = drive(tmp_path, "kojiro_files", kojiro_panels())
+    assert checks["damaged_named"] == "broken.json"
+    assert checks["not_replaced"] == 100
+    assert checks["preset_deleted_and_back"] == [True, "R&D <1>"]
+    assert checks["errors"] == ["Could not export", "This file is not on this computer",
+                                "This file is not on this computer", "The image could not be imported"]
+    assert checks["wallpaper"] == [True, True, False, False]
+
+
+@needs_gui
+def test_kojiro_live_sends_the_last_change(tmp_path):
+    assert drive(tmp_path, "kojiro_live", kojiro_panels())["last_change_saved"] == 180
+
+
+@needs_gui
+def test_kojiro_inspector_has_room_when_narrow(tmp_path):
+    for canvas, inspector in drive(tmp_path, "kojiro_narrow", kojiro_panels())["heights"].values():
+        assert canvas >= 180 and inspector >= 200
+
+
+def test_thumbnails_wait_for_the_first_readings(config_gui):
+    readings, drawn = threading.Event(), threading.Event()
+    thumbnailer = config_gui.ui.Thumbnailer(readings)
+    thumbnailer.request(("theme",), drawn.set, lambda _texture: None)
+    assert not drawn.wait(0.3)
+    readings.set()
+    assert drawn.wait(5)
+    thumbnailer.stop()
+
+
+@needs_gui
+def test_icons_come_with_gtk():
+    """An icon Adwaita lacks shows as a broken picture for whoever uses no other theme."""
+    root = "/usr/share/icons/Adwaita"
+    shipped = {name[:-4] for _folder, _folders, names in os.walk(root) for name in names}
+    used = set()
+    for folder, _folders, names in os.walk(APP):
+        for name in names:
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                    used.update(re.findall(r'"([a-z0-9-]+-symbolic)"', handle.read()))
+    assert len(used) > 40 and used <= shipped
 
 
 def test_report_text_has_version_checks_and_journal(config_gui, monkeypatch, tmp_path):

@@ -62,8 +62,9 @@ endereço** (`192.168.1.20` ou `192.168.1.20:7717`). O broadcast vai só à UDP 
 ## Pareamento
 
 * **QR Code** (Adicionar Android…): `bsmd://pair?v=1&id&n&fp&p&a&t&s` — endereços, porta,
-  impressão digital do certificado e um segredo de 144 bits de **uso único**, válido 5 min,
-  renovado após cada pareamento. A câmera do sistema abre o link no app. O segredo é gerado pela
+  impressão digital do certificado e um segredo de 144 bits de **uso único**, válido 5 min.
+  A janela cria um só quando a pessoa pede (cada um passa pelo Polkit): depois de usado ou
+  expirado, o diálogo oferece outro. A câmera do sistema abre o link no app. O segredo é gerado pela
   janela e vai ao serviço só pelo spool root (`bsm-helper display-command`), nunca pelo status.
 * **Confirmação**: escolher o computador na lista; os dois lados mostram o mesmo código de 6 dígitos
   (derivado do certificado visto pelo app e de nonces com que os dois lados se comprometem antes de

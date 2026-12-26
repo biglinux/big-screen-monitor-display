@@ -36,7 +36,7 @@ colorido oficial continua na janela, no lançador e no menu do desktop.
 Prévia gerada (16/22/24/32 px, fundos claro e escuro): legível nos quatro
 tamanhos; o cinza também atenua o monitor (não depende só da cor).
 
-## Cores e regras (`screentray/states.py`)
+## Cores e regras (`traykit/states.py`, as mesmas nas duas bandejas)
 
 | Cor | Display | Ícone (agregado) |
 |---|---|---|
@@ -63,23 +63,25 @@ Tema ▸ / Brilho ▸ / Orientação ▸ / Galeria… / Configuração… / Serv
 
 * Lista exclusiva com marca de seleção e ponto da cor de cada display; a dica
   traz a descrição curta do problema.
-* Com um único display, uma linha informativa substitui o submenu.
+* Com um único display, uma linha informativa substitui o submenu; se há algo a fazer
+  (reconectar o cabo, por exemplo), a linha seguinte e a janela dizem o quê.
 * A escolha é salva em `~/.config/big-screen-monitor-display/screen-tray.json`
   (`target`, `target_name`) e vale também para o combo da janela.
 * **Display escolhido que sumiu:** continua escolhido e aparece como
   "Indisponível"; o ponto fica vermelho; Brilho e Orientação ficam desativados
   e não são aplicados em outro display; o tema ainda pode ser escolhido (fica
   salvo para quando ele voltar). O usuário escolhe outro no menu.
-* **Todos os displays:** se algum display tem ajuste próprio diferente para a
-  mesma chave, a bandeja pergunta antes (o ajuste individual seria substituído
-  para sempre). Brilho só vai para displays com `capabilities.brightness`
+* **Todos os displays:** com um só display conectado, a mudança vale para ele e os
+  ajustes próprios dos ausentes ficam como estão. Com vários, se algum tem ajuste
+  próprio diferente para a mesma chave, a bandeja pergunta antes (o ajuste individual
+  seria substituído para sempre); a resposta padrão é *Cancelar*. Brilho só vai para displays com `capabilities.brightness`
   (sem luz de fundo ajustável, nada é escrito para eles).
 * Displays sem `capabilities` no status (ex.: Android ainda conectando) não
   quebram o menu.
 
 ## Arquivos
 
-`screentray/states.py` (novo), `screentray/app.py`, `traykit/icons.py`,
+`traykit/states.py`, `screentray/app.py`, `traykit/icons.py`,
 `traykit/window.py` (cores da pílula iguais às do ponto),
 `usr/share/icons/hicolor/symbolic/apps/big-screen-monitor-tray-symbolic.svg`,
 `uninstall-system.sh`, `locale/pt.po`, `tests/test_tray_status.py`,
@@ -106,6 +108,6 @@ Tema ▸ / Brilho ▸ / Orientação ▸ / Galeria… / Configuração… / Serv
   pode ficar com pouco contraste.
 * KDE Plasma, GNOME (AppIndicator), Cinnamon e XFCE não foram testados nesta
   sessão; o menu DBusMenu com submenu/radio é o mesmo mecanismo já usado.
-* "Desligado" pela configuração só aparece se o serviço ainda listar o display;
-  um display desabilitado sai do status e, se era o escolhido, aparece como
+* "Desligado" pela configuração vem da lista `disabled` do status: com um serviço
+  anterior a ela, o display desabilitado que era o escolhido aparece como
   "Indisponível".

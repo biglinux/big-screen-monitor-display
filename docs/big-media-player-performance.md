@@ -80,7 +80,7 @@ Medido no aparelho (tema de ~390 KB, 384 blocos):
 
 | Etapa | Tempo | Pode diminuir? |
 | --- | --- | --- |
-| Adaptar o tema | 2–10 s | **Sim, feito**: com 45 s sem mudanças, o serviço adapta os outros temas em segundo plano; na troca o tema já está pronto (0 s) |
+| Adaptar o tema | 2–10 s | **Sim, feito**: depois da primeira troca de tema, com 45 s sem mudanças, o serviço adapta os outros em segundo plano; na troca seguinte o tema já está pronto (0 s). Não a cada início: as imagens levam a data, e os ~23 s de CPU serviriam só até a meia-noite |
 | Enviar os blocos (6537 relatórios de 64 bytes) | 6,5 s | Não: o painel é USB full-speed com 1 relatório por milissegundo |
 | Confirmação de cada bloco (gravação na memória do painel) | 4,1 s | Não: enviar o bloco seguinte antes da confirmação foi testado e o firmware recusa (e apaga o tema antigo) |
 | Reinício do painel para ler o tema | 3,5–5 s | Não: é o firmware |
@@ -98,5 +98,7 @@ O painel aceita no máximo 28 números e 26 canais. Quando um tema mostra mais q
 1. Valores que ainda não aparecem em nenhum lugar da tela, por prioridade (relógio, CPU, RAM, GPU, disco, rede…).
 2. Repetições de valores já ao vivo em outro ponto, as mais baratas primeiro: três números de um widget cada valem mais que um segundo relógio de cinco.
 3. Casas decimais de valores grandes (≥ 100), se sobrar espaço: "200M" em vez de "200.0M". Valores pequenos mantêm as suas ("0.3 Mb/s" nunca vira "0 Mb/s").
+
+Cada número tem o espaço do maior valor que alcança (três dígitos para 100 % e 104 °C). As velocidades vão como inteiro, com a unidade num canal próprio ("940 Mb/s", "870 kb/s"): sem casas decimais, elas cabem de 0 a 9999 nas duas unidades.
 
 No tema Planet isso trouxe CPU Freq, GPU Clock, Disk e Net de volta. Também foram corrigidos: o clock, a potência e o encoder da GPU ativa, que eram tratados como "não ao vivo"; e o Planet, que lia a frequência da CPU por fora da telemetria.

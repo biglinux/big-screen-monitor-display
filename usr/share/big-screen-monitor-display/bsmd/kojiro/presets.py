@@ -69,7 +69,8 @@ def minimal():
     soft = "#DDE6F0"
     common = {"glow": 0, "shadow": True, "bold": False, "color": soft, "text_color": soft}
     config["layouts"]["landscape"] = [
-        _w("clock", "clock-1", (34, 28, 320, 110), style="plain", opts={"date": True, "weekday": True}, **common),
+        _w("clock", "clock-1", (34, 28, 320, 110), style="plain", align="left",
+           opts={"date": True, "weekday": True}, **common),
         _w("cpu", "cpu-1", (40, 330, 180, 46), style="text", show_icon=False, opts={"show_freq": False}, **common),
         _w("ram", "ram-1", (40, 380, 300, 40), style="bar", show_icon=False, **common),
         _w("net_down", "net-down-1", (560, 400, 200, 34), anchor="br", show_icon=False, **common),
@@ -114,7 +115,7 @@ def matrix():
         _w("processes", "processes-1", (420, 112, 356, 176), anchor="tr", **common),
         _w("net_down", "net-down-1", (420, 300, 172, 48), anchor="tr", **common),
         _w("net_up", "net-up-1", (604, 300, 172, 48), anchor="tr", **common),
-        _w("clock", "clock-1", (24, 380, 300, 80), style="plain", anchor="bl", **common),
+        _w("clock", "clock-1", (24, 380, 300, 80), style="plain", anchor="bl", align="left", **common),
         _w("uptime", "uptime-1", (476, 412, 300, 44), anchor="br", align="right", **common),
     ]
     return config
@@ -127,7 +128,7 @@ def retro():
     common = {"color": amber, "color2": dark, "text_color": amber, "text_style": "pixel", "glow": 20, "radius": 0,
               "bg": "#1A1000", "bg_opacity": 70, "border": 2, "border_color": amber}
     config["layouts"]["landscape"] = [
-        _w("clock", "clock-1", (24, 20, 300, 80), style="plain", opts={"weekday": False}, **common),
+        _w("clock", "clock-1", (24, 20, 300, 80), style="plain", align="left", opts={"weekday": False}, **common),
         _w("cpu", "cpu-1", (24, 116, 360, 60), style="bar_segmented", **common),
         _w("gpu", "gpu-1", (24, 186, 360, 60), style="bar_segmented", **common),
         _w("ram", "ram-1", (24, 256, 360, 60), **common),

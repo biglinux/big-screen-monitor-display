@@ -17,11 +17,70 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Configurações da série 3.x:** a importação na instalação só lê o arquivo de
   quem a iniciou, do root ou de um administrador (grupos `wheel` e `sudo`), e só se
   for um arquivo comum daquela conta.
+- **Janela, fechar com alterações:** pergunta se você quer aplicar, descartar ou
+  cancelar, em vez de perdê-las; se aplicar falhar, a janela fica aberta com elas.
+- **Janela, página do display:** mostra sempre o display que você abriu e acompanha o
+  que muda nele (modelo escolhido, valores, desconexão), e *Esquecer este display*
+  apaga o que foi guardado de um que você não usa mais. As opções do SmartMonitor
+  mostram e guardam os valores daquele painel.
+- **Janela, Início:** guarda o display escolhido, distingue conectado, sem resposta e
+  desconectado, diz quando a prévia não é o que o display mostra, e os botões não
+  perdem mais o foco do teclado a cada dois segundos.
+- **Janela, adicionar Android:** o código só é criado quando você pede, então a senha
+  de administrador não aparece mais sozinha; o pedido do celular chega no mesmo
+  diálogo, que diz quando ele foi adicionado, quando o código expirou e o que falhou.
+- **Janela, Big Media Player:** os atalhos do teclado funcionam em toda a página, um
+  comando que falha diz por quê ao lado dos botões, e um player de nome longo não
+  alarga mais a janela.
+- **Janela, Diagnóstico:** *Recuperar o display agora* e *Reiniciar o serviço*, na
+  lista de ferramentas, não faziam nada; funcionam, e uma ação em andamento não é
+  pedida duas vezes. O relatório pode ser salvo no celular ou numa pasta de rede, e os
+  estados aparecem no idioma da janela.
+- **Janela, cooler DeepCool:** outro programa que controla o cooler aparece no alto da
+  página, e o aviso some quando ele é fechado.
+- **Janela, avisos:** uma falha abre um aviso que espera você ler, em vez de sumir em
+  quatro segundos, e nomes com `&` ou `<` (celular, música, arquivo) aparecem inteiros.
+- **Janela, roda do mouse:** rola a página também sobre os controles deslizantes, sem
+  mudar o volume ou o brilho no caminho.
+- **Janela, ícones:** quatro que faltavam no tema Adwaita aparecem.
+- **Janela estreita:** cabe em 360 px em todas as páginas, com os botões principais
+  dentro da página.
+- **Janela, linha de comando:** `--page` e `--add-android` valem também com a janela já
+  aberta, e uma seção que não existe dá erro no terminal.
+- **Janela mais leve:** minimizada, ela para de trabalhar (de 1 % ou mais para cerca de
+  0,1 % de um núcleo), e em Desempenho também quase não gasta. Abrir muitas vezes o
+  diálogo do Android não acumula mais memória, e a página de um display acumula menos.
+- **Kojiro, layout de cada display:** criar um layout próprio não altera mais o de todos
+  os displays, cancelar volta ao que estava aberto, e *Usar o layout comum* (em Geral)
+  desfaz a escolha. Um display conectado depois aparece na lista com o seu nome.
+- **Kojiro, editor:** desfazer e refazer valem em toda a página e atualizam todas as abas;
+  um elemento bloqueado não se move nem pelos campos; *Ao vivo* não perde a última mudança;
+  em janelas estreitas o painel de opções tem espaço, e o leitor de tela diz o que está
+  selecionado. O botão que volta à fonte padrão funciona.
+- **Kojiro, arquivos:** remover um papel de parede ou substituir uma predefinição pergunta
+  antes, excluir uma predefinição pode ser desfeito, e uma falha ao importar ou exportar
+  é avisada, em vez de sumir.
+- **Bandejas, estados:** as duas usam as mesmas palavras. Um display desligado na
+  configuração aparece como *Desligado*, e um que não responde diz o que fazer, na
+  janela e no menu.
+- **Bandejas, escolhas:** *Sair* espera gravar o que você acabou de mudar; negar a senha
+  não faz pedi-la de novo; o controle de brilho não volta para trás enquanto é movido; e
+  com uma só tela conectada, os ajustes das que estão guardadas não são trocados. A bandeja
+  dos coolers lembra qual deles você escolheu.
+- **Bandejas mais leves:** o painel só é avisado quando o ícone ou o texto muda, o menu
+  não acumula memória, e uma miniatura que falha não é desenhada de novo a cada dois segundos.
+- **Bandejas, uma de cada:** abrir duas vezes ao mesmo tempo não deixa dois ícones, e os
+  comandos aceitam `--help`.
+- **LEDs dos coolers:** modos do OpenRGB com nome de duas palavras são reconhecidos, e uma
+  falha dele não é mais mostrada como dispositivo ausente.
+- **Volume:** aumentar ou baixar pelo display mantém o equilíbrio entre os lados, e aumentar
+  não abaixa um som que já passou do limite.
 - **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
   não tinham efeito. Arquivos antigos continuam abrindo.
 - **Mais leve:** sem display conectado o serviço para de medir o sistema (de
   0,8 % para menos de 0,1 % de um núcleo), e a lista de processos custa cinco vezes
-  menos CPU. Uma tela nova é percebida pelo aviso do udev, não por varredura.
+  menos CPU. Uma tela ou um celular novo é percebido pelo aviso do udev, e não mais
+  por uma varredura do USB a cada segundo (0,7 % de um núcleo).
 - **Recuperação:** o serviço não cai mais depois de horas tentando um display que
   não responde, com um histórico de incidentes cortado por disco cheio, nem quando
   o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa
@@ -42,6 +101,49 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   de arquivos `__pycache__` já existentes em
   `/usr/share/big-screen-monitor-display`, são sobras de uma execução como root:
   apague essas pastas e atualize de novo.
+- **SmartMonitor, números certos em todos os temas:** 100 % não aparece mais como
+  10 %, nem 104 °C como 10 °C; as velocidades de rede trocam de unidade no painel
+  como no tema (1,5 MB/s, 940 Mb/s); e o que o computador não mede (sensor que não
+  existe, placa suspensa, sem swap) fica com o traço do tema, não com 0. O painel é
+  gravado de novo uma vez depois da atualização.
+- **SmartMonitor, menos gravações:** o que muda sozinho no computador (uma placa que
+  acorda, outra placa, um total de disco) regrava o painel no máximo uma vez a cada
+  24 h, também depois de reiniciar o serviço ou religar o cabo, e só se o tema mostra
+  a diferença. Um valor que já foi medido não volta a ser traço: com a placa suspensa
+  aparece 0, até você reconectar ou trocar de tema. Com duas placas de vídeo o painel
+  fica com uma, em vez de alternar. Uma temperatura abaixo de zero aparece como 0.
+- **SmartMonitor, relógio de 12 horas:** aparece no Standard e no Kojiro, com AM e PM;
+  antes sumia. No Kojiro digital os dois-pontos ficam no lugar certo.
+- **SmartMonitor, GKrellM e Brother Away:** o GKrellM mostra a ocupação do disco ao
+  vivo (parava no valor da gravação), e só a dos discos que o programa acompanha; uma
+  ventoinha a 0 RPM ou a falta de perfil de energia não tira mais os outros números
+  dele, e a potência da placa não para no valor da gravação. As cenas do Brother Away
+  não ficam mais com números de exemplo.
+- **SmartMonitor, Kojiro:** mostra a placa de vídeo escolhida no layout (apareciam
+  traços) e a ventoinha escolhida, mesmo parada na hora da gravação; a que não informa
+  a porcentagem mostra a rotação, não 0%.
+- **SmartMonitor, gravações:** uma gravação interrompida é refeita (o painel podia
+  ficar sem tema até a próxima troca); um painel que falha em toda gravação espera
+  de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar: a janela e a
+  bandeja mostram que o tema não foi enviado e a janela diz quando tenta de novo.
+  "Reconectar" envia o tema na hora, mesmo com o painel fora do ar, e é o que o
+  Diagnóstico oferece nesse caso. Um painel que cai do USB sem parar é tentado antes
+  da hora no máximo uma vez a cada 10 min. O serviço só adapta os outros temas depois
+  que você troca de tema (cerca de 23 s de CPU a menos a cada início).
+- **SmartMonitor, player de música:** a posição da música, o volume, o mudo e o botão
+  de tocar ou pausar se movem no painel nas 15 aparências; antes algumas ficavam
+  paradas no momento em que o tema foi gravado.
+- **FOSTON FS-707DC:** depois de reparar um quadro danificado o envio volta a
+  respeitar o ritmo do navegador (podia danificar o quadro de novo e derrubar a
+  sessão), e o painel não congela mais 5 s a cada 4 GB enviados. Fechar uma porta
+  serial que o display parou de ler leva no máximo 1,5 s; antes segurava o serviço por
+  5 s ou mais.
+- **WeAct 3.5":** a temperatura e a umidade da sala não mostram mais leituras
+  impossíveis, e somem quando o painel para de enviá-las.
+- **Coolers DeepCool:** um cooler LS sem nenhum valor disponível mostra 0 e avisa na
+  janela, em vez de manter a última temperatura como se fosse atual.
+- **AX206:** depois de um comando sem resposta, o display não fica mais lendo a
+  resposta do comando anterior, nem deixa de abrir por causa dela.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
 - **Pareamento do celular Android por código:** o código de 6 dígitos passa a
@@ -97,6 +199,22 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   medida no lugar de `V --  P --`.
 - **Old Computer:** o modelo da peça não é mais cortado pelo gráfico, e o relógio não
   fica por cima do texto; sem medição aparece um traço, não 0 %.
+- **Kojiro, elementos:** títulos, valores e detalhes não se cobrem nem saem da caixa
+  em elementos pequenos ou estreitos; aparecem todos os detalhes escolhidos que
+  cabem, também nas barras e nos gráficos, "sem swap" e a ventoinha parada (0 RPM);
+  o negrito desligado vale em todos os textos, e o estilo pixel fica legível em
+  letras pequenas. Os processos mostram a parte do processador inteiro, o perfil de
+  energia sai no seu idioma, e antes da primeira medição há um traço no lugar de zero.
+- **Kojiro, papel de parede:** o zoom vale também para as artes incluídas, uma imagem
+  danificada dá lugar a uma delas sem parar o tema, e o zoom alto deixou de usar
+  centenas de MB.
+- **Kojiro, predefinições:** duas com nomes parecidos (que só mudam em acentos ou
+  símbolos) não se apagam mais, e um pacote danificado é recusado com uma mensagem. Um
+  pacote que mente sobre o próprio tamanho não ocupa mais gigabytes de memória.
+- **Kojiro, elementos:** um muito pequeno ou fora da tela não derruba mais o tema.
+- **Kojiro, mais leve:** só as partes do painel que mudaram são redesenhadas, menos da
+  metade do processador com valores que mudam sempre, e o tema dorme até a próxima
+  mudança. Um acerto do relógio do sistema não congela mais os valores.
 - **Mais leve:** Padrão, Planet, Old Computer e GKrellM são desenhados uma vez por
   segundo, logo depois de cada medição, e não duas; o globo do Planet só é refeito
   quando o minuto muda.

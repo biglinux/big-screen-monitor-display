@@ -201,11 +201,13 @@ def test_thumbnail_renderer(tmp_path, monkeypatch):
     monkeypatch.setenv("BSM_CONFIG", str(tmp_path / "settings.json"))
     job = {"size": [480, 320], "out": str(tmp_path / "thumbs"),
            "items": [{"key": "a", "theme": "standard", "values": {"std_scheme": "nord"}},
+                     {"key": "broken", "theme": "standard", "values": 5},
                      {"key": "b", "theme": "planet", "values": {}}]}
     env = dict(os.environ, PYTHONPATH=APP_DIR)
     result = subprocess.run([sys.executable, "-m", "traykit.thumbs"], input=json.dumps(job), text=True,
                             capture_output=True, cwd=APP_DIR, env=env, timeout=120, check=False)
-    assert result.stdout.split() == ["done", "a", "done", "b"], result.stderr
+    assert [line.split()[:2] for line in result.stdout.splitlines()] == \
+        [["done", "a"], ["fail", "broken"], ["done", "b"]], result.stderr
     from PIL import Image
     with Image.open(tmp_path / "thumbs" / "a.png") as image:
         assert image.size == (240, 160)
@@ -229,6 +231,15 @@ def test_openrgb_parse():
                                                               "Motherboard"), (1, "Corsair Vengeance Pro RGB", "DRAM")]
     assert devices[0].mode(openrgb.RAINBOW_MODES) == "Rainbow"
     assert devices[1].mode(openrgb.RAINBOW_MODES) is None
+    # OpenRGB's cli.cpp quotes a name of two words before it puts the current mode in brackets.
+    current = openrgb.parse_devices("0: Board\n  Modes: Static ['Rainbow Wave'] 'Color Cycle'\n")[0]
+    assert current.modes == ("Static", "Rainbow Wave", "Color Cycle")
+
+
+def test_openrgb_failure_is_not_a_missing_device(monkeypatch):
+    from deepcooltray import openrgb
+    monkeypatch.setattr(openrgb, "_run", lambda _args: (False, "OpenRGB did not answer in 30 s"))
+    assert openrgb.apply("#00ccff", "Corsair Vengeance Pro RGB") == (False, "OpenRGB did not answer in 30 s")
 
 
 def test_openrgb_touches_only_the_chosen_device(monkeypatch):
@@ -263,6 +274,13 @@ def test_autostart_enable_disable_and_legacy(tmp_path, monkeypatch):
     assert "--autostart" in text and "Exec=" in text
     autostart.disable("big-screen-monitor-tray")
     assert not autostart.is_enabled("big-screen-monitor-tray")
+    autostart.enable("big-screen-monitor-tray")
+    entry = tmp_path / "autostart" / "big-screen-monitor-tray.desktop"
+    for written_by_the_desktop in ("Hidden=true", "X-GNOME-Autostart-enabled=false"):
+        entry.write_text(text.replace("X-GNOME-Autostart-enabled=true", written_by_the_desktop))
+        assert not autostart.is_enabled("big-screen-monitor-tray")
+    autostart.enable("big-screen-monitor-tray")
+    assert autostart.is_enabled("big-screen-monitor-tray")
     legacy = tmp_path / "autostart" / "deepcool-digital.desktop"
     legacy.write_text("[Desktop Entry]\nExec=/usr/bin/other-program\n")
     assert not autostart.migrate_legacy("big-screen-monitor-deepcool") and legacy.exists()   # not ours
@@ -431,7 +449,7 @@ def test_deepcool_tray_per_family_options(qt_env):
     qt_env.settings()
     tray = make(qt_env, DeepCoolTray)
     assert [k for k, _l in tray.mode_choices(tray.family())] == ["theme", "temp", "usage", "auto"]
-    assert not tray.window.unit_host.isEnabled()               # AG: Celsius only
+    assert not tray.window.units.isEnabled()               # AG: Celsius only
     qt_env.status([cooler("deepcool_ls")])
     tray.poll()
     assert [k for k, _l in tray.mode_choices(tray.family())] == ["theme", "temp", "power", "auto"]
@@ -799,24 +817,279 @@ def test_session_split_commands_are_kept(qt_env, monkeypatch, socket_dir):
 
 def test_rebuilt_chips_leave_no_stale_layout_items(qt_env):
     """Chips rebuilt on a new status are taken out of their FlowLayout before deletion."""
-    from deepcooltray.app import DeepCoolWindow
-    from traykit.qt import QtWidgets
+    from traykit.window import Chips
+    picked = []
+    chips = Chips(picked.append)
+    chips.offer([("a", "A"), ("b", "B")], "a")
+    first = chips.buttons["a"]
+    chips.offer([("a", "A"), ("b", "B")], "b")
+    assert chips.buttons["a"] is first and chips.buttons["b"].isChecked()   # equal choices: same buttons
+    chips.buttons["a"].click()
+    assert picked == ["a"]
+    chips.offer([("c", "C")], "c")
+    assert chips.flow.count() == 1                          # the two old chips left the layout
+    chips.flow.minimumSize()                                # walking the items is safe
+    chips.deleteLater()
 
-    class Owner:
-        def set_mode(self, key):
-            pass
-    window = DeepCoolWindow.__new__(DeepCoolWindow)
-    QtWidgets.QWidget.__init__(window)
-    host = QtWidgets.QWidget(window)
-    from traykit.window import FlowLayout
-    window.mode_host, window.mode_grid = host, FlowLayout(host)
-    window.mode_group, window.mode_buttons = QtWidgets.QButtonGroup(window), {}
-    window.set_modes([("a", "A"), ("b", "B")], "a", Owner())
-    assert window.mode_grid.count() == 2
-    window.set_modes([("c", "C")], "c", Owner())
-    assert window.mode_grid.count() == 1                    # the two old chips left the layout
-    window.mode_grid.minimumSize()                          # walking the items is safe
-    window.deleteLater()
+
+# ------------------------------------------------------------------ what a tray must not lose, repeat or hide
+
+
+def held_saves(monkeypatch, answers):
+    """Saves wait for ``release`` and answer with ``answers`` in turn, else as written."""
+    import threading
+    from traykit import base
+    release, calls, real = threading.Event(), [], base.control.save_changes
+
+    def save(before, after, helper=None, over_damage=False):
+        calls.append(after)
+        release.wait(5)
+        return answers.pop(0) if answers else real(before, after, helper, over_damage)
+    monkeypatch.setattr(base.control, "save_changes", save)
+    return release, calls
+
+
+def quits_of(tray):
+    quits = []
+    tray.app = type("App", (), {"quit": lambda self: quits.append(1)})()
+    return quits
+
+
+def test_quit_saves_what_was_just_chosen(qt_env, monkeypatch):
+    from screentray.app import ScreenTray
+    qt_env.status([SCREEN])
+    qt_env.settings(brightness=80)
+    tray = make(qt_env, ScreenTray)
+    quits = quits_of(tray)
+    release, _calls = held_saves(monkeypatch, [])
+    tray.choose_theme("planet")
+    tray.set_orientation("vertical")                        # waits for the first save
+    tray.window.slider.setValue(20)                         # and this for its 450 ms
+    tray.quit()
+    assert quits == [] and tray.timer.isActive()
+    release.set()
+    qt_env.wait(tray, 5)
+    saved = qt_env.saved()
+    assert (saved["theme"], saved["orientation"], saved["brightness"]) == ("planet", "vertical", 20)
+    assert quits == [1]
+
+
+def test_refused_password_is_asked_once(qt_env, monkeypatch):
+    from screentray.app import ScreenTray
+    qt_env.status([SCREEN])
+    qt_env.settings(theme="gkrellm")
+    tray = make(qt_env, ScreenTray)
+    seen = []
+    tray.notify = lambda title, message, error=False: seen.append(title)
+    release, calls = held_saves(monkeypatch, [(False, "Authorization was cancelled or denied.")])
+    tray.choose_theme("planet")
+    tray.set_orientation("vertical")
+    release.set()
+    qt_env.wait(tray, 5)
+    assert len(calls) == 1 and seen == ["Could not save the settings"]
+    assert tray.window.cards["gkrellm"].isChecked() and tray.values["orientation"] == "horizontal"
+
+
+def test_service_is_asked_for_once_at_a_time(qt_env, monkeypatch):
+    import threading
+    from traykit import base
+    release, verbs = threading.Event(), []
+    monkeypatch.setattr(base.control, "service", lambda verb: verbs.append(verb) or release.wait(5) and (True, ""))
+    qt_env.settings()
+    for tray_class in tray_classes():
+        for age, verb in ((0, "restart"), (60, "enable")):
+            qt_env.status([SCREEN, cooler()], age=age)
+            tray = make(qt_env, tray_class)
+            for _click in range(3):
+                tray.service_action()
+            release.set()
+            qt_env.wait(tray, 5)
+            assert verbs == [verb]
+            verbs.clear()
+            release.clear()
+
+
+def test_status_without_news_leaves_window_and_panel_alone(qt_env, monkeypatch):
+    from traykit import base
+    monkeypatch.setattr(base.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    qt_env.status([SCREEN, cooler()])
+    qt_env.settings(theme="standard")
+    for tray_class in tray_classes():
+        tray = make(qt_env, tray_class)
+        told = []
+        chips = [button for button in tray.window.findChildren(qt_env.qt.QPushButton) if button.isCheckable()]
+        assert len(chips) > 5 and tray.tray.toolTip() and not tray.tray.icon().isNull()
+        monkeypatch.setattr(tray.tray, "setIcon", lambda _icon, told=told: told.append("icon"))
+        monkeypatch.setattr(tray.tray, "setToolTip", lambda _text, told=told: told.append("tooltip"))
+        if hasattr(tray, "cpu"):
+            monkeypatch.setattr(tray.cpu, "temperature", lambda t=tray: t.temp_c)
+            monkeypatch.setattr(tray.cpu, "usage", lambda t=tray: t.usage)
+        tray.refresh_tray()
+        told.clear()
+        for _poll in range(3):
+            tray.poll(force=True)
+        assert told == []
+        assert [button for button in tray.window.findChildren(qt_env.qt.QPushButton) if button.isCheckable()] == chips
+        qt_env.status([SCREEN, cooler()], age=60)
+        tray.poll()
+        assert sorted(told) == ["icon", "tooltip"]
+        qt_env.status([SCREEN, cooler()])
+
+
+def test_brightness_on_its_way_is_not_put_back(qt_env):
+    from screentray.app import ScreenTray
+    qt_env.status([SCREEN, AX206])
+    qt_env.settings(brightness=80)
+    tray = make(qt_env, ScreenTray)
+    tray.select_target("usb-1-2")
+    tray.window.slider.setValue(35)
+    tray.poll(force=True)
+    assert tray.window.slider.value() == 35 and tray.window.bright_value.text() == "35%"
+    tray.select_target("usb-1-4")                           # what was moved belongs to the first display
+    qt_env.wait(tray, 5)
+    assert qt_env.saved()["displays"] == {"usb-1-2": {"brightness": 35}} and qt_env.saved()["brightness"] == 80
+
+
+def test_menus_free_their_submenus(qt_env):
+    qt_env.settings()
+    for tray_class in tray_classes():
+        counts = []
+        for turn in range(6):
+            qt_env.status([SCREEN, cooler("deepcool_ak")], age=60 * (turn % 2))
+            tray = tray if turn else make(qt_env, tray_class)       # noqa: F821 - made in the first turn
+            tray.poll(force=True)
+            qt_env.app.processEvents()
+            qt_env.app.sendPostedEvents(None, qt_env.qt.QtCore.QEvent.Type.DeferredDelete)
+            counts.append(len(tray.menu.findChildren(qt_env.qt.QMenu)))
+        assert counts[0] > 0 and counts[-1] <= max(counts[:2])
+
+
+def test_tray_opened_by_hand_stays_without_a_host(qt_env, monkeypatch):
+    from screentray.app import ScreenTray
+    from traykit import base
+    monkeypatch.setattr(base.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: False))
+    qt_env.status([SCREEN])
+    qt_env.settings()
+    tray = ScreenTray(qt_env.app, autostarted=True)
+    qt_env.made.append(tray)
+    quits = quits_of(tray)
+    tray.start()
+    tray.show_window()                                      # opened from the menu while it waited
+    tray._host_deadline = 0
+    tray._ensure_presence()
+    assert quits == [] and tray.window.isVisible()
+
+
+def test_two_starts_leave_one_instance(qt_env, monkeypatch, socket_dir):
+    from traykit import base
+    monkeypatch.setenv("XDG_RUNTIME_DIR", socket_dir)
+    shown = []
+    lock = base.only_instance("bsm-test-lock")
+    assert lock is not None
+    code = ("import sys; sys.path.insert(0, %r)\n"
+            "from traykit import base\n"
+            "app = base.QApplication([])\n"
+            "sys.exit(0 if base.only_instance('bsm-test-lock') is None else 1)" % APP_DIR)
+    other = subprocess.Popen([sys.executable, "-c", code])      # starts before the first one listens
+    time.sleep(0.5)
+    server = base.listen("bsm-test-lock", lambda: shown.append(1), lambda: None)
+    try:
+        end = time.monotonic() + 10
+        while (other.poll() is None or not shown) and time.monotonic() < end:
+            qt_env.app.processEvents()
+            time.sleep(0.01)
+        assert other.returncode == 0 and shown == [1]
+    finally:
+        server.close()
+        lock.unlock()
+
+
+@pytest.mark.parametrize("module", ["screentray", "deepcooltray"])
+def test_launcher_arguments_need_no_display(module):
+    env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY",
+                                                                          "QT_QPA_PLATFORM")}
+    pytest.importorskip("traykit.qt")
+
+    def run(*args):
+        return subprocess.run([sys.executable, os.path.join(APP_DIR, module, "main.py"), *args], env=env,
+                              capture_output=True, text=True, timeout=30, check=False)
+    shown = run("--help")
+    assert shown.returncode == 0 and "--autostart" in shown.stdout
+    kept = run("-session", "1a2b", "--help")                # what an X11 session manager adds
+    assert kept.returncode == 0 and "-session" not in kept.stdout
+    refused = run("--bogus")
+    assert refused.returncode == 2 and "--bogus" in refused.stderr
+
+
+def test_offer_that_failed_is_made_again(tmp_path, monkeypatch):
+    from traykit import autostart, session
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.delenv("BSM_NO_TRAY_START", raising=False)
+    monkeypatch.setattr(session, "qt_available", lambda: True)
+    monkeypatch.setattr(session, "tray_host_available", lambda: True)
+    monkeypatch.setattr(session, "start", lambda _app_id: True)
+    store, real = {}, autostart.enable
+    monkeypatch.setattr(autostart, "enable", lambda _app_id: (_ for _ in ()).throw(OSError(28, "disk full")))
+    assert session.ensure_trays({"displays": [SCREEN]}, lambda: store, store.update, lambda _t: None) == []
+    assert not store
+    monkeypatch.setattr(autostart, "enable", real)
+    assert session.ensure_trays({"displays": [SCREEN]}, lambda: store, store.update,
+                                lambda _t: None) == [session.SCREEN]
+    assert store[session.OFFER_KEY] is True
+
+
+def test_secondary_text_is_readable(qt_env):
+    from traykit.window import contrast, muted_colour
+    qt = qt_env.qt
+    for text, window in (("#232629", "#eff0f1"), ("#fcfcfc", "#202326"), ("#000000", "#ffffff"),
+                         ("#ffffff", "#000000"), ("#555555", "#eeeeee")):
+        palette = qt.QPalette()
+        palette.setColor(qt.QPalette.ColorRole.WindowText, qt.QColor(text))
+        palette.setColor(qt.QPalette.ColorRole.Window, qt.QColor(window))
+        muted = qt.QColor(muted_colour(palette))
+        assert contrast(muted, qt.QColor(window)) >= 4.5, (text, window)
+    assert contrast(qt.QColor("#000000"), qt.QColor("#ffffff")) == pytest.approx(21)
+
+
+def test_names_are_shown_as_written(qt_env):
+    name = "R&D <b>Turing</b>"
+    qt_env.status([dict(SCREEN, name=name), dict(cooler(), device={"model": name})])
+    qt_env.settings()
+    for tray_class in tray_classes():
+        tray = make(qt_env, tray_class)
+        assert tray.window.subtitle.text() == name
+        assert tray.window.subtitle.textFormat() == qt_env.qt.Qt.TextFormat.PlainText
+        assert any("R&&D <b>Turing</b>" in action.text() for action in tray.menu.actions())
+
+
+def test_cooler_tray_remembers_its_cooler_and_tells_like_the_other(qt_env, monkeypatch):
+    from screentray.app import ScreenTray
+    from deepcooltray.app import DeepCoolTray
+    two = [cooler(display_id="usb-1-3"), cooler(display_id="usb-1-9")]
+    qt_env.status(two)
+    qt_env.settings()
+    tray = make(qt_env, DeepCoolTray)
+    tray.window.target.setCurrentIndex(1)
+    qt_env.status(two, age=60)                              # the service restarts: nothing is reported
+    tray.poll()
+    assert tray.window.alarm.currentText() == "90 °C"
+    qt_env.status([])
+    tray.poll()
+    assert tray.window.alarm.currentText() == "90 °C"       # what is saved, not "Off"
+    qt_env.status(two)
+    tray.poll()
+    assert tray.target()["id"] == "usb-1-9" == tray.window.target.currentData()
+    assert make(qt_env, DeepCoolTray).target()["id"] == "usb-1-9"
+    screens = make(qt_env, ScreenTray)
+    for age in (60, 0):
+        qt_env.status([dict(SCREEN, state="stopped"), dict(two[0], state="stopped")], age=age)
+        for each in (tray, screens):
+            each.poll(force=True)
+        assert tray.connection()[:2] == screens._state_text()
+    qt_env.status([dict(two[0], state="retrying", attention="replug")])
+    tray.poll()
+    assert tray.connection()[1] == "Not responding" and "plug it in again" in tray.window.empty.text()
 
 
 def test_second_launch_shows_the_first_one(qt_env, socket_dir, monkeypatch):
@@ -827,7 +1100,7 @@ def test_second_launch_shows_the_first_one(qt_env, socket_dir, monkeypatch):
     made, shown = [], []
 
     class Tray:
-        app_id, icon_name = session.SCREEN, "none"
+        app_id, icon_name, purpose = session.SCREEN, "none", ""
 
         def __init__(self, *_args, **_kwargs):
             made.append(self)
