@@ -328,7 +328,7 @@ class Skin:
         muted = d.vol_muted
         P.glyph(draw, "mute" if muted else "speaker", icon, self.pal["btn_glyph"] if not muted else (220, 60, 60))
         left = x0 + h * 0.85
-        label_w = self.percent_width(d, "100%", max(8, h * 0.5), x1 - left, 20)
+        label_w = self.percent_width(d, "100%", max(8, h * 0.5), x1 - left, 16)
         bar = (left, y0 + h * 0.36, x1 - label_w, y1 - h * 0.36)
         draw.rounded_rectangle(bar, radius=2, fill=self.pal["track"])
         if d.vol_percent is not None:
@@ -828,7 +828,7 @@ class Bigative(Skin):
         P.put_text(img, (x0, (y0 + y1) / 2), "VOL", max(7, h * 0.36), (200, 206, 216), bold=True)
         lx = x0 + P.text_width("VOL", max(7, h * 0.36), True) + 4
         n = 16
-        pw = self.percent_width(d, "150%", max(7, h * 0.4), x1 - lx, n * 3)
+        pw = self.percent_width(d, "150%", max(7, h * 0.4), x1 - lx, n * 2)
         sw = (x1 - pw - lx) / n
         frac = 0 if (d.vol_percent is None or d.vol_muted) else min(1.0, d.vol_percent / d.vol_scale)
         for i in range(n):
@@ -1214,7 +1214,7 @@ class BigXMMS2(Skin):
         x = x0 + P.put_text(img, (x0, (y0 + y1) / 2), f"{label:<4}", size, (240, 90, 80) if d.vol_muted else
                             self.pal["lcd_dim2"], mono=True) + 4
         n = 14
-        pw = self.percent_width(d, "150%", size, x1 - x, n * 3)
+        pw = self.percent_width(d, "150%", size, x1 - x, n * 2)
         sw = (x1 - pw - x) / n
         frac = 0 if (d.vol_percent is None or d.vol_muted) else min(1.0, d.vol_percent / d.vol_scale)
         draw = ImageDraw.Draw(img)
