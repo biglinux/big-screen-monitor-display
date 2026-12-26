@@ -108,12 +108,12 @@ def _fan(stats, wanted):
     fans = stats.get("fans") or []
     if wanted and wanted != "auto":
         return next((fan for fan in fans if fan["id"] == wanted), None)
-    spinning = [fan for fan in fans if fan.get("rpm")]
+    found = [fan for fan in fans if fan.get("rpm")] or list(fans)      # all stopped: 0 RPM is the truth
     # "Fan" on a hardware panel means the computer's (CPU, case) fan: a CPU-labelled
     # one first, then the motherboard's, the graphics card's last.
-    spinning.sort(key=lambda fan: (0 if "cpu" in str(fan.get("label", "")).lower() else 1,
-                                   1 if str(fan.get("chip", "")).lower() in GPU_FAN_CHIPS else 0))
-    return spinning[0] if spinning else None
+    found.sort(key=lambda fan: (0 if "cpu" in str(fan.get("label", "")).lower() else 1,
+                                1 if str(fan.get("chip", "")).lower() in GPU_FAN_CHIPS else 0))
+    return found[0] if found else None
 
 
 GPU_FAN_CHIPS = {"amdgpu", "radeon", "nouveau", "nvidia", "i915", "xe"}
@@ -142,15 +142,18 @@ def metric(widget, stats, now=None):
     builder = BUILDERS.get(kind)
     if builder is None:
         return Metric(title=title)
+    if kind in NEEDS_SAMPLE and not stats.get("valid", True):
+        return Metric(available=False, big="—", title=title)
     result = builder(widget, opts, stats, now or time.time())
     result.title = title
     return result
 
 
+NEEDS_SAMPLE = {"cpu", "net_down", "net_up"}       # their 0 before the first sample is no measurement
 TITLES = {"cpu": "CPU", "gpu": "GPU", "ram": "RAM", "swap": "SWAP", "vram": "VRAM", "fan": "FAN",
           "encdec": "ENC/DEC", "disk": "HDD", "net_down": "DN", "net_up": "UP", "clock": "", "distro": "",
           "cores": "CORES", "uptime": "UPTIME", "hostname": "HOST", "kernel": "KERNEL", "ip": "IP",
-          "battery": "BAT", "power": "POWER", "processes": "TOP", "text": "", "separator": "", "frame": ""}
+          "battery": "BAT", "power": "POWER", "processes": N_("PROCESSES"), "text": "", "separator": "", "frame": ""}
 
 
 def _cpu(widget, opts, stats, now):
@@ -375,8 +378,20 @@ def _processes(widget, opts, stats, now):
     key = "procs_mem" if opts.get("sort") == "memory" else "procs"
     procs = (stats.get(key) or [])[:opts.get("count", 4)]
     field_name = "memory_percent" if opts.get("sort") == "memory" else "cpu_percent"
-    rows = tuple((str(p.get("name", "?"))[:18], f"{(p.get(field_name) or 0):.0f}%") for p in procs)
+    # Per-core figures become a share of the whole processor, like the CPU widget.
+    share = 1 if field_name == "memory_percent" else max(1, len(stats.get("cpu_cores_percent") or ()))
+    rows = tuple((str(p.get("name", "?"))[:18], f"{(p.get(field_name) or 0) / share:.1f}%") for p in procs)
     return Metric(available=bool(rows), big="", extra={"rows": rows})
+
+
+# Names of platform_profile (kernel) and of power-profiles-daemon.
+POWER_PROFILES = {"low-power": N_("Power saver"), "power-saver": N_("Power saver"), "cool": N_("Cool"),
+                  "quiet": N_("Quiet"), "balanced": N_("Balanced"), "performance": N_("Performance")}
+
+
+def _power(stats, opts, now):
+    profile = stats.get("power_profile")
+    return _(POWER_PROFILES[profile]) if profile in POWER_PROFILES else profile
 
 
 def _text(widget, opts, stats, now):
@@ -391,7 +406,7 @@ BUILDERS = {
     "hostname": _simple(lambda s, o, now: s.get("hostname")),
     "kernel": _simple(lambda s, o, now: s.get("kernel")),
     "ip": _simple(_ip),
-    "power": _simple(lambda s, o, now: s.get("power_profile") or None),
+    "power": _simple(_power),
     "separator": lambda w, o, s, now: Metric(), "frame": lambda w, o, s, now: Metric(),
 }
 
