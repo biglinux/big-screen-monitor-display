@@ -156,9 +156,10 @@ class KojiroTheme:
             image.paste(region, (x, y), mask)
         panels = {}
         for widget_id, (x, y, w, h) in assisted:
-            region = image.crop((max(0, x), max(0, y), min(size[0], x + w), min(size[1], y + h)))
-            if region.width < 2 or region.height < 2:
+            left, top, right, bottom = max(0, x), max(0, y), min(size[0], x + w), min(size[1], y + h)
+            if right - left < 2 or bottom - top < 2:
                 continue
+            region = image.crop((left, top, right, bottom))
             mean, spread = luminance_stats(region)
             if assist == "always" or mean > 0.5 or spread > 0.42:
                 strength = 0.55 if assist == "always" else min(0.7, 0.35 + max(mean - 0.5, spread - 0.42))

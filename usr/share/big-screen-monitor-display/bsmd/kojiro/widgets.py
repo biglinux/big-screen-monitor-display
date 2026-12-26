@@ -96,7 +96,7 @@ class Painter:
         gap = self.px(8)
         room = self.w - x
         natural = self.width(title, title_size) + self.width(value, value_size)
-        if title and natural > room - gap:
+        if title and natural and natural > room - gap:
             factor = max(0.65, (room - gap) / natural * 0.97)       # fonts come in whole pixels
             title_size, value_size = title_size * factor, value_size * factor
         value_w = min(self.width(value, value_size), room * 0.7 if title else room)
@@ -471,10 +471,11 @@ def cores(p, m, style):
         cols = math.ceil(math.sqrt(len(values) * w / max(1, h - top)))
         rows = math.ceil(len(values) / cols)
         cw, ch = w / cols, (h - top) / rows
+        gap = min(p.px(1), cw * 0.4, ch * 0.4)
         for i, value in enumerate(values):
             x, y = (i % cols) * cw, top + (i // cols) * ch
             color = (*d.mix(p.color2[:3], p.color[:3], value / 100), 255)
-            p.draw.rectangle((x + p.px(1), y + p.px(1), x + cw - p.px(1), y + ch - p.px(1)), fill=color)
+            p.draw.rectangle((x + gap, y + gap, x + cw - gap, y + ch - gap), fill=color)
         return
     gap = max(1, w / len(values) * 0.25)
     bw = (w - gap * (len(values) - 1)) / len(values)

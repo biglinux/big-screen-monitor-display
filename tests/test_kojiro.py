@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import struct
+import tracemalloc
 import types
 import zipfile
 import zlib
@@ -396,6 +397,28 @@ def test_texts_are_whole_and_apart(texts, label, factor):
                 across = min(a[2], b[2]) - max(a[0], b[0])
                 down = min(a[3], b[3]) - max(a[1], b[1])
                 assert across <= 2 or down <= 3, (case, first, second)
+
+
+def test_small_boxes_are_drawn():
+    """The editor and a package allow boxes a few pixels wide: one that fails would take the theme down."""
+    stats = data.demo_stats(1000)
+    for kind, spec in model.WIDGET_TYPES.items():
+        for style, font_scale in itertools.product(spec[1], (50, 100)):
+            widget = dict(model.new_widget(kind, "w-1"), style=style, font_scale=font_scale)
+            metric = data.metric(widget, stats, 1000)
+            for size in itertools.product((2, 5, 12, 26, 46), repeat=2):
+                layer, pad = widgets.render(widget, metric, size, {"font": "default"}, {})
+                assert layer.size == (size[0] + 2 * pad[0], size[1] + 2 * pad[1]), (kind, style)
+
+
+def test_widget_outside_the_panel_is_left_out():
+    config = presets.build("minimal")
+    config["layouts"]["landscape"] += [dict(model.new_widget("cpu", "out-1"), x=1.2, bg_opacity=0),
+                                       dict(model.new_widget("ram", "out-2"), y=-0.5, h=0.1, bg_opacity=0, frost=8)]
+    clean, _problems = model.validate(config)
+    assert {"out-1", "out-2"} <= {widget["id"] for widget in clean["layouts"]["landscape"]}
+    image = theme().render(480, 320, {"kojiro": clean}, DemoCtx())
+    assert image.size == (480, 320)
 
 
 def test_missing_value_says_so(texts):
@@ -907,6 +930,7 @@ def test_package_total_size_limited(tmp_path, monkeypatch):
 @pytest.mark.parametrize("offset,value", [
     pytest.param(6, 1, id="encrypted"),                 # general purpose flags of the central directory
     pytest.param(8, 77, id="unknown compression"),
+    pytest.param(4, 99, id="version of a newer zip"),
     pytest.param(14, 0x5A5A, id="checksum"),
 ])
 def test_damaged_package_refused(tmp_path, offset, value):
@@ -920,6 +944,53 @@ def test_damaged_package_refused(tmp_path, offset, value):
     path.write_bytes(raw)
     with pytest.raises(store.StoreError):
         store.read_package(str(path))
+
+
+def test_package_that_lies_about_its_size_is_not_inflated(tmp_path):
+    """The declared size and checksum are those of "{}"; behind them come 60 MB."""
+    path = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("config.json", b"{}" + bytes(60_000_000))
+    raw = bytearray(path.read_bytes())
+    central = raw.index(b"PK\x01\x02")
+    for crc_at, size_at in ((central + 16, central + 24), (14, 22)):
+        raw[crc_at:crc_at + 4] = struct.pack("<I", zlib.crc32(b"{}"))
+        raw[size_at:size_at + 4] = struct.pack("<I", 2)
+    path.write_bytes(raw)
+    tracemalloc.start()
+    try:
+        store.read_package(str(path))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 5_000_000
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_package_of_another_compression_refused(tmp_path, compression):
+    with pytest.raises(store.StoreError):
+        store.read_package(_package(tmp_path / "bad.zip", compression))
+
+
+@pytest.mark.parametrize("header", [b"PK\x01\x02", b"PK\x03\x04"], ids=["directory", "entry"])
+def test_package_with_an_unreadable_name_refused(tmp_path, header):
+    path = tmp_path / "bad.zip"
+    _package(path)
+    raw = bytearray(path.read_bytes())
+    start = raw.index(header)
+    flags, name = (start + 8, start + 46) if header == b"PK\x01\x02" else (start + 6, start + 30)
+    raw[flags:flags + 2] = struct.pack("<H", 0x800)          # the name is said to be UTF-8
+    raw[name] = 0xFF
+    path.write_bytes(raw)
+    with pytest.raises(store.StoreError):
+        store.read_package(str(path))
+
+
+def test_photo_of_50_megapixels_is_accepted(tmp_path):
+    path = tmp_path / "photo.png"
+    Image.new("1", (8192, 6144)).save(path)
+    with Image.open(io.BytesIO(store.normalize_image(str(path)))) as image:
+        assert max(image.size) == store.MAX_LONG_SIDE
 
 
 def test_package_layout_is_repaired(tmp_path):
