@@ -336,6 +336,15 @@ def test_wrong_secrets_are_refused_and_rate_limited(hub):
     assert made.counters["auth_failed"] == 6 and made.failures["192.168.0.1"][0] == FAILURES_BEFORE_BAN
 
 
+def test_app_without_a_channel_proof_needs_its_token(hub):
+    made = hub(lan=True)
+    client = Client(made.port, legacy=True)
+    assert client.login(*open_ticket(made))
+    client.close()
+    bad = Client(made.port, legacy=True, device_id=client.device_id, token=b"x" * 32)
+    assert not bad.login() and bad.reject["reason"] == bsdp.R_AUTH
+
+
 def test_local_programs_cannot_ban_the_phones_over_adb(hub):
     """All of them, and any program of this computer, connect from 127.0.0.1."""
     made = hub()
