@@ -492,9 +492,6 @@ static void EvtGetEvent(EventPtr e, Int32 timeout) {
 @pytest.fixture(scope="module")
 def palm_client(tmp_path_factory):
     """Run a script of events; returns what the client did after each one."""
-    cc = shutil.which("cc") or shutil.which("gcc")
-    if not cc:
-        pytest.skip("sem compilador C no host")
     out = tmp_path_factory.mktemp("palm_client")
     (out / "PalmOS.h").write_text("#ifndef PALM\n#define PALM\n" + PALM_OS + "#endif\n", encoding="utf-8")
     for header in ("SerialMgr.h", "BtLib.h", "BtCommVdrv.h"):
@@ -503,7 +500,7 @@ def palm_client(tmp_path_factory):
         '#include "ziremon.c"\nint main(void) { return PilotMain(sysAppLaunchCmdNormalLaunch, NULL, 0); }\n',
         encoding="utf-8")
     exe = out / "ziremon"
-    subprocess.run([cc, "-std=gnu99", "-g", "-fsanitize=address,undefined", "-Wall", "-Wno-multichar",
+    subprocess.run(["cc", "-std=gnu99", "-g", "-fsanitize=address,undefined", "-Wall", "-Wno-multichar",
                     "-I", str(out), "-I", os.path.join(PALM, "palm"), "-o", str(exe), str(out / "main.c")],
                    check=True)
 
