@@ -1104,6 +1104,20 @@ def test_a_clock_set_back_does_not_hold_the_picture(stats, day):
     assert "gpu_temp" not in held.held["missing"]
 
 
+def test_a_state_file_without_a_key_is_a_new_start(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _awake, 0.01)
+    with open(drv.state_path, encoding="utf-8") as handle:
+        state = json.load(handle)
+    del state["held"]["card"]["name"], state["held"]["left"]
+    for held in (state["held"], {**state["held"], "left": [], "card": "/a"}, {"theme": "standard"}):
+        with open(drv.state_path, "w", encoding="utf-8") as handle:
+            json.dump({**state, "held": held}, handle)
+        again = make_driver(FakePanel())
+        again.build_frame(dict(settings.defaults()), {**stats, **_awake(0)})
+        assert again.settled.held["card"]["name"] == "GPU a"
+
+
 def test_a_clock_that_starts_in_the_past_sends_no_picture_per_boot(stats, day, monkeypatch):
     """No battery clock: each boot is in 1970 until the network has told the time."""
     today, state, pictures = day[0], {"changed": day[0]}, 0

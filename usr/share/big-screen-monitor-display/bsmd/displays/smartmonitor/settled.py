@@ -14,10 +14,20 @@ from . import fields
 SETTLE = 300.0                  # seconds for a change, less those against it, before the picture has it
 EVERY = 24 * 3600.0
 FIXED = ("hostname", "kernel", "cpu_model", "cpu_cores", "ram_total_mb", "swap_total_mb", "disk_total_gb")
+CARD = ("name", "mem_total_mb", "video_engine")       # of the card, beside its id
 
 
 def _identity(card):
     return card.get("pci_slot") or card["path"]
+
+
+def _readable(held, theme):
+    """Whether ``held``, out of the state file, is for ``theme`` and has all that is read from it."""
+    if not isinstance(held, dict) or held.get("theme") != theme:
+        return False
+    card = held.get("card") or {"id": "", **dict.fromkeys(CARD)}
+    return isinstance(card, dict) and held.keys() >= {"named", "missing", "card", "left", *FIXED} and \
+        card.keys() >= {"id", *CARD}
 
 
 class Settled:
@@ -26,7 +36,7 @@ class Settled:
         ``theme`` is a new start: only then a value can be found missing again."""
         held, changed = state.get("held"), state.get("changed")
         self.theme = theme
-        self.held = held if isinstance(held, dict) and held.get("theme") == theme else None
+        self.held = held if _readable(held, theme) else None
         self.changed = changed if isinstance(changed, (int, float)) else 0.0
         self._target = None           # the card the picture should show
         self._seen = set()            # values it had since the last picture
@@ -111,7 +121,7 @@ class Settled:
         shown = telemetry._empty_gpu()
         if held["card"]:
             shown = {**shown, "path": held["card"]["id"], **(card or {}),
-                     **{name: held["card"][name] for name in ("name", "mem_total_mb", "video_engine")}}
+                     **{name: held["card"][name] for name in CARD}}
         index = held["named"] or 0
         return dict(stats, **{name: held[name] for name in FIXED}, active_gpu_idx=index,
                     gpus=[telemetry._empty_gpu() for _ in range(index)] + [shown])
