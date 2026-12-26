@@ -283,7 +283,9 @@ class SmartMonitorHid(TelemetryDriver):
 
     def _adapt(self, frame):
         """The compiled picture for a frame (a theme capture can take a few seconds)."""
-        picture = self.picture
+        picture, theme = self.picture, frame.settings.get("theme")
+        if self._lacking[0] not in (None, theme):
+            self._lacking = (None, 0.0)          # left before its data came: the next visit waits again
         if picture is not None and picture.source_key == frame.key:
             return picture
         following = bool(((frame.spec.get("media") or {}).get("track")))
@@ -325,7 +327,7 @@ class SmartMonitorHid(TelemetryDriver):
         now, theme = time.monotonic(), frame.settings.get("theme")
         if not _lacks_data(frame.settings, frame.stats):
             self._lacking = (None, 0.0)
-        elif self._lacking[0] != theme:
+        elif self._lacking[0] is None:
             self._lacking = (theme, now)
         if self._lacking[0] is not None and now - self._lacking[1] < DATA_WAIT:
             return current

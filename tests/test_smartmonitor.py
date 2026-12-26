@@ -838,13 +838,17 @@ def test_a_ready_picture_does_not_wait_for_a_capture(stats):
             layout.compiled(dict(layout.spec(values, stats), date="2001-01-01"), values, stats, lambda: True)
 
 
-def test_a_capture_stopped_halfway_is_not_remembered(stats, tmp_path, monkeypatch):
-    monkeypatch.setenv("CACHE_DIRECTORY", str(tmp_path))
+def test_a_capture_stopped_halfway_leaves_nothing(stats, tmp_path, monkeypatch):
+    monkeypatch.setenv("CACHE_DIRECTORY", str(tmp_path / "cache"))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    monkeypatch.setattr(layout.tempfile, "tempdir", str(scratch))
     values = dict(settings.defaults(), theme="planet")
     planet = dict(layout.spec(values, stats), date="2001-01-02")
     with pytest.raises(DisplayError, match="interrupted"):
-        layout.compiled(planet, values, stats, lambda: True)
-    assert layout._cached(planet) is None
+        layout.compiled(planet, values, stats, lambda: any(scratch.rglob("bsmd-capture-*")))
+    assert layout._cached(planet) is None and not list(scratch.iterdir())
 
 
 def test_bindings_turn_telemetry_into_panel_integers():
@@ -1336,6 +1340,8 @@ def test_media_values_follow_the_playing_track():
     assert fields.binding_value({"cand": "media_volume", "part": "pct"}, stats) == 65
     paused = {"media": dict(media, status="Paused")}
     assert fields.binding_value({"cand": "media_sec", "part": "ones"}, paused) == 5          # 1:35, not moving
+    held = {"media": dict(media, rate=0.0)}
+    assert fields.binding_value({"cand": "media_sec", "part": "tens"}, held) == 3
     assert fields.binding_value({"cand": "media_pct", "part": "pct"}, {"media": {"present": False}}) == 0
 
 
@@ -1477,6 +1483,19 @@ def test_a_computer_without_fans_gets_the_themes_that_have_one(make_driver, stat
     clock[0] += 2.0
     drv.present(drv.build_frame(dict(base, theme="kojiro"), stats))
     assert drv._job["done"].wait(30) and asked == ["kojiro"]
+
+
+def test_a_theme_left_before_its_data_came_waits_again(make_driver, stats, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
+    drv = make_driver(FakePanel())
+    drv.precapture = False
+    base, stats = settings.defaults(), dict(stats, fans=[])
+    for theme in (base["theme"], "kojiro", base["theme"], "kojiro"):
+        drv.present(drv.build_frame(dict(base, theme=theme), stats))
+        drv.background_capture = True
+        clock[0] += 60.0
+    assert drv._job is None
 
 
 def test_media_hub_starts_once_when_sessions_ask_together(tmp_path, monkeypatch):
