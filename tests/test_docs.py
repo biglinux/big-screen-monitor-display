@@ -69,7 +69,8 @@ def test_workflows_run_code_without_a_writing_token():
         text = read(".github", "workflows", name)
         assert re.search(r"(?m)^permissions:\n  contents: read$", text), name
         assert text.count("uses: actions/checkout@") == text.count("persist-credentials: false"), name
-        writers = [job for job in re.split(r"(?m)^  (?=[\w-]+:$)", text) if "contents: write" in job]
+        writers = [job for job in re.split(r"(?m)^  (?=[\w-]+:$)", text)
+                   if re.search(r"contents: write|write-all", job)]
         assert [job.partition(":")[0] for job in writers] == (["release"] if name == "android.yml" else []), name
         assert not any("gradle -p" in job for job in writers)
 
