@@ -335,13 +335,6 @@ class EnergyCounter:
                     continue
         return cls([], "", "unavailable")
 
-    def _read_total(self):
-        total = 0
-        for path, _limit in self.sources:
-            with open(path, encoding="ascii") as handle:
-                total += int(handle.read().strip())
-        return total
-
     def sample(self, now):
         """Watts since the previous sample, or None (status says why)."""
         if not self.sources:

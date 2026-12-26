@@ -380,10 +380,6 @@ class FostonDisplay(RasterDriver):
             self._send(fsp.CALIBRATE)
             self._prev = None
 
-    def set_touch(self, enabled):
-        if self.transport is not None:
-            self._send(fsp.TOUCHCFG, bytes([1 if enabled else 0, 0]))
-
     def quit_client(self):
         """Close the client on the device (it restores USB mass storage)."""
         if self.transport is not None:
