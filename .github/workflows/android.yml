@@ -99,6 +99,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          # The official certificate (docs/android/12-instalacao-e-apk.md): phones refuse
+          # an update signed with any other.
+          CERTIFICATE: de6c5e6452185cba9c8b60aa75b3708ad3d5a2db84ace7bc60b9dcdc8778cf73
         run: |
           version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
           if [ "v$version" != "$TAG" ]; then
@@ -107,6 +110,12 @@ jobs:
           # Gradle names it app-release-unsigned.apk when it was not signed.
           apk=built/outputs/apk/release/app-release.apk
           test -s "$apk" || { echo "::error::the build has no signed release APK"; exit 1; }
+          apksigner=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          signature=$("$apksigner" verify --print-certs "$apk")
+          signer=$(printf '%s\n' "$signature" | sed -n 's/.*certificate SHA-256 digest: //p' | sort -u)
+          if [ "$signer" != "$CERTIFICATE" ]; then
+            echo "::error::the APK is not signed with the official key: ${signer:-no certificate}"; exit 1
+          fi
           mkdir -p dist
           cp "$apk" dist/big-screen-monitor-display.apk
           cp "$apk" "dist/big-screen-monitor-display-$version.apk"

@@ -24,8 +24,8 @@ desconhecidas" para o aplicativo usado para abrir o arquivo.
 
 A partir da 5.5.2 o APK publicado é assinado com a **chave oficial** do projeto (segredos `BSMD_*`
 do repositório; certificado SHA-256 `DE:6C:5E:64:52:18:5C:BA:9C:8B:60:AA:75:B3:70:8A:D3:D5:A2:DB:84:AC:E7:BC:60:B9:DC:DC:87:78:CF:73`),
-pacote `br.com.biglinux.bigscreen`. As atualizações seguintes instalam por cima, mantendo o
-pareamento.
+pacote `br.com.biglinux.bigscreen`. O CI confere esse certificado antes de publicar. As
+atualizações seguintes instalam por cima, mantendo o pareamento.
 
 Até a 5.5.1 o APK publicado era a compilação de depuração (pacote `br.com.biglinux.bigscreen.debug`),
 e cada build do CI gerava uma chave de depuração nova: de uma versão para a outra o Android recusava
