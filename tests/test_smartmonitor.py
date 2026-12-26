@@ -1104,6 +1104,32 @@ def test_a_clock_set_back_does_not_hold_the_picture(stats, day):
     assert "gpu_temp" not in held.held["missing"]
 
 
+def _ram(gigabytes):
+    return lambda t: {**_awake(t), "ram_total_mb": 1024 * gigabytes}
+
+
+def test_a_reconnection_gives_no_other_picture_that_day(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _ram(32), 0.01)
+    assert _watch(drv, stats, day, _ram(64), 0.1)[0] == 2
+    drv.forget_picture()
+    assert _watch(drv, stats, day, _ram(64), 0.01)[0] == 3            # asked for
+    assert _watch(drv, stats, day, _ram(128), 1.0)[0] == 3
+    day[0] += settled.EVERY
+    assert _watch(drv, stats, day, _ram(128), 0.1)[0] == 4
+
+
+def test_an_upload_stopped_before_it_began_counts_for_the_day(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _ram(32), 0.01)
+    drv.on_progress = lambda _what: True                               # the service stops
+    with pytest.raises(DisplayError, match="interrupted"):
+        _watch(drv, stats, day, _ram(64), 0.1)
+    again = make_driver(FakePanel())
+    assert _watch(again, stats, day, _ram(128), 1.0)[0] == 1
+    assert again.last_frame.stats["ram_total_mb"] == 64 * 1024
+
+
 def test_a_state_file_without_a_key_is_a_new_start(make_driver, stats, day):
     drv = make_driver(FakePanel())
     _watch(drv, stats, day, _awake, 0.01)
