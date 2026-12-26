@@ -240,7 +240,8 @@ FIELDS = {
                 ("gpu_enc",)),
     "gpu_clock": (46, (lambda s: _with_gpu(s, clock_mhz=9785), lambda s: _with_gpu(s, clock_mhz=914)),
                   ("gpu_clock",)),
-    "gpu_power": (47, (lambda s: _with_gpu(s, power_w=976.0), lambda s: _with_gpu(s, power_w=64.0)), ("gpu_power",)),
+    "gpu_power": (51, (lambda s: _with_gpu(s, power_w=976.0, ppt="976.0W"),
+                       lambda s: _with_gpu(s, power_w=64.0, ppt="64.0W")), ("gpu_power",)),
     "disk_io": (50, (lambda s: {"disk_io_kbs": 9999 * 1024.0}, lambda s: {"disk_io_kbs": 290.0}), ("disk_io_kbs",)),
     "cpu_power": (52, (lambda s: {"cpu_power_w": 987.0}, lambda s: {"cpu_power_w": 61.0}), ("cpu_power",)),
     "media_position": (5, (lambda s: _with_media(s, position_us=_track(s)["position"][0] * 10 ** 6),
@@ -324,7 +325,7 @@ UNMEASURED = {
     "gpu_temp": lambda s: _with_gpu(s, temp_value=None, temp="?°C"),
     "gpu_mem": lambda s: _with_gpu(s, mem_used_mb=0, mem_total_mb=0),
     "gpu_clock": lambda s: _with_gpu(s, clock_mhz=None),
-    "gpu_power": lambda s: _with_gpu(s, power_w=None),
+    "gpu_power": lambda s: _with_gpu(s, power_w=None, ppt=None),
     "gpu_enc": lambda s: _with_gpu(s, enc_percent=None),
     "uptime": lambda s: {"boot_time": None},
 }
@@ -543,7 +544,9 @@ def noise(stats):
                 if item.get(name):
                     item[name] = [70] * len(item[name])
         changes[key] = moved
-    changes["sensors"] = [(group, label, (value or 0) + 7.3 if isinstance(value, (int, float)) else value, unit)
+    # A row the theme does not draw stays out: it would push every other text of its column.
+    changes["sensors"] = [(group, label, value + 7.3 if isinstance(value, (int, float)) and (value or unit != "RPM")
+                           else value, unit)
                           for group, label, value, unit in (tuple(item) for item in stats.get("sensors") or [])]
     if "fan" not in FIELDS:
         changes["fans"] = [dict(fan, rpm=(fan.get("rpm") or 0) + 111, percent=(fan.get("percent") or 0) + 17)
@@ -557,7 +560,8 @@ def noise(stats):
     battery = stats.get("battery")
     if isinstance(battery, dict):
         changes["battery"] = dict(battery, percent=(battery.get("percent") or 0) + 17)
-    changes["power_profile"] = (stats.get("power_profile") or "") + "x"
+    if stats.get("power_profile"):
+        changes["power_profile"] = stats["power_profile"] + "x"
     return changes
 
 

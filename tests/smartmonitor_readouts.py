@@ -71,11 +71,12 @@ def telemetry(track):
         "net_rx_mbps": 2.0, "net_tx_mbps": 0.5, "load_avg": (1.0, 1.1, 1.2), "proc_count": 500, "active_gpu_idx": 0,
         "gpus": [{"path": "/x", "name": "Test GPU", "vendor": "amd", "percent": 12.0, "usage_known": True,
                   "temp_value": 54.0, "temp": "54°C", "mem_used_mb": 1741, "mem_total_mb": 16368, "clock_mhz": 1768,
-                  "power_w": 27.0, "enc_percent": 9.0, "video_engine": "VCN", "usage_history": [5, 6],
-                  "mem_history": [5, 6]}],
+                  "power_w": 27.0, "ppt": "27.0W", "edge": "54°C", "enc_percent": 9.0, "video_engine": "VCN",
+                  "usage_history": [5, 6], "mem_history": [5, 6]}],
         "fans": [{"id": "chip/fan2", "label": "fan2", "chip": "chip", "rpm": 1378, "percent": 62.7}],
         "net_ifaces": {"eth0": {"rx": 0.2, "tx": 2.9, "rx_history": [1, 2], "tx_history": [1, 2]}},
-        "sensors": [("k10temp", "Tctl", 53.0, "°C")], "procs": [], "procs_mem": [], "disks": {}, "boot_time": 1.0}
+        "sensors": [("k10temp", "Tctl", 53.0, "°C"), ("chip", "fan1", 0, "RPM"), ("chip", "fan2", 1378, "RPM")],
+        "procs": [], "procs_mem": [], "disks": {}, "boot_time": 1.0}
     if track:
         stats["media"] = {"present": True, "status": "Playing", "title": "Song", "artist": "Band", "album": "Record",
                           "length_us": track * 10 ** 6, "position_us": 83_000_000, "volume": 35, "muted": False,
@@ -88,7 +89,7 @@ def sample(base, step):
     texts are equal (a theme draws equal texts once)."""
     def at(values, offset):
         return values[(step + offset) % len(values)]
-    cpu, gpu = float(at(CELSIUS, 0)), float(at(CELSIUS, 3))
+    cpu, gpu, watts = float(at(CELSIUS, 0)), float(at(CELSIUS, 3)), float(min(999, at(WHOLE, 9)))
     stats = dict(
         base, cpu_percent=float(at(PERCENT, 0)), ram_percent=float(at(PERCENT, 1)),
         disk_percent=float(at(PERCENT, 2)), swap_percent=float(at(PERCENT, 3)), cpu_user=float(at(PERCENT, 5)),
@@ -101,7 +102,7 @@ def sample(base, step):
         fans=[dict(base["fans"][0], rpm=at(WHOLE, 2), percent=float(at(PERCENT, 4)))],
         net_ifaces={"eth0": dict(base["net_ifaces"]["eth0"], rx=at(RATES, 2), tx=at(RATES, 6))},
         gpus=[dict(base["gpus"][0], percent=float(at(PERCENT, 6)), temp_value=gpu, temp=f"{gpu:.0f}°C",
-                   mem_used_mb=min(16368, at(MEMORY, 7)), clock_mhz=at(WHOLE, 8), power_w=float(min(999, at(WHOLE, 9))),
+                   mem_used_mb=min(16368, at(MEMORY, 7)), clock_mhz=at(WHOLE, 8), power_w=watts, ppt=f"{watts:.1f}W",
                    enc_percent=float(at(PERCENT, 8)))])
     if (base.get("media") or {}).get("present"):
         length = (base["media"].get("length_us") or 0) / 1e6
@@ -152,6 +153,7 @@ def readouts(theme_id, track=0, hardware=()):
     fields.set_date(datetime.date(2026, 5, 4))
     gkrellm.partitions = lambda: [("/", 14.0, 262.0, 1863.0), ("/home", 14.0, 262.0, 1863.0),
                                   ("/mnt/data", 50.0, 100.0, 200.0)]
+    gkrellm.removable_mounts = list
     values = dict(settings_mod.defaults(), theme=theme_id, std_clock_24h="12 h" not in hardware)
     hardware = [name for name in hardware if name != "12 h"]
     job = Job(theme_id, values, built(telemetry(track), hardware))

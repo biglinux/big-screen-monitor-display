@@ -90,7 +90,8 @@ class Settled:
                  **{name: stats.get(name) or held.get(name) for name in FIXED}}
         if card is not None:
             found["card"] = {"id": _identity(card), "name": card.get("name", ""),
-                             "mem_total_mb": card.get("mem_total_mb") or (0 if other else old["mem_total_mb"])}
+                             "mem_total_mb": card.get("mem_total_mb") or (0 if other else old["mem_total_mb"]),
+                             "video_engine": card.get("video_engine") or (None if other else old["video_engine"])}
             found["left"] = [name for name in held["left"] if name != _identity(card)]
         if other and named is None and any(gpu.get("path") and old and _identity(gpu) == old["id"]
                                            for gpu in stats.get("gpus") or []):
@@ -103,8 +104,8 @@ class Settled:
         ``card``: that card in the telemetry, None when it is gone."""
         shown = telemetry._empty_gpu()
         if held["card"]:
-            shown = {**shown, "path": held["card"]["id"], **(card or {}), "name": held["card"]["name"],
-                     "mem_total_mb": held["card"]["mem_total_mb"]}
+            shown = {**shown, "path": held["card"]["id"], **(card or {}),
+                     **{name: held["card"][name] for name in ("name", "mem_total_mb", "video_engine")}}
         index = held["named"] or 0
         return dict(stats, **{name: held[name] for name in FIXED}, active_gpu_idx=index,
                     gpus=[telemetry._empty_gpu() for _ in range(index)] + [shown])

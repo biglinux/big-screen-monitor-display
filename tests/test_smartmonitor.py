@@ -23,6 +23,7 @@ from bsmd.displays import discovery, registry
 from bsmd.displays.base import DISCONNECTED, TELEMETRY, DisplayError
 from bsmd.displays.smartmonitor import driver as sm_driver
 from bsmd.displays.smartmonitor import fields, imgdat, layout, protocol, settled
+from bsmd.kojiro import data as kojiro_data
 
 # ---------------------------------------------------------------- protocol
 
@@ -1000,6 +1001,18 @@ def test_a_card_left_behind_returns_when_the_shown_one_is_removed(make_driver, s
     changed = drv.settled.changed
     _watch(drv, stats, day, _two(True, True), 0.1)                     # the other is plugged in again
     assert drv.settled.held["card"]["id"] == "/a" and drv.settled.changed == changed
+
+
+def test_a_measured_card_is_drawn_the_same_asleep(stats):
+    """Whatever a theme prints for a value of the card that is not in the missing list."""
+    held = settled.Settled({}, "kojiro")
+    drawn = []
+    for awake in (True, False):
+        card = _card("/a", awake, **({"ppt": "60.0W", "video_engine": "VCN"} if awake else {}))
+        shown = held.view(dict(stats, gpus=[card]), None, 0.0)
+        drawn.append(fields.base_stats(shown, held.held["missing"]))
+        assert kojiro_data.metric({"type": "encdec"}, drawn[-1]).big == "111%"
+    assert fields._gpu(drawn[0]) == fields._gpu(drawn[1])
 
 
 def test_the_card_kojiro_names_is_the_one_of_the_layout_drawn():

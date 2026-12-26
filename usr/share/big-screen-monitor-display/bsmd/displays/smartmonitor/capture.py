@@ -1388,15 +1388,20 @@ class Capture:
 
     # ------------------------------------------------------------ assembly
     def _select(self, candidates):
-        """The first choice with the most values in its texts: as the theme draws them, then
-        without the decimals of 10 and more, then with "4:05" for "04:05", then both."""
-        best, most = None, -1
+        """The first choice with the most values in its texts, the most important ones among
+        equals: as the theme draws them, then without the decimals of 10 and more, then with
+        "4:05" for "04:05", then both."""
+        best, most = None, (-1, 0)
         for items in (candidates, _compacted(candidates)):
             for large_from in (100, 10):
                 chosen = self._select_once(items, large_from)
-                live = len({item[2]["cand"] for item in chosen[0] if item[3] >= 0})
-                if live > most:
-                    best, most = chosen, live
+                live = {}
+                for priority, _widget, binding, index in chosen[0]:
+                    if index >= 0:
+                        live[binding["cand"]] = min(priority, live.get(binding["cand"], priority))
+                score = (len(live), -sum(live.values()))
+                if score > most:
+                    best, most = chosen, score
                 if not chosen[1]:
                     return chosen
         return best
