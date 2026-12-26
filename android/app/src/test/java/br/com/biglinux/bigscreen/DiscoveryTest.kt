@@ -8,8 +8,8 @@ import org.junit.Test
 class DiscoveryTest {
     private val id = "0123456789abcdef0123456789abcdef"
 
-    private fun answer(nonce: String, prefix: String = "BSMD!1", server: String = id) =
-        """$prefix{"proto":1,"server_id":"$server","name":"PC","port":7800,"fp":"F","pairing":true,"nonce":"$nonce"}"""
+    private fun answer(nonce: String, prefix: String = "BSMD!1", server: String = id, proto: Int = 1) =
+        """$prefix{"proto":$proto,"server_id":"$server","name":"PC","port":7800,"fp":"F","pairing":true,"nonce":"$nonce"}"""
             .toByteArray(Charsets.UTF_8)
 
     @Test
@@ -23,6 +23,7 @@ class DiscoveryTest {
         assertNull(Discovery.parse(answer("other"), "192.168.0.2", "abc123"))
         assertNull(Discovery.parse(answer("abc123", prefix = "HTTP/1"), "192.168.0.2", "abc123"))
         assertNull(Discovery.parse(answer("abc123", server = "short"), "192.168.0.2", "abc123"))
+        assertNull(Discovery.parse(answer("abc123", proto = 2), "192.168.0.2", "abc123"))
         assertNull(Discovery.parse("BSMD!1{".toByteArray(), "192.168.0.2", "abc123"))
     }
 }

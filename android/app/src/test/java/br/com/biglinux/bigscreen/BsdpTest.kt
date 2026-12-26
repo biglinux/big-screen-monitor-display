@@ -98,6 +98,13 @@ class BsdpTest {
         refused("a rectangle outside its canvas") {
             Bsdp.rectHeader(byteArrayOf(0, 100, 0, 0, 0, 10, 0, 10, 0, 64, 0, 64, 0, 0))
         }
+        refused("a canvas wider than 8192") {
+            Bsdp.rectHeader(byteArrayOf(0, 0, 0, 0, 0, 10, 0, 10, 0x20, 1, 0, 64, 0, 0))
+        }
+        refused("a short RECT") { Bsdp.rectHeader(ByteArray(10)) }
+        refused("a control message over 64 KiB") {
+            Bsdp.Message(Bsdp.CONFIG, "{}".padEnd(64 * 1024 + 1).toByteArray()).json()
+        }
         refused("a short PING") { Bsdp.tokenOf(ByteArray(3)) }
         refused("a short PRESENT") { Bsdp.present(ByteArray(7)) }
         refused("a short FILL") { Bsdp.fillColor(ByteArray(Bsdp.RECT_HEADER + 2), Bsdp.RECT_HEADER) }

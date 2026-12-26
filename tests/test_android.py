@@ -1851,6 +1851,15 @@ def test_phone_turned_there_and_back_keeps_its_picture(phone_display):
     assert driver.view == (width, height)
 
 
+def test_touches_stay_inside_the_picture(phone_display):
+    driver, phone = phone_display
+    touched, events = threading.Event(), []
+    driver.on_input = lambda event: events.append((event.x, event.y)) or touched.set()
+    phone.sendall(bsdp.touch(bsdp.TOUCH_DOWN, 65535, 65535, 1))
+    assert touched.wait(5)
+    assert events == [(driver.native_size[0] - 1, driver.native_size[1] - 1)]
+
+
 def test_commands_of_a_phone_are_limited(phone_display):
     driver, phone = phone_display
     received = []
