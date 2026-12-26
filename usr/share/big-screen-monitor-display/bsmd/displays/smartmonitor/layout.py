@@ -649,10 +649,12 @@ def _capture(theme_spec, settings, stats, progress):
     try:
         # The result comes back through the disk cache. stderr goes to a file read at
         # the end (a pipe read only after exit would fill up and stall the worker);
-        # nothing is left open and a killed worker is reaped.
-        with tempfile.TemporaryFile("w+", encoding="utf-8") as errors, \
+        # nothing is left open, a killed worker is reaped and its temporary files go with ``scratch``.
+        with tempfile.TemporaryDirectory(prefix="bsmd-worker-", ignore_cleanup_errors=True) as scratch, \
+                tempfile.TemporaryFile("w+", encoding="utf-8") as errors, \
                 subprocess.Popen([sys.executable, "-I", worker], stdin=subprocess.PIPE,
-                                 stdout=subprocess.DEVNULL, stderr=errors, text=True) as proc:
+                                 stdout=subprocess.DEVNULL, stderr=errors, text=True,
+                                 env={**os.environ, "TMPDIR": scratch}) as proc:
             try:
                 proc.stdin.write(json.dumps(request))
                 proc.stdin.close()
