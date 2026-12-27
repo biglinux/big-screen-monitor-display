@@ -275,7 +275,7 @@ def test_theme_adapter_follows_the_display_theme():
     assert metrics.compatibility(FAMILY["deepcool_mystique"], "brother_away")[0] == "unsupported"
     for family in FAMILY.values():
         for theme_id in ("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro",
-                         "big_media_player"):
+                         "big_media_player", "segmentcrew"):
             state, text = metrics.compatibility(family, theme_id)
             assert state in metrics.COMPATIBILITY and text
 

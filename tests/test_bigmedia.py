@@ -288,7 +288,7 @@ def test_telemetry_visibility_rules():
 def test_telemetry_items_never_invent_sensors():
     items = tele_items(values(), {"valid": True, "cpu_percent": 12.0, "cpu_temp_value": None,
                                   "ram_used_mb": 2048, "swap_total_mb": 0, "disk_percent": 40,
-                                  "gpus": [{"path": None, "name": "GPU"}]}, 0)
+                                  "gpus": [{"path": None, "name": "GPU"}]}, "11:14")
     labels = {label for _i, label, _v, _a in items}
     assert labels == {"", "CPU", "RAM", "DISK"}                     # no swap device, no real GPU
     cpu = next(v for _i, label, v, _a in items if label == "CPU")

@@ -248,7 +248,7 @@ class BigMediaPlayerTheme(SkinSurface):
         else:
             skin.info(img, L, d)
         if L.readout:
-            d.readout_text = time.strftime("%H:%M", time.localtime(wall)) if idle else d.readout_text
+            d.readout_text = _hour(wall) if idle else d.readout_text
             skin.readout(img, L.readout, d)
         if L.vis and not idle:
             self._fill_bands(d, settings, state, player, now)
@@ -353,7 +353,7 @@ class BigMediaPlayerTheme(SkinSurface):
         x0, y0, x1, y1 = L.info
         size = L.font
         if page_tele:
-            items = tele_items(settings, telemetry.snapshot(), wall)
+            items = tele_items(settings, telemetry.snapshot(), _hour(wall))
             y = y0
             line_h = size * 1.25
             for _icon, label, value, alert in items:
@@ -370,7 +370,7 @@ class BigMediaPlayerTheme(SkinSurface):
             self.animating = False
             return img
         if idle:
-            P.put_text(img, (x0, y0 + size * 0.7), time.strftime("%H:%M", time.localtime(wall)), size * 1.4,
+            P.put_text(img, (x0, y0 + size * 0.7), _hour(wall), size * 1.4,
                        pal["lcd_hi"], bold=True, mono=True)
             P.put_text(img, (x0, y0 + size * 2.1), P.ellipsize(_("No media"), size * 0.85, x1 - x0), size * 0.85,
                        pal["lcd_dim2"])
@@ -699,7 +699,7 @@ class BigMediaPlayerTheme(SkinSurface):
             self.tele_visible = content
         if content is None:
             return
-        items = tele_items(settings, telemetry.snapshot(), wall) if content == "tele" else \
+        items = tele_items(settings, telemetry.snapshot(), _hour(wall)) if content == "tele" else \
             self._media_items(d, player)
         slide = 0.0
         if settings.get("bmp_tele_animate", True) and now - self.tele_changed < 0.35:
@@ -732,7 +732,7 @@ class BigMediaPlayerTheme(SkinSurface):
                 hint = _("Waiting for playback")
             lines = [(_("No media playing"), pal["lcd_hi"], 1.15, True), (hint, pal["lcd_dim2"], 0.85, False)]
             if not L.readout:
-                lines.insert(0, (time.strftime("%H:%M", time.localtime(wall)), pal["lcd_fg"], 1.6, True))
+                lines.insert(0, (_hour(wall), pal["lcd_fg"], 1.6, True))
         total = sum(L.font * f * 1.3 for _t, _c, f, _b in lines)
         y = y0 + max(0, ((y1 - y0) - total) / 2)
         for text, color, factor, bold in lines:
@@ -753,7 +753,7 @@ class BigMediaPlayerTheme(SkinSurface):
             minute = int(wall // 60)
             x = (minute * 37) % max(1, width - size * 3) + size * 1.5
             y = (minute * 23) % max(1, height - size * 2) + size
-            P.put_text(img, (x, y), time.strftime("%H:%M", time.localtime(wall)), size, (70, 70, 80), mono=True,
+            P.put_text(img, (x, y), _hour(wall), size, (70, 70, 80), mono=True,
                        anchor="mm")
             return img
         d = Frame(self, settings, now)
@@ -770,7 +770,7 @@ class BigMediaPlayerTheme(SkinSurface):
         P.lcd_well(img, well, skin.pal["lcd_bg"])
         x0, y0, x1, y1 = well
         if mode == "clock":
-            text = time.strftime("%H:%M", time.localtime(wall))
+            text = _hour(wall)
             size = min((y1 - y0) * 0.5, (x1 - x0) / 3.6)
             P.seven_seg(img, ((x0 + x1) / 2, (y0 + y1) / 2 - size * 0.15), text, size, skin.pal["lcd_hi"],
                         anchor="mm", bg=skin.pal["lcd_bg"])
@@ -780,7 +780,7 @@ class BigMediaPlayerTheme(SkinSurface):
             return img
         # Expanded telemetry: one row per metric with a bar.
         stats = telemetry.snapshot()
-        items = tele_items(settings, stats, wall)
+        items = tele_items(settings, stats, _hour(wall))
         rows = max(1, len(items))
         row_h = min((y1 - y0 - pad) / rows, max(16, height / 7))
         size = row_h * 0.5
@@ -826,6 +826,10 @@ class BigMediaPlayerTheme(SkinSurface):
 
 
 # ---------------------------------------------------------------- helpers
+
+def _hour(wall):
+    return time.strftime("%H:%M", time.localtime(wall))
+
 
 def decorative_bands(count, now):
     """Smooth, clearly synthetic motion (sum of slow sines), only while playing."""

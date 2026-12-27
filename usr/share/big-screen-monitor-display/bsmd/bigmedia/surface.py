@@ -3,7 +3,6 @@ paints from, its cached chrome, palette and logo, and the items of the telemetry
 
 import collections
 import datetime
-import time
 
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -255,12 +254,13 @@ class SkinSurface:
         img.paste(tile[0], (box[0] - margin, box[1] - margin), tile[1])
 
 
-def tele_items(settings, stats, wall):
-    """``(icon, label, value, alert)`` of each sensor the strip shows, from the collector's snapshot."""
+def tele_items(settings, stats, clock):
+    """``(icon, label, value, alert)`` of each sensor the strip shows, from the collector's
+    snapshot, after the time ``clock``."""
     items = []
     limit_t = settings.get("bmp_tele_alert_temp", 85)
     if settings.get("bmp_tele_clock", True):
-        items.append((None, "", time.strftime("%H:%M", time.localtime(wall)), False))
+        items.append((None, "", clock, False))
     if not stats.get("valid"):
         return items
     if settings.get("bmp_tele_cpu", True) and stats.get("cpu_percent") is not None:

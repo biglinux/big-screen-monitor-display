@@ -45,6 +45,8 @@ THEME_ADAPTER = {
                                                  "monitoring the CPU.")),
     "big_media_player": ("essentials", "unsupported", N_("Album art and playback need a graphic display; the "
                                                        "cooler keeps monitoring the CPU.")),
+    "segmentcrew": ("essentials", "unsupported", N_("The clock and its crew need a graphic display; the cooler "
+                                                  "keeps monitoring the CPU.")),
 }
 COMPATIBILITY = {"native": N_("Compatible"), "adapted": N_("Compatible with adaptation"),
                  "partial": N_("Partially compatible"), "unsupported": N_("Not compatible"),

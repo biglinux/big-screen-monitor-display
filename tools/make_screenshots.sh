@@ -20,6 +20,7 @@ python3 "$APP" --render planet --size 480x320 --set planet_accent=amber --out "$
 python3 "$APP" --render old_computer --size 480x320 --out "$OUT/theme-old_computer.png" >/dev/null
 python3 "$APP" --render old_computer --size 800x480 --set oc_scheme=slate --set oc_show_storage=true \
     --out "$OUT/theme-old_computer-slate.png" >/dev/null
+python3 "$APP" --render segmentcrew --size 480x320 --at 57.5 --out "$OUT/theme-segmentcrew.png" >/dev/null
 r() { python3 "$APP" --render brother_away --size "${5:-480x320}" --out "$OUT/ba-$1.png" --at "$2" --hour "$3" ${4:+--scene $4} ${6:+--weather $6} >/dev/null; }
 r morning 2 8.0
 r noon 2 12.5

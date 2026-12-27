@@ -268,7 +268,7 @@ def test_store_tries_again_after_a_passing_error(tmp_path, monkeypatch):
     failing = False                                              # with no change to the file
     assert store.refresh() == {"brightness"} and store.get()["brightness"] == 30 and not store.problems
     failing = True
-    settings.atomic_write_json(str(path), {"brightness": 60})
+    settings.atomic_write_json(str(path), {**settings.defaults(), "brightness": 60})
     assert store.refresh() == set() and store.get()["brightness"] == 30
     failing = False
     assert store.refresh() == {"brightness"} and store.get()["brightness"] == 60

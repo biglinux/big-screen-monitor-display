@@ -26,6 +26,7 @@ PLACEHOLDERS = {
     ("brother_away", ""): "ba-coconut-away.png",
     ("kojiro", ""): "kojiro-cyberpunk.png",
     ("big_media_player", ""): "bmp-bigamp.png",
+    ("segmentcrew", ""): "segmentcrew.png",
 }
 
 
@@ -82,6 +83,8 @@ THEMES = (
     Theme("gkrellm", N_("GKrellM"), N_("Stacked monitors in the classic GKrellM style."), preferences=("gk_*",)),
     Theme("big_media_player", N_("Big Media Player"), N_("15 retro and modern players that follow your music."),
           preferences=("bmp_*",)),
+    Theme("segmentcrew", N_("SegmentCrew"),
+          N_("A large clock that a small crew takes apart and rebuilds every minute."), preferences=("sc_*",)),
 )
 BY_ID = {theme.id: theme for theme in THEMES}
 

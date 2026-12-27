@@ -16,13 +16,8 @@ KEEP = 40               # pictures left in the folder: the newest, for a theme c
 
 
 def render(theme_id, values, size):
-    from bsmd import runtime, themes
-    ctx = runtime.RenderContext(preview=True)
-    theme = themes.create(theme_id, ctx)
-    try:
-        image = themes.render_for_panel(theme, size[0], size[1], dict(values, theme=theme_id), ctx)
-    finally:
-        theme.close()
+    from bsmd import themes
+    image = themes.still(theme_id, size, values)
     image.thumbnail(THUMB)
     return image
 
