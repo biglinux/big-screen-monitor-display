@@ -79,6 +79,7 @@ Android…* and scan the QR code.
 | Diagnose | `python3 /usr/share/big-screen-monitor-display/main.py --diagnose` |
 | Detected displays | `main.py --list-displays` |
 | Try without hardware | `main.py --simulate 480x320 --snapshot /tmp/frame.png` |
+| Screen rest | *Screen Rest* in the settings window: while nobody uses the computer, the displays show the SegmentCrew clock with less light |
 | Logs | `journalctl -u big-screen-monitor-display -f` |
 
 ## Help and bugs
@@ -95,4 +96,6 @@ The Turing, XuanFang, Kipye, WeAct and Turing USB protocols were studied in
 [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python)
 (© 2021 Matthieu Houdebine and contributors, GPL-3.0-or-later) and reimplemented
 here; the AX206 protocol comes from [dpf-ax](https://github.com/dreamlayers/dpf-ax).
+The clock and crew of the SegmentCrew theme come from
+[SegmentCrew](https://github.com/ruscher/SegmentCrew) (© 2026 SegmentCrew contributors, MIT).
 This project is not affiliated with any of the brands mentioned.

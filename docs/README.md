@@ -23,6 +23,7 @@ histórico.
 | Big Media Player | [visão geral](big-media-player-overview.md) | arquitetura, MPRIS, volume, skins, Modern Collection, desempenho e testes: `big-media-player-*.md` |
 | Kojiro (papel de parede como painel) | [visão geral](kojiro-overview.md) | editor, elementos, predefinições, formato, desempenho e testes: `kojiro-*.md` |
 | Brother Away | [07 — Direção de arte](07-brother-away-design.md) | [08 — Motor narrativo](08-brother-away-narrativa.md) |
+| SegmentCrew e descanso de tela | [guia do usuário](segmentcrew/05-guia-do-usuario.md) | [diagnóstico](segmentcrew/01-diagnostico.md) · [relógio e rodapé](segmentcrew/02-relogio-e-rodape.md) · [ociosidade e brilho](segmentcrew/03-ociosidade-e-brilho.md) · [validação](segmentcrew/04-validacao.md) |
 | Android | [android/README.md](android/README.md) | protocolo, segurança, toque, desempenho: [android/](android/) |
 | Coolers DeepCool | [deepcool/02 — Arquitetura](deepcool/02-arquitetura.md) | [deepcool/](deepcool/) |
 | FOSTON FS-707DC | [foston-fs707dc/13 — Relatório final](foston-fs707dc/13-relatorio-final.md) | [foston-fs707dc/](foston-fs707dc/) |

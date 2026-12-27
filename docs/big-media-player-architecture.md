@@ -13,6 +13,7 @@ Sessão gráfica do usuário (uid do usuário)
 │     bsmd/media/volume.py    volume real da saída padrão (pulse → wpctl → alsa)
 │     bsmd/media/artwork.py   capas: limites, SSRF, cache, RGB cru
 │     bsmd/media/spectrum.py  espectro FFT opcional (parec, só por escolha)
+│     bsmd/presence.py        desde quando ninguém usa o computador (descanso de tela)
 │     interface D-Bus br.com.biglinux.BigScreenMonitor.Media (janela, atalhos)
 │                │
 │                │  socket Unix, quadros JSON com tamanho prefixado; de volta, só os botões do toque
@@ -30,7 +31,9 @@ O serviço roda com `DynamicUser=yes`, `ProtectHome=read-only` e só
 `AF_UNIX`/`AF_NETLINK`; ele não deve (nem pode) abrir o D-Bus de sessão de um
 usuário. O agente roda **como o usuário**, dentro da sessão, e faz tudo que
 depende dela: MPRIS, volume, download de capas. O serviço só recebe dados já
-reduzidos e validados. Nenhuma operação usa `sudo`/`pkexec`.
+reduzidos e validados. O mesmo agente avisa o serviço quando ninguém usa o computador
+(veja [ociosidade e brilho](segmentcrew/03-ociosidade-e-brilho.md)): essa parte funciona sem
+abrir MPRIS nem áudio. Nenhuma operação usa `sudo`/`pkexec`.
 
 O conceito reaproveita o agente de som opcional já existente (`--sound-agent`),
 mas com IPC próprio porque o fluxo é inverso (sessão → serviço).

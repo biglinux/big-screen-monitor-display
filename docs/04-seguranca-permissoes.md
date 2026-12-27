@@ -27,6 +27,8 @@ Nos quatro primeiros o serviço só abre os nós com o grupo certo. O resto da
 telemetria vem de `/proc` e `/sys`. O serviço não acessa o socket do Docker de
 propósito (dar acesso ao Docker equivale a dar root); por isso o tema GKrellM
 não conta contêineres. A música que ele mostra vem do agente de mídia da sessão.
+Do mesmo agente vem o instante do último uso do computador, para o descanso de tela: nunca
+teclas, posição do ponteiro ou janelas.
 
 Validado na máquina real com uma unit de runtime equivalente (veja 09):
 `Type=notify`, watchdog, filtro de syscalls e `DevicePolicy=closed`
@@ -44,7 +46,7 @@ funcionando com a AX206.
 | `migrate` | importa uma única vez o arquivo da série 3.x (ver abaixo) e devolve os modos 0755 ao diretório das configurações e 0644 ao arquivo (nunca através de um link) |
 | `import-wallpaper` | imagem PNG pela entrada padrão (≤ 8 MiB), só com a estrutura conferida, gravada na pasta `wallpapers` ao lado das configurações; devolve o identificador |
 | `remove-wallpaper <id>` | apaga um papel de parede dessa pasta |
-| `display-command` | JSON validado (≤ 4 KiB; ações `reconnect`, `pattern`, `identify`, `clear_pattern`, `calibrate`, `touch_test`, `quit_client`, `android_pair_open`, `android_pair_close`, `android_approve`, `android_deny` e `android_revoke`) gravado no spool do serviço em execução; recusa link simbólico, cria com `O_EXCL\|O_NOFOLLOW` e só então dá o nome definitivo |
+| `display-command` | JSON validado (≤ 4 KiB; ações `reconnect`, `pattern`, `identify`, `clear_pattern`, `calibrate`, `touch_test`, `quit_client`, `rest_test`, `rest_test_stop`, `android_pair_open`, `android_pair_close`, `android_approve`, `android_deny` e `android_revoke`) gravado no spool do serviço em execução; recusa link simbólico, cria com `O_EXCL\|O_NOFOLLOW` e só então dá o nome definitivo |
 
 Nenhum argumento chega a um shell; o interpretador roda com `python3 -I`;
 `pkexec` limpa o ambiente. A política tem cinco ações, com o prefixo

@@ -292,7 +292,7 @@ A arte é desenhada numa resolução lógica e ampliada por um fator inteiro (se
 
 ## 🎨 Temas
 
-Seis temas, todos na horizontal e na vertical, em qualquer resolução (o [Kojiro](#kojiro) tem seção própria acima). Depois de aplicado, cada tema ganha **uma aba própria** na janela de configuração, com todas as suas opções e uma prévia ao vivo — e só a aba do tema em uso aparece.
+Sete temas, todos na horizontal e na vertical, em qualquer resolução (o [Kojiro](#kojiro) e o [Big Media Player](#big-media-player) têm seção própria acima). Depois de aplicado, cada tema ganha **uma aba própria** na janela de configuração, com todas as suas opções e uma prévia ao vivo — e só a aba do tema em uso aparece.
 
 ### Padrão
 
@@ -354,6 +354,19 @@ Configurações antigas com Escuro, Claro, Neon ou Cyberpunk são migradas autom
 | **Planet** | Sem sobreposição em telas pequenas e no retrato; RAM na ordem certa (usado/total); o texto fixo "SUNNY / WIND 3 / 22°C" e o "VOLUME 28%" **fictícios** viraram tempo ligado e uso do disco; "GPU CLOCK" mostra o clock real da GPU. | cor de destaque (azul, verde, âmbar, violeta, vermelho — a Terra mantém as cores reais) · lado noturno · luzes das cidades · trajetórias do Sol e da Lua · Lua · segundos |
 | **Computador Antigo** | Não quebra mais em 240×320; sem textos sobrepostos em 320×240; cartões se adaptam à altura. | 4 paletas (Cinza clássico, Ardósia, Âmbar, Lilás) · barra de título · barra de status · segundos · cartões de GPU/VRAM · cartões de disco/swap |
 
+<a id="segmentcrew"></a>
+
+### SegmentCrew e o descanso de tela
+
+<p align="center"><img src="docs/images/segmentcrew/troca-de-minuto.png" width="90%" alt="Nove instantes da troca de 20:59 para 21:00: a equipe entra com escadas, retira e encaixa as barras dos algarismos e sai"/></p>
+
+Um relógio grande cujos algarismos são desmontados e remontados por uma pequena equipe a cada minuto, com a faixa de telemetria do Big Media Player embaixo ([clipe](docs/images/segmentcrew/troca-de-minuto.webp)). Serve de duas formas:
+
+- **Como tema:** *Galeria de Temas → SegmentCrew*. Opções: 12 ou 24 horas, separador, faixa de informações, movimento reduzido e proteção contra burn-in.
+- **Como descanso de tela:** depois de um tempo sem teclado, mouse ou toque, qualquer tema dá lugar ao relógio e o brilho cai aos poucos (padrão: 5 minutos, até 10 % em 30 s). O tema volta no primeiro uso. Vale para todos os displays ou com ajuste próprio em cada um, em Wayland, X11 e GNOME. Em atualizações começa desligado; ligue em **Descanso de tela**.
+
+A coreografia vem do projeto [SegmentCrew](https://github.com/ruscher/SegmentCrew) (MIT). Detalhes: [guia do usuário](docs/segmentcrew/05-guia-do-usuario.md) · [relógio e rodapé](docs/segmentcrew/02-relogio-e-rodape.md) · [ociosidade e brilho](docs/segmentcrew/03-ociosidade-e-brilho.md).
+
 ---
 
 ## 🧭 Janela de configuração
@@ -377,10 +390,11 @@ Configurações antigas com Escuro, Claro, Neon ou Cyberpunk são migradas autom
 | --- | --- |
 | **Início** | prévia do que o display mostra, nome, modelo, resolução, conexão, tema, estado e desempenho reais; ações rápidas; avisos com a próxima ação (primeiro uso, serviço parado, nenhum display, modelo a escolher, display sem resposta, celular pedindo para conectar) |
 | **Meus Displays** | um cartão por display; a página de cada um tem nome, uso, tema, orientação, brilho e desempenho próprios (ou "igual ao padrão"), modelo/protocolo, dados do hardware, sensores e testes (identificar, padrões, reconectar); abaixo, os padrões para todos os displays |
-| **Galeria de Temas** | os 7 temas em cartões, busca (Ctrl+F); cada tema abre com prévia grande, ampliação e todas as opções |
+| **Galeria de Temas** | os 8 temas em cartões, busca (Ctrl+F); cada tema abre com prévia grande, ampliação e todas as opções |
 | **Kojiro Design Studio** | o editor visual: canvas, camadas, inspetor, predefinições, ao vivo |
 | **Big Media Player** | Tocando agora (MPRIS real e volume do sistema), galeria das 15 skins com filtro Clássicas/Modernas, página *Personalizar* com todas as opções |
 | **Brother Away** | prévia da ilha, as 14 histórias para assistir na prévia, animação, humor, som e telemetria |
+| **Descanso de tela** | quando os displays descansam, brilho, relógio, prévia da troca de minuto e teste em cada display |
 | **Desempenho** | perfis com o efeito de cada um e as medições do serviço |
 | **Diagnóstico** | estado, *Diagnosticar*, recuperar, reiniciar, exportar relatório, eventos |
 | **Preferências** | iniciar com o computador, estilo da janela, idioma, som ao aplicar, atalhos, restaurar padrões, sobre |
@@ -476,7 +490,7 @@ Outras versões, notas e o `SHA256SUMS` ficam nas [releases](https://github.com/
 | Medir desempenho | `main.py --benchmark --bench-sizes 160x80 480x320 800x480` |
 | Gerar uma imagem de tema | `main.py --render planet --size 800x480 --out planet.png` |
 | Controlar a mídia (atalhos) | `big-screen-monitor-display.sh --media play_pause` (também `next`, `previous`, `volume_up`, `mute`…) |
-| Agente de mídia manual | `main.py --media-agent --verbose` (normalmente iniciado com a sessão) |
+| Agente da sessão manual (mídia e detecção de uso) | `main.py --media-agent --verbose` (normalmente iniciado com a sessão) |
 | Ver uma história em imagem | `main.py --render brother_away --scene shark --hour 11 --at 15 --out tubarao.png` |
 
 Exemplo de `systemctl status`:
@@ -629,6 +643,7 @@ Textos marcados com gettext (`locale/big-screen-monitor-display.pot`) e traduzid
 | SmartMonitor sem a lista de processos no tema Padrão | O painel só recebe números ao vivo, então a lista não pode ser atualizada em tempo real. Em **Meus Displays → SmartMonitor → Padrão: lista de processos**, ligue a opção: a lista entra como uma foto gravada com o tema e renovada a cada 30 min (o painel reinicia ~17 s a cada vez e a memória dele se desgasta com o uso). |
 | SmartMonitor sem algum dado do tema | O firmware tem um limite de elementos ao vivo; o que não cabe é removido (nunca congelado). Desligue itens que não usa nas opções do tema para liberar espaço. |
 | Big Media Player: volume indisponível | Instale `libpulse` (`pactl`) ou `wireplumber` (`wpctl`); o diagnóstico mostra o sistema de áudio detectado. |
+| O display não descansa | **Descanso de tela → Detecção de uso** diz se o ambiente informa o uso do computador. Depois de atualizar, saia da sessão e entre de novo. |
 | Pedir ajuda | **Diagnóstico → Exportar diagnóstico** gera um relatório com o estado e os logs. |
 
 ---
@@ -663,6 +678,9 @@ usr/share/big-screen-monitor-display/
     │   └── smartmonitor/ SmartMonitor HID: protocolo, imagem gravada, captura dos temas
     ├── media/           agente de mídia, MPRIS, volume, espectro, hub e socket local
     ├── bigmedia/        tema Big Media Player: skins clássicas e modernas
+    ├── segmentcrew/     tema SegmentCrew: plano da troca, cena (MIT, veja LICENSE na pasta)
+    ├── rest.py          descanso de tela de um display
+    ├── presence.py      desde quando ninguém usa o computador (agente da sessão)
     ├── kojiro/          tema Kojiro: modelo, layout, dados, desenho, elementos, papéis de parede, armazenamento, motor
     ├── drivers.py       compatibilidade com a API antiga
     ├── compact.py       layout para telas minúsculas
@@ -714,7 +732,9 @@ locale/ · pkgbuild/ · tests/ · tools/ · docs/
 | [DeepCool · testes](docs/deepcool/07-testes.md) | [DeepCool · relatório final](docs/deepcool/08-relatorio-final.md) |
 | [Janela · auditoria](docs/redesign/01-auditoria.md) | [Janela · design system](docs/redesign/02-design-system.md) |
 | [Janela · arquitetura de UX](docs/redesign/03-arquitetura-ux.md) | [Janela · testes e benchmarks](docs/redesign/04-testes-benchmarks.md) |
-| [Janela · relatório final](docs/redesign/05-relatorio-final.md) | |
+| [Janela · relatório final](docs/redesign/05-relatorio-final.md) | [SegmentCrew · diagnóstico](docs/segmentcrew/01-diagnostico.md) |
+| [SegmentCrew · relógio e rodapé](docs/segmentcrew/02-relogio-e-rodape.md) | [Descanso de tela · ociosidade e brilho](docs/segmentcrew/03-ociosidade-e-brilho.md) |
+| [SegmentCrew e descanso · validação](docs/segmentcrew/04-validacao.md) | [SegmentCrew e descanso · guia do usuário](docs/segmentcrew/05-guia-do-usuario.md) |
 
 ---
 
@@ -722,7 +742,7 @@ locale/ · pkgbuild/ · tests/ · tools/ · docs/
 
 **GPL-3.0-or-later.** Código aberto para estudo, modificação e distribuição, fortalecendo a comunidade de software livre brasileira.
 
-Os protocolos Turing, XuanFang, Kipye, WeAct e Turing USB foram estudados no projeto [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) (Copyright © 2021 Matthieu Houdebine e colaboradores, GPL-3.0-or-later) e reimplementados aqui; o protocolo AX206 vem do [dpf-ax](https://github.com/dreamlayers/dpf-ax). Este projeto não é afiliado às marcas citadas.
+Os protocolos Turing, XuanFang, Kipye, WeAct e Turing USB foram estudados no projeto [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) (Copyright © 2021 Matthieu Houdebine e colaboradores, GPL-3.0-or-later) e reimplementados aqui; o protocolo AX206 vem do [dpf-ax](https://github.com/dreamlayers/dpf-ax). O relógio e a equipe do tema SegmentCrew vêm do [SegmentCrew](https://github.com/ruscher/SegmentCrew) (Copyright © 2026 SegmentCrew contributors, licença MIT, cujo texto acompanha o pacote). Este projeto não é afiliado às marcas citadas.
 
 ## 👤 Desenvolvedor
 

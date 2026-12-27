@@ -7,6 +7,13 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 
 ## [Não lançado]
 
+- **Tema SegmentCrew:** relógio digital grande cujos algarismos são desmontados e
+  remontados por uma pequena equipe a cada minuto, com a faixa de telemetria do Big Media
+  Player embaixo. Aceita 12 ou 24 horas, movimento reduzido e telas redondas.
+- **Descanso de tela:** depois de um tempo sem usar o computador, os displays mostram esse
+  relógio com menos brilho, e o tema volta no primeiro uso do teclado, do mouse ou do
+  próprio display. O ajuste vale para todos ou para cada um, com teste na hora. Funciona em
+  Wayland, X11 e GNOME; ao atualizar começa desligado, na nova seção *Descanso de tela*.
 - **Configurações:** a janela e as bandejas gravam só o que você mudou; uma não
   desfaz mais o que a outra salvou no meio-tempo, nem em cada display.
 - **Arquivo de configurações danificado:** a janela avisa e oferece a última
