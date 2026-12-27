@@ -11,10 +11,11 @@ Runs as the logged-in user (XDG autostart), never as root:
                   (single instance, commands from the window, keyboard
                   shortcuts through ``main.py --media ACTION``).
 
-The agent goes dormant when no display shows the media (Big Media Player, or
+The media part goes dormant when no display shows the media (Big Media Player, or
 GKrellM with its Media module): no MPRIS, no socket, no D-Bus name, only a
-settings check every few seconds. It wakes up by itself when such a theme is applied; it exits when the session
-bus goes away (logout).
+settings check every few seconds. It wakes up by itself when such a theme is applied.
+Apart from it, :mod:`bsmd.presence` tells the displays that rest whether the computer
+is being used. The agent exits when the session bus goes away (logout).
 """
 
 import collections
@@ -28,7 +29,7 @@ import gi
 from gi.repository import Gio, GLib
 
 
-from .. import __version__, settings as settings_mod
+from .. import __version__, presence, settings as settings_mod
 from . import artwork, ipc, model, mpris, selection, volume
 
 
@@ -382,6 +383,7 @@ class Agent:
         self.core = None
         self.conn = None
         self.registration = None
+        self.presence = None
         self.unused_since = None
         self.exit_code = 0
 
@@ -404,13 +406,20 @@ class Agent:
                 return 0
         else:
             log.info("media agent %s dormant: no theme shows the media", __version__)
+        self._watch_presence()
         self.conn.connect("closed", lambda *_: self.loop.quit())
         GLib.timeout_add_seconds(SETTINGS_EVERY, self._check_settings)
         for signum in (2, 15):
             unix_signal_add(signum, self._quit)
         self.loop.run()
+        self.presence.stop()
         self._deactivate()
         return self.exit_code
+
+    def _watch_presence(self):
+        if self.presence is None:
+            self.presence = presence.Watcher(self.conn)
+        self.presence.apply(self.store.get())
 
     def _activate(self):
         """Take the D-Bus name and start feeding the display. False when another
@@ -476,6 +485,8 @@ class Agent:
     def _check_settings(self):
         changed = self.store.refresh()
         values = self.store.get()
+        if changed:
+            self._watch_presence()
         in_use = self.keep or theme_in_use(values)
         if not self.active:
             if in_use and not self._activate():

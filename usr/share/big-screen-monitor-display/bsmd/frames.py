@@ -150,27 +150,41 @@ class FrameMailbox:
 
     Coalescing: a frame that was not consumed yet is replaced by the newer
     one (counted in ``dropped``), so a slow transport never builds a queue.
+    ``clear`` starts a new generation: a frame whose drawing began before it is
+    refused, however late it arrives.
     """
 
     def __init__(self):
         self._cond = threading.Condition()
         self._frame = None
+        self._called = False
+        self.generation = 0
+        self.taken = 0                 # generation of the last frame taken
         self.dropped = 0
         self.posted = 0
 
-    def put(self, frame):
+    def put(self, frame, generation=None):
+        """False when ``generation``, read before drawing the frame, is over."""
         with self._cond:
+            if generation is not None and generation != self.generation:
+                self.dropped += 1
+                return False
             if self._frame is not None:
                 self.dropped += 1
             self._frame = frame
             self.posted += 1
             self._cond.notify_all()
+            return True
 
     def take(self, timeout):
+        """The waiting frame; None after ``timeout`` or a ``call``."""
         with self._cond:
-            if not self._cond.wait_for(lambda: self._frame is not None, timeout):
+            self._cond.wait_for(lambda: self._frame is not None or self._called, timeout)
+            self._called = False
+            if self._frame is None:
                 return None
             frame, self._frame = self._frame, None
+            self.taken = self.generation
             self._cond.notify_all()
             return frame
 
@@ -179,9 +193,16 @@ class FrameMailbox:
         with self._cond:
             return self._cond.wait_for(lambda: self._frame is None, timeout)
 
+    def call(self):
+        """End the consumer's wait now: there is a command for it."""
+        with self._cond:
+            self._called = True
+            self._cond.notify_all()
+
     def clear(self):
         with self._cond:
             self._frame = None
+            self.generation += 1
             self._cond.notify_all()
 
 

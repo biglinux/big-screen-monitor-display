@@ -20,6 +20,7 @@ from . import ipc, model
 
 STALE_AFTER = 20.0          # the agent sends a heartbeat every 5 s
 SPECTRUM_STALE = 1.0
+PRESENCE_STALE = 45.0       # while the computer is idle the agent says so every 15 s
 ART_CACHE = 2 * model.MAX_PLAYERS      # per user: the covers on screen and those of the next snapshot
 
 
@@ -60,9 +61,11 @@ class MediaState:
 
 
 class MediaHub:
-    def __init__(self, socket_path=None, on_change=None, clock=time.monotonic):
+    def __init__(self, socket_path=None, on_change=None, clock=time.monotonic, on_presence=None):
         self.socket_path = socket_path
         self.on_change = on_change
+        self.on_presence = on_presence
+        self.presences = {}             # uid -> model.clean_presence, the last one sent
         self.clock = clock
         self.lock = threading.Lock()
         self.states = {}                # uid -> see _state
@@ -126,6 +129,16 @@ class MediaHub:
                 state = self._state(uid)
                 state["spectrum"] = spectrum
                 state["received"] = max(state["received"], now)
+        elif kind == "presence":
+            presence = model.clean_presence(message, now)
+            with self.lock:
+                old = self.presences.get(uid)
+                if presence is None or (old is not None and presence["sent"] <= old["sent"]):
+                    self.invalid += 1
+                    return
+                self.presences[uid] = presence
+            if self.on_presence:
+                self.on_presence()
         else:
             self.invalid += 1
 
@@ -148,6 +161,9 @@ class MediaHub:
             if state:
                 state["left"] = True
                 state["received"] = min(state["received"], self.clock() - STALE_AFTER - 1)
+            told = self.presences.pop(uid, None)
+        if told and self.on_presence:
+            self.on_presence()
         if self.on_change:
             self.on_change()
 
@@ -188,6 +204,28 @@ class MediaHub:
             stale = self.clock() - state["received"] > STALE_AFTER
             return MediaState(state["snapshot"], dict(state["arts"]), state["spectrum"], connected=not stale,
                               stale=stale, uid=uid, owner=uid)
+
+    def presence(self):
+        """What the agent in front of the computer says of its use; None when nobody does. An
+        agent that belongs to another session of the same person does not know."""
+        uid, session = ipc.active_seat()
+        with self.lock:
+            if uid is None:
+                uid = max(self.presences, key=lambda one: self.presences[one]["sent"], default=None)
+            told = self.presences.get(uid)
+        return told if told and (not told["session"] or not session or told["session"] == session) else None
+
+    def idle_since(self):
+        """Moment of the last use of the computer; None while it is used or when it is not known."""
+        told = self.presence()
+        if told is None or told["since"] is None or self.clock() - told["sent"] > PRESENCE_STALE:
+            return None
+        return told["since"]
+
+    def presence_status(self):
+        told = self.presence()
+        return {"source": told["source"] if told else "none", "reason": told["reason"] if told else "no_agent",
+                "idle": self.idle_since() is not None}
 
     def status(self):
         view = self.view()

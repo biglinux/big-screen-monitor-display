@@ -231,6 +231,8 @@ class AX206:
         if (width, height) != self.native_size:
             raise DisplayError(PROTOCOL, f"AX206 probe returned {width}x{height}")
 
+    brightness_step = staticmethod(brightness_to_ax206)
+
     def set_brightness(self, percent):
         level = brightness_to_ax206(percent)
         cmd = bytes([0xCD, 0, 0, 0, 0, 6, 0x01, 0x01, 0x00, level, 0x00, 0, 0, 0, 0, 0])

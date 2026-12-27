@@ -303,7 +303,7 @@ def test_agent_goes_dormant_and_wakes_up_with_the_theme(bus_address, monkeypatch
     monkeypatch.setattr(ipc, "socket_candidates", lambda: [str(tmp_path / "media.sock")])
     config = tmp_path / "settings.json"
     monkeypatch.setenv("BSM_CONFIG", str(config))
-    settings.save(dict(settings.defaults(), theme="standard"), str(config))
+    settings.save(dict(settings.defaults(), rest_enabled=False, theme="standard"), str(config))
     probe = connect(bus_address)
     first = agent.Agent()
     first.conn = connect(bus_address)
@@ -312,17 +312,18 @@ def test_agent_goes_dormant_and_wakes_up_with_the_theme(bus_address, monkeypatch
     try:
         assert first._check_settings() is True and not first.active      # dormant, but alive
         assert not agent.agent_running(probe)
-        settings.save(dict(settings.defaults(), theme="big_media_player", bmp_skin="bigamp"), str(config))
+        settings.save(dict(settings.defaults(), rest_enabled=False, theme="big_media_player",
+                           bmp_skin="bigamp"), str(config))
         assert first._check_settings() is True and first.active
         assert spin(lambda: agent.agent_running(probe))
         # Theme switched away for longer than the grace period: back to sleep, name released.
         monkeypatch.setattr(agent, "IDLE_EXIT_AFTER", -1.0)
-        settings.save(dict(settings.defaults(), theme="standard"), str(config))
+        settings.save(dict(settings.defaults(), rest_enabled=False, theme="standard"), str(config))
         assert first._check_settings() is True and not first.active
         assert spin(lambda: not agent.agent_running(probe))
         # Another agent became active meanwhile (the window started one): the dormant one leaves.
         assert second._activate()
-        settings.save(dict(settings.defaults(), theme="big_media_player"), str(config))
+        settings.save(dict(settings.defaults(), rest_enabled=False, theme="big_media_player"), str(config))
         assert first._check_settings() is False and not first.active
         assert agent.agent_running(probe) and second.active
     finally:

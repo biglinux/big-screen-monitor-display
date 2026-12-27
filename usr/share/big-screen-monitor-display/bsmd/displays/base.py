@@ -104,6 +104,17 @@ def percent(value):
     return max(0, min(100, int(value)))
 
 
+def dims_backlight(driver):
+    """Whether the hardware has levels between off and full (some only switch it)."""
+    return bool(driver.capabilities.brightness) and driver.capabilities.brightness_steps > 2
+
+
+def backlight_step(driver, value):
+    """What ``value`` percent is on the hardware: the same step needs no new command."""
+    step = getattr(driver, "brightness_step", None)
+    return step(value) if step else percent(value)
+
+
 RASTER, TELEMETRY = "raster", "telemetry"
 
 

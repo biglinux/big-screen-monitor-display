@@ -6,6 +6,8 @@ Wire messages (JSON objects, one per IPC frame):
      "volume": {...}, "agent": {...}, "sent_mono": float}
     {"type": "art", "id": hex, "w": int, "h": int, "rgb": base64}   raw RGB, never a file format
     {"type": "spectrum", "bands": [0..1, ...], "mono": float}        real FFT of the output (opt-in)
+    {"type": "presence", "source": str, "reason": str, "since": float|None, "sent": float, "session": str}
+                                      since when nobody uses the computer (see bsmd.presence)
 
 Everything that comes from another process goes through ``clean_*`` here:
 strings are truncated, numbers clamped, unknown keys dropped. Nothing is ever
@@ -31,6 +33,8 @@ MAX_ART_SIDE = 320
 SPECTRUM_BANDS = 24
 CAPS = ("control", "play", "pause", "next", "previous", "seek", "stop")
 MAX_LENGTH_US = 400 * 24 * 3600 * 10 ** 6     # longer than any real media: treat as unknown
+PRESENCE_SOURCES = ("ext-idle-notify", "xsync", "mutter", "none")
+PRESENCE_REASONS = ("", "no_protocol", "no_display", "lost")
 VOLUME_BACKENDS = ("pulse", "wpctl", "alsa", "none")
 
 
@@ -170,6 +174,21 @@ def clean_spectrum(data):
         return None
     values = [_number(value, 0.0, 1.0, 0.0) for value in bands]
     return {"bands": values, "mono": _number(data.get("mono"), 0, 1e12, 0.0)}
+
+
+def clean_presence(data, now):
+    """Moments are of CLOCK_MONOTONIC, one clock for the whole computer: none is still to come."""
+    source, reason, session = data.get("source"), data.get("reason"), data.get("session")
+    sent, since = _number(data.get("sent"), 0, 1e12), data.get("since")
+    if source not in PRESENCE_SOURCES or reason not in PRESENCE_REASONS or sent is None or sent > now + 1.0:
+        return None
+    if since is not None:
+        since = _number(since, 0, 1e12)
+        if since is None or since > sent or source == "none":
+            return None
+    if not isinstance(session, str) or len(session) > 32:
+        return None
+    return {"source": source, "reason": reason, "since": since, "sent": sent, "session": session}
 
 
 # ---------------------------------------------------------------- helpers for the themes

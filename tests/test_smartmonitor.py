@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import smartmonitor_readouts
@@ -586,30 +587,25 @@ def test_runtime_feeds_the_driver_its_own_frames(tmp_path, stats):
         def present(self, frame):
             self.frames.append(frame)
 
-    session = runtime.DisplaySession.__new__(runtime.DisplaySession)
+    since = []
+    host = SimpleNamespace(clock=time.monotonic, backoff=runtime.health.Backoff(), playing=lambda: False,
+                           idle_since=lambda: since[-1] if since else None)
+    session = runtime.DisplaySession(host, "usb-1-1", None)
     session.driver = Drv()
-    session.id = "usb-1-1"
-    session.clock = time.monotonic
-    session.hb = {"render": runtime.health.Heartbeat("render"), "transport": runtime.health.Heartbeat("transport")}
-
-    class Box:
-        def __init__(self):
-            self.items = []
-
-        def put(self, item):
-            self.items.append(item)
-
-        def wait_consumed(self, timeout):
-            return True
-    session.mailbox = Box()
-    import threading
-    session.wake_render = threading.Event()
+    session.mailbox.wait_consumed = lambda timeout: True
     session.wake_render.set()
-    session.stop_event = threading.Event()
-    session._telemetry_step(dict(settings.defaults()), session.hb["render"])
-    frame = session.mailbox.items[0]
-    assert isinstance(frame, sm_driver.Frame) and frame.spec["theme"] == "standard"
+    chosen = dict(settings.defaults(), rest_enabled=True, brightness=70, rest_dim="instant")
+    session._telemetry_step(chosen, session.hb["render"])
+    frame = session.mailbox.take(0)
+    assert isinstance(frame, sm_driver.Frame) and frame.spec["theme"] == "standard" and frame.brightness == 70
     assert session.last_metrics["layout"] == frame.key
+    # Resting only turns the backlight down: another picture would have to be flashed.
+    since.append(time.monotonic() - 301)
+    session.wake_render.set()
+    session._telemetry_step(chosen, session.hb["render"])
+    resting = session.mailbox.take(0)
+    assert resting.brightness == 10 and resting.key == frame.key
+    assert session._rest_status(chosen)["clock"] is False
     # Progress during a flash keeps the transport heartbeat fresh and honours stop.
     beat = session.hb["transport"]
     beat.begin("present")

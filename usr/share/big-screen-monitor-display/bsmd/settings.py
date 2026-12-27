@@ -329,6 +329,7 @@ GLOBAL_ONLY = {"model", "size", "language", "sound_enabled", "sound_volume", "ui
 MAX_DISPLAYS = 16
 # Per-display commands accepted from the configuration window (command spool).
 SPOOL_ACTIONS = ("reconnect", "pattern", "identify", "clear_pattern", "calibrate", "touch_test", "quit_client",
+                 "rest_test", "rest_test_stop",
                  "android_pair_open", "android_pair_close", "android_approve", "android_deny", "android_revoke")
 PATTERN_NAMES = ("identify", "bars", "grid", "gradient", "orientation", "white", "black")
 # Used with fullmatch(): "$" would let a trailing newline pass.
@@ -457,6 +458,12 @@ def shows_media(values):
     if values.get("rest_enabled") and values.get("rest_keep_playing"):
         return True
     return theme == "big_media_player" or (theme == "gkrellm" and values.get("gk_show_media", True))
+
+
+def needs_agent(values):
+    """Whether ``values`` need the program running in the session of the person: it tells
+    what is playing and whether the computer is being used."""
+    return bool(values.get("rest_enabled")) or shows_media(values)
 
 
 def _coerce(key, value):
