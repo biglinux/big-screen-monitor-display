@@ -28,13 +28,13 @@ from bsmd.displays import discovery, registry  # noqa: E402
 from bsmd.displays.android import aoa  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 from gui import components as ui  # noqa: E402
-from gui import android_page, deepcool_page, smartmonitor_view  # noqa: E402
+from gui import android_page, deepcool_page, rest_page, smartmonitor_view  # noqa: E402
 from gui.display_names import STATE_KIND, TRANSPORT, preview_badge  # noqa: E402
 from gui.theme_gallery import render_theme  # noqa: E402
 
 GLOBAL = "__global__"
 # Defaults for all displays that a display's page names next to its own choices.
-SHARED = ("theme", "orientation", "brightness", "performance_profile")
+SHARED = ("theme", "orientation", "brightness", "performance_profile", *rest_page.KEYS)
 VALIDATION = {"A": N_("A — validated on real hardware"),
               "B": N_("B — implemented, verified against reference data; real hardware pending"),
               "C": N_("C — protocol known, implementation in progress"),
@@ -690,7 +690,8 @@ class DisplaysPage:
         page.reconnect = self.reconnect_row(display_id, _("Closes and reopens this display only"))
         tests.add(page.reconnect)
         page.live_buttons = (identify, pattern_row)
-        return (identity, look), (hardware, tests)
+        page.rest = rest_page.OwnRest(self, display_id)
+        return (identity, look), (page.rest.group, hardware, tests)
 
     def reconnect_row(self, display_id, subtitle):
         row = Adw.ActionRow(title=_("Reconnect"), subtitle=subtitle, activatable=True)
@@ -771,6 +772,7 @@ class DisplaysPage:
             if sensors.get("humidity") is not None:
                 text.append(_("{value:.0f}% humidity").format(value=sensors["humidity"]))
             page.sensors.set_subtitle(" · ".join(text))
+        page.rest.update(status)
         live = status.get("state") in ("healthy", "degraded")
         for widget in page.live_buttons:
             ui.set_usable(widget, live)

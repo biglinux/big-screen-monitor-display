@@ -17,6 +17,7 @@ import time
 
 from gi.repository import Gio, GLib
 
+from . import settings
 from .media import ipc, model
 
 log = logging.getLogger("bsmd.presence")
@@ -37,9 +38,7 @@ class Unavailable(Exception):
 
 def shortest_delay(values):
     """Seconds of the first rest among the displays; None when none rests."""
-    entries = [entry for entry in (values.get("displays") or {}).values() if entry.get("enabled", True)]
-    delays = [chosen["rest_after"] for chosen in ({**values, **entry} for entry in [{}, *entries])
-              if chosen["rest_enabled"]]
+    delays = settings.rest_delays(values)
     return min(delays) * 60 if delays else None
 
 
@@ -360,6 +359,11 @@ class Watcher:
         self.reason = ""
         self.timer = None             # heartbeat while idle, or the next attempt after a loss
         self.sleep = None             # (system bus, subscription)
+
+    @property
+    def watching(self):
+        """Whether this process is the one of the session that tells the use of the computer."""
+        return self.publisher is not None
 
     def apply(self, values):
         """Follow the settings: one watch, for the shortest delay."""

@@ -208,6 +208,30 @@ def describe_state(status):
                                           h=device.get("height", "?"))
 
 
+PRESENCE_SOURCE = {"ext-idle-notify": N_("Told by the Wayland desktop"), "xsync": N_("Told by the X server"),
+                   "mutter": N_("Told by GNOME")}
+PRESENCE_REASON = {
+    "no_protocol": N_("This desktop does not tell when the computer is in use: the displays do not rest on their own. "
+                      "The test still works."),
+    "no_display": N_("Waiting for the graphical session."),
+    "lost": N_("The desktop stopped telling when the computer is in use; trying again."),
+    "no_agent": N_("The program of this session is not answering: the displays do not rest. Log out and in again to "
+                   "start it.")}
+
+
+def describe_presence(status):
+    """Who tells the service whether the computer is being used, or why nobody does."""
+    if status is None:
+        return _("The service is not running.")
+    presence = status.get("presence")
+    if presence is None:
+        return _("Not needed: no display rests.")
+    source = PRESENCE_SOURCE.get(presence["source"])
+    if source is None:
+        return _(PRESENCE_REASON.get(presence["reason"], PRESENCE_REASON["no_agent"]))
+    return f"{_(source)} · {_('not in use') if presence['idle'] else _('in use')}"
+
+
 def format_report(report):
     lines = []
     for check in report["checks"]:

@@ -96,7 +96,7 @@ def drive(tmp_path, scenario, displays=None, extra=None, values=None):
 def test_window_flows(tmp_path):
     checks = drive(tmp_path, "main", [simulated("simulated", (480, 320)), simulated("simulated-1", (320, 480))])
     assert checks["sections"] == ["home", "displays", "themes", "kojiro", "big_media_player", "brother_away",
-                                  "performance", "diagnostics", "preferences"]
+                                  "rest", "performance", "diagnostics", "preferences"]
     for name in ("all_sections_built", "sliders_leave_the_wheel", "unfocused_preview_still",
                  "visible_preview_renders", "hidden_previews_idle", "renderers_inactive",
                  "bar_hidden_initially", "bar_shown_after_edit", "apply_enabled", "applied_value_saved",
@@ -111,8 +111,8 @@ def test_window_flows(tmp_path):
     assert checks["collapsed_at_default_width"] is False
     assert checks["brightness_controls"] >= 2
     assert checks["theme_cards"] == sorted(["standard", "gkrellm", "planet", "old_computer", "brother_away",
-                                            "kojiro", "big_media_player"])
-    assert checks["theme_thumbnails"] == 7            # real renders, not placeholders
+                                            "kojiro", "big_media_player", "segmentcrew"])
+    assert checks["theme_thumbnails"] == 8            # real renders, not placeholders
     assert checks["story_cards"] == 14
     assert checks["story_thumbnails"] == 14
     assert checks["skin_cards"] == 15
@@ -494,6 +494,37 @@ def test_home_keeps_the_choice_and_tells_states_apart(tmp_path):
     assert checks["focus_kept"] is True
     assert checks["disconnected"] == "The display is not connected"
     assert checks["stale"] == ["No display connected", "The monitor service is not running", "Service stopped"]
+
+
+@needs_gui
+def test_screen_rest_is_set_and_tried(tmp_path):
+    def state(**changes):
+        return dict({"phase": "normal", "trial": False, "brightness": 70, "dimming": "backlight", "clock": True,
+                     "last_return_ms": None}, **changes)
+    displays = [dict(simulated(f"usb-1-{port}", (480, 320)), name=name, rest=rest) for port, (name, rest) in enumerate((
+        ("backlight", state()), ("picture", state(dimming="picture")),
+        ("numbers", state(dimming=None, clock=False)), ("absent", None)), 1)]
+    checks = drive(tmp_path, "rest", displays, {"presence": {"source": "none", "reason": "no_protocol",
+                                                             "idle": False}}, {"rest_enabled": False})
+    assert checks["hint"] == "New: screen rest" and checks["hint_opens"] == "rest"
+    assert checks["usable_off"] == []
+    assert checks["usable_gradual"] == ["after", "dim", "level", "ramp"]
+    assert checks["usable_instant"] == ["after", "dim", "level"]
+    assert checks["usable_keep"] == ["after", "dim"]
+    assert checks["minutes_hidden"] is checks["minutes_shown"] is checks["replays"] is True
+    assert checks["summary"] == "After 7 min, show SegmentCrew and reduce the brightness to 10% over 30 s"
+    assert [(name, tested, usable) for name, _text, tested, usable in checks["displays"]] == [
+        ("backlight", True, True), ("picture", True, True), ("numbers", False, True), ("absent", True, False)]
+    assert "saves no power" in checks["displays"][1][1]
+    assert checks["testing"] == "Testing · 10%"
+    assert checks["sent"] == [{"action": "rest_test", "display": "usb-1-1"},
+                              {"action": "rest_test_stop", "display": "usb-1-1"}]
+    assert "do not rest" in checks["detection"]
+    assert checks["follows"].startswith("Default: After 7 min")
+    assert checks["own"] == {"rest_enabled": False, "rest_after": 7, "rest_dim": "gradual", "rest_brightness": 10,
+                             "rest_ramp": 30, "rest_keep_playing": False}
+    assert checks["own_usable"] is False and checks["default_untouched"] is True
+    assert checks["follows_again"] == {} and checks["hint_gone"] is True
 
 
 @needs_gui

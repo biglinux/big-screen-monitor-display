@@ -294,7 +294,19 @@ class Dashboard:
                         "look again."),
                       [(_("Look Again"), self._scan), (_("Diagnose"), window.diagnose)])
             return
+        if window.rest_hint and not settings.rest_delays(window.saved):
+            card.show("accent", "weather-clear-night-symbolic", _("New: screen rest"),
+                      _("When nobody uses the computer, the displays can show a large clock and dim their light. It is "
+                        "off, since your settings come from an earlier version."),
+                      [(_("Set Up"), lambda: self._rest_seen(True)), (_("Not now"), self._rest_seen)])
+            return
         card.hide()
+
+    def _rest_seen(self, open_it=False):
+        self.window.rest_hint_answered()
+        if open_it:
+            self.window.show_section("rest")
+        self.update()
 
     def _dismiss_welcome(self):
         self.window.welcome_dismissed = True

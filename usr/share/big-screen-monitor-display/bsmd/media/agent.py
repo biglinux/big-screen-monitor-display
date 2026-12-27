@@ -88,6 +88,12 @@ def theme_in_use(values):
         for entry in (values.get("displays") or {}).values())
 
 
+def needed(values):
+    """Whether the session has something to tell the service: what is playing, or since when
+    the computer is not used."""
+    return theme_in_use(values) or presence.shortest_delay(values) is not None
+
+
 def wants_spectrum(values):
     if values.get("bmp_visualizer") == "spectrum":
         return True
@@ -397,11 +403,15 @@ class Agent:
         except GLib.Error as error:
             log.error("no session bus: %s", error.message)
             return 1
-        if agent_running(self.conn):
+        values = self.store.get()
+        # The agent that watches the use of the computer follows the media too. One from
+        # before the screen rest does not watch it: this one does, beside it.
+        rests = presence.shortest_delay(values) is not None
+        if agent_running(self.conn, presence.BUS_NAME if rests else BUS_NAME):
             log.info("media agent already running")
             return 0
-        if self.keep or theme_in_use(self.store.get()):
-            if not self._activate():
+        if self.keep or theme_in_use(values):
+            if not self._activate() and not rests:
                 log.info("media agent already running")
                 return 0
         else:
@@ -489,7 +499,7 @@ class Agent:
             self._watch_presence()
         in_use = self.keep or theme_in_use(values)
         if not self.active:
-            if in_use and not self._activate():
+            if in_use and not self._activate() and not self.presence.watching:
                 # Another agent took over (started by the window): one is enough.
                 log.info("another media agent is active; this one exits")
                 self.loop.quit()
@@ -539,10 +549,10 @@ def run_agent(keep=False):
 
 # ---------------------------------------------------------------- one-shot commands (keyboard shortcuts)
 
-def agent_running(conn):
+def agent_running(conn, name=BUS_NAME):
     try:
         reply = conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                               "NameHasOwner", GLib.Variant("(s)", (BUS_NAME,)), GLib.VariantType("(b)"),
+                               "NameHasOwner", GLib.Variant("(s)", (name,)), GLib.VariantType("(b)"),
                                Gio.DBusCallFlags.NONE, 2000, None)
         return reply.unpack()[0]
     except GLib.Error:

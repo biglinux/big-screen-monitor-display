@@ -451,6 +451,13 @@ def merged(settings, display_id):
     return result
 
 
+def rest_delays(values):
+    """Minutes until the rest of each display that rests, the default one included."""
+    entries = [entry for entry in (values.get("displays") or {}).values() if entry.get("enabled", True)]
+    return [chosen["rest_after"] for chosen in ({**values, **entry} for entry in [{}, *entries])
+            if chosen["rest_enabled"]]
+
+
 def shows_media(values):
     """Whether ``values`` (global, or :func:`merged`) need to know what is playing: the
     theme draws it, or the screen rest waits for it to end."""

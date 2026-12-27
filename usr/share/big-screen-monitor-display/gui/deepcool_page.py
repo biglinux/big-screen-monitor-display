@@ -205,6 +205,8 @@ class DeepCoolDetail:
                                                 "change them.").format(
                 fields=", ".join(_(METRIC_LABELS[m]) for m in family.fields)), lines=3)
 
+        self._info_row(show, _("Screen rest"), _("Does not apply: this device shows only numbers, and keeps them."))
+
         identity = Adw.PreferencesGroup(title=_("This cooler"))
         identity.add(owner.name_row(display_id, own))
         enabled = Adw.SwitchRow(title=_("Use this cooler"), active=own.get("enabled", True))
