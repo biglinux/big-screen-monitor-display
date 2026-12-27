@@ -45,7 +45,7 @@ def how_it_dims(state):
     if state["dimming"] == "backlight":
         return _("Keeps its picture, since another one would restart the display, and dims its light")
     if state["dimming"] == "picture":
-        return _("Darkens the picture: the light of this display has no levels, so this saves no power")
+        return _("Darkens the picture (simulated): the light of this display has no levels, so this saves no power")
     return _("Shows only numbers: it keeps them while the others rest")
 
 
@@ -143,7 +143,8 @@ class RestRows:
 def clock_group(window, title):
     """Options of the SegmentCrew clock, as a theme and during the rest."""
     group = Adw.PreferencesGroup(title=title)
-    group.add(window._combo("sc_hours", _("Hours"), [("24", _("24 hours")), ("12", _("12 hours"))]))
+    group.add(window._combo("sc_hours", _("Time format"), [("24", _("24 hours")),
+                                                             ("12", _("12 hours (AM/PM)"))]))
     footer = window._switch("sc_footer", _("Information strip"),
                             _("CPU, memory, temperature and network, as in Big Media Player."))
     group.add(footer)
@@ -154,7 +155,7 @@ def clock_group(window, title):
     more.add_row(clock)
     more.add_row(window._combo("sc_colon", _("Separator"), [("blink", _("Blinks every second")),
                                                             ("fixed", _("Always on"))]))
-    more.add_row(window._switch("sc_reduced_motion", _("Reduced motion"),
+    more.add_row(window._switch("sc_reduced_motion", _("Reduce motion"),
                                 _("The digits change without the crew. Uses less processing.")))
     more.add_row(window._switch("sc_burn_in", _("Burn-in protection"),
                                 _("Moves the picture a pixel or two every few minutes.")))
@@ -257,7 +258,7 @@ class OwnRest:
 
     def __init__(self, owner, display_id):
         self.owner, self.display_id = owner, display_id
-        self.group = Adw.PreferencesGroup(title=_("Screen rest"))
+        self.group = Adw.PreferencesGroup(title=_("Screen Rest"))
         self.expander = Adw.ExpanderRow(title=_("Customise for this display"), show_enable_switch=True)
         self.rows = RestRows(self._change)
         for row in (*self.rows.when, *self.rows.how):

@@ -557,13 +557,14 @@ class DisplaysPage:
 
         look = Adw.PreferencesGroup(title=_("Appearance"), description=_("Theme options (colours, modules) are "
                                                                          "shared and set in the Theme Gallery."))
+        panel = self._is_panel(entry)
         theme_name = _(themes.REGISTRY.get(values.get("theme"), themes.REGISTRY["standard"]).name.split(" — ")[0])
         look.add(self._shared_combo(display_id, "theme", _("Theme"),
                                     [(info.id, _(info.name.split(" — ")[0])) for info in themes.available()],
-                                    theme_name))
+                                    theme_name, _("SegmentCrew needs a picture that moves: this display shows its "
+                                                  "own dashboard instead.") if panel else None))
         choices = ORIENTATIONS
         hint = None
-        panel = self._is_panel(entry)
         if panel:
             # The panel draws its picture lying down only: portrait would show the
             # landscape picture (or upside down), never a portrait theme.
