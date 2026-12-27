@@ -467,7 +467,10 @@ def test_a_hundred_rests_leave_nothing_behind(world):
     import gc
     panel = Panel((160, 80))
     session, = world.start([panel], theme="planet")
-    threads = fds = None
+    held = None
+
+    def holding():
+        return threading.active_count(), len(runtime.os.listdir("/proc/self/fd"))
     for turn in range(100):
         world.leave()
         world.at(331)
@@ -476,8 +479,9 @@ def test_a_hundred_rests_leave_nothing_behind(world):
         assert wait_for(lambda: shown(session) == "planet" and panel.brightness == 70), turn
         if turn == 4:
             gc.collect()
-            threads, fds = threading.active_count(), len(runtime.os.listdir("/proc/self/fd"))
-    assert threading.active_count() == threads and len(runtime.os.listdir("/proc/self/fd")) == fds
+            held = holding()
+    # A file being written at the moment of either count is not a leak: ninety-five turns would show more.
+    assert wait_for(lambda: all(now <= then for now, then in zip(holding(), held, strict=True))), (held, holding())
     assert session.commands.empty() and session.link.state == health.HEALTHY and panel.opens == 1
     assert len(panel.told) <= 1 + 100 * 3                     # the levels, not one command per frame
     gc.collect()
