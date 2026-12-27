@@ -1,6 +1,7 @@
 """Whether somebody uses the computer: the sources of each desktop and the way to the displays."""
 
 import ctypes
+import ctypes.util
 import os
 import shutil
 import socket
@@ -177,7 +178,8 @@ def test_gnome_tells_through_its_idle_monitor(bus_address, events):             
         thread.join(5)
 
 
-@pytest.mark.skipif(not shutil.which("Xvfb"), reason="Xvfb is not installed")
+@pytest.mark.skipif(not shutil.which("Xvfb") or not ctypes.util.find_library("Xtst"),
+                    reason="needs Xvfb and libXtst")
 def test_x11_counts_the_input_of_the_server(monkeypatch, events):
     reader, writer = os.pipe()
     server = subprocess.Popen(["Xvfb", "-displayfd", str(writer), "-screen", "0", "64x64x24", "-noreset"],
@@ -198,10 +200,7 @@ def test_x11_counts_the_input_of_the_server(monkeypatch, events):
         monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
         ask()
         assert spin(lambda: len(events) == 1, timeout=4) and 1.0 <= events[0] < 1.5
-        try:
-            tests = ctypes.CDLL("libXtst.so.6")
-        except OSError:
-            pytest.skip("libXtst is not installed")
+        tests = ctypes.CDLL("libXtst.so.6")
         tests.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 3 + [ctypes.c_ulong]
         tests.XTestFakeMotionEvent(source.display, -1, 9, 9, 0)
         source.x11.XFlush(source.display)
