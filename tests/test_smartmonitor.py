@@ -1500,7 +1500,7 @@ def test_media_hub_starts_once_when_sessions_ask_together(tmp_path, monkeypatch)
     created = []
 
     class SlowHub:
-        def __init__(self, path, on_change=None):
+        def __init__(self, path, on_change=None, clock=None, on_presence=None):
             created.append(self)
             self.server = type("S", (), {"error": None})()
 
