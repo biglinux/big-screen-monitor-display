@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Big Screen Monitor media agent
-Comment=Sends the media playing (MPRIS) and the system volume to the Big Media Player theme
+Comment=Tells the displays what is playing, the system volume and since when the computer is not used
 Exec=/usr/bin/python3 -I /usr/share/big-screen-monitor-display/main.py --media-agent
 Icon=big-screen-monitor-display
 NoDisplay=true

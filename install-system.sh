@@ -193,6 +193,13 @@ backup_settings() {
         -name "${settings##*/}.pre-install-*" -printf '%T@ %p\n' | sort -rn | tail -n +4 | cut -d' ' -f2-)
 }
 
+keep_behavior() {
+    # Same step as pre_upgrade of the package: the screen rest starts on only in a new installation.
+    if [ ! -e "/etc/${PKGNAME}/settings.json" ] && [ ! -e "/usr/share/${PKGNAME}/bsmd/rest.py" ]; then
+        echo '{"changes": {}}' | "/usr/lib/${PKGNAME}/bsm-helper" apply-settings >/dev/null 2>&1 || true
+    fi
+}
+
 remove_legacy() {
     # Files of the first version of the tray apps (pull request #11 installer).
     local file
@@ -334,6 +341,7 @@ if [ -e "${ROOT}/${MANIFEST_REL}" ] || [ -d "${ROOT}/usr/share/${PKGNAME}" ]; th
 
 [ "$SKIP_DEPS" = 1 ] || install_deps "$FAMILY"
 [ -n "$DESTDIR" ] || check_python
+if [ "$UPGRADE" = 1 ] && [ -z "$DESTDIR" ]; then keep_behavior; fi
 backup_settings
 remove_legacy
 install_files

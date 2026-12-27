@@ -38,6 +38,18 @@ post_install() {
 
 ## arg 1:  the new package version
 ## arg 2:  the old package version
+pre_upgrade() {
+	# The screen rest is on in a new installation. Whoever never saved a setting keeps the
+	# displays as they were: the version still installed writes its own defaults, without it.
+	if [ ! -e /etc/big-screen-monitor-display/settings.json ] &&
+		[ ! -e /usr/share/big-screen-monitor-display/bsmd/rest.py ]; then
+		echo '{"changes": {}}' | /usr/lib/big-screen-monitor-display/bsm-helper apply-settings \
+			>/dev/null 2>&1 || true
+	fi
+}
+
+## arg 1:  the new package version
+## arg 2:  the old package version
 post_upgrade() {
 	_refresh_system
 	# Respect the user's choice: never re-enable a disabled service on upgrade.
