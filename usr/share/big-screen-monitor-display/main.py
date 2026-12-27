@@ -300,7 +300,7 @@ def main(argv=None):
     parser.add_argument("--out", default="frame.png")
     parser.add_argument("--frames", type=parse_count, metavar="N",
                         help="with --render/--benchmark: frames to render")
-    parser.add_argument("--at", type=float, help="with --render: seconds into the scene (Brother Away)")
+    parser.add_argument("--at", type=float, help="with --render: seconds into the scene (SegmentCrew: into 20:59)")
     parser.add_argument("--scene", help="with --render: story id to preview (Brother Away)")
     parser.add_argument("--speech", help="with --render: advance until the character says this text")
     parser.add_argument("--hour", type=float, help="with --render: fixed hour of day (Brother Away)")

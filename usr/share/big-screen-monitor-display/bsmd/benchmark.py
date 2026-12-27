@@ -18,7 +18,7 @@ from .displays.turing_serial import TuringRevA
 
 # Landscape sizes of the supported families (and the simulator extremes).
 DEFAULT_SIZES = ((160, 80), (480, 320), (480, 480), (800, 480), (1024, 600), (1280, 720), (1920, 480))
-DEFAULT_THEMES = ("standard", "gkrellm", "planet", "old_computer", "brother_away")
+DEFAULT_THEMES = ("standard", "gkrellm", "planet", "old_computer", "brother_away", "segmentcrew")
 # Rough effective throughput (bytes/s) per link, for estimates only.
 LINKS = {
     "serial (Turing A)": ("rgb565", 190_000),      # measured: 480x320 in ~1.6 s (README)
@@ -31,6 +31,10 @@ LINKS = {
 
 def _ms(samples):
     return round(statistics.median(samples) * 1000, 2) if samples else None
+
+
+def _p95(samples):
+    return round(sorted(samples)[int(len(samples) * 0.95)] * 1000, 2)
 
 
 def _time(func, repeat=3):
@@ -51,8 +55,11 @@ def bench_theme(theme_id, sizes, frame_count):
     panels = []
     for size in sizes:
         ctx = RenderContext(preview=True)
-        panels.append({"size": size, "ctx": ctx, "theme": themes.create(theme_id, ctx),
-                       "times": [], "changed": [], "key": None, "image": None})
+        theme = themes.create(theme_id, ctx)
+        if theme_id == "segmentcrew":
+            theme.replay(50.0)            # the crew at work: between two minutes only the clock is drawn
+        panels.append({"size": size, "ctx": ctx, "theme": theme, "times": [],
+                       "changed": [], "key": None, "image": None})
     for index in range(frame_count):
         if index:
             time.sleep(panels[0]["theme"].frame_interval(settings, panels[0]["ctx"]))
@@ -72,7 +79,8 @@ def bench_theme(theme_id, sizes, frame_count):
     for panel in panels:
         panel["theme"].close()
         times, changed = panel["times"], panel["changed"]
-        results.append(({"render_ms": _ms(times[1:] or times), "first_frame_ms": round(times[0] * 1000, 1),
+        results.append(({"render_ms": _ms(times[1:] or times), "render_p95_ms": _p95(times[1:] or times),
+                         "first_frame_ms": round(times[0] * 1000, 1),
                          "changed_fraction": round(statistics.mean(changed), 3) if changed else None},
                         panel["image"]))
     return results
@@ -130,7 +138,8 @@ def format_report(report):
         lines.append(f"== {result['size']}")
         for theme_id, data in result["themes"].items():
             changed = data["changed_fraction"]
-            lines.append(f"   {theme_id:<14} render {data['render_ms']:>7} ms   first {data['first_frame_ms']:>7} ms"
+            lines.append(f"   {theme_id:<16} render {data['render_ms']:>7} ms   p95 {data['render_p95_ms']:>7} ms"
+                         f"   first {data['first_frame_ms']:>7} ms"
                          f"   changed/frame {'-' if changed is None else f'{changed:.0%}'}")
         enc = result["encoding"]
         lines.append(f"   encode: RGB565 {enc['rgb565_ms']} ms ({enc['rgb565_bytes']} B), "
