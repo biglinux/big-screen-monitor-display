@@ -37,9 +37,8 @@ GET_PROTOCOL, SEND_STRING, START = 51, 52, 53
 STRINGS = ("BigLinux", "BigScreenMonitorDisplay", "Big Screen Monitor Display", "1",
            "https://github.com/ruscher/big-screen-monitor-display", "bsmd")
 # Interfaces an Android phone exposes in its usual USB modes.
-MTP = ("06", "01", "01")
+MTP = ("06", "01", "01")                          # and PTP: the same triple
 ADB = ("ff", "42", "01")
-PTP = ("06", "01", "01")
 SYSFS = os.environ.get("BSM_SYSFS", "/sys/bus/usb/devices")
 
 
@@ -76,7 +75,7 @@ def android_phones(sysfs=None):
                             _read(iface, "bInterfaceProtocol")))
             if _read(iface, "interface") == "MTP":
                 interfaces.add(MTP)
-        if not interfaces & {MTP, ADB, PTP}:
+        if not interfaces & {MTP, ADB}:
             continue
         phones.append({"path": name, "vid": int(vid, 16), "pid": int(pid, 16),
                        "bus": int(_read(path, "busnum") or 0), "address": int(_read(path, "devnum") or 0),
