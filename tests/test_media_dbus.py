@@ -182,7 +182,7 @@ def test_playerctld_is_no_player(bus_address, player_conn, running):
         spin(lambda: False, 0.1)
     mirror, real = FakePlayer(player_conn, "playerctld"), None
     try:
-        real = FakePlayer(player_conn, "real")
+        real = FakePlayer(connect(bus_address), "real")
         if running:
             assert spin(lambda: mirror.name in bus_names(player_conn) and real.name in bus_names(player_conn))
             w.start()
