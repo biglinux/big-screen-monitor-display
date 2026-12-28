@@ -68,6 +68,11 @@ detect_family() {
 
 python_suffix() { python3 -I -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")' 2>/dev/null || echo 3; }
 
+# The plugin Qt draws SVG icons with: a package of its own since Qt 6.8, part of the library before.
+debian_svg_plugins() {
+    if apt-cache show qt6-svg-plugins >/dev/null 2>&1; then echo qt6-svg-plugins; else echo libqt6svg6; fi
+}
+
 # Essential packages (service + configuration window + tray apps).
 deps_for() {
     local py
@@ -75,7 +80,7 @@ deps_for() {
         arch)
             echo python python-pillow python-numpy python-psutil python-pyusb libusb python-pyserial pciutils \
                  librsvg fontconfig polkit python-gobject python-cairo glib2 gtk4 libadwaita hicolor-icon-theme \
-                 gettext python-pyqt6 openssl ;;
+                 gettext python-pyqt6 qt6-svg openssl libx11 libxext pango ;;
         suse)
             py="python$(python_suffix)"
             echo python3 "$py-Pillow" "$py-numpy" "$py-psutil" "$py-pyusb" "$py-pyserial" "$py-gobject" \
@@ -84,7 +89,7 @@ deps_for() {
         debian)
             echo python3 python3-pil python3-numpy python3-psutil python3-usb python3-serial python3-gi \
                  python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libusb-1.0-0 pciutils librsvg2-bin fontconfig \
-                 polkitd pkexec gettext hicolor-icon-theme python3-pyqt6 openssl ;;
+                 polkitd pkexec gettext hicolor-icon-theme python3-pyqt6 "$(debian_svg_plugins)" openssl ;;
         fedora)
             echo python3 python3-pillow python3-numpy python3-psutil python3-pyusb python3-pyserial \
                  python3-gobject python3-cairo gtk4 libadwaita libusb1 pciutils librsvg2-tools fontconfig polkit \
@@ -112,6 +117,11 @@ check_python_version() {
 install_deps() {
     local family="$1" packages
     check_python_version
+    # update refreshes the package lists only (no upgrade); a fresh system has none.
+    # A source that cannot be read (a live system's cdrom://) must not stop the install.
+    if [ "$family" = debian ]; then
+        apt-get update || warn "apt-get update reported errors; installing with the lists available"
+    fi
     read -r -a packages <<< "$(deps_for "$family")"
     say "Installing dependencies for ${family} ($(os_field PRETTY_NAME)): ${packages[*]}"
     case "$family" in
@@ -119,10 +129,7 @@ install_deps() {
         arch) pacman -S --needed --noconfirm "${packages[@]}" ||
                   die "pacman could not install the packages; update the system (pacman -Syu) and run again." ;;
         suse) zypper --non-interactive install --no-recommends "${packages[@]}" ;;
-        # update refreshes the package lists only (no upgrade); a fresh system has none.
-        # A source that cannot be read (a live system's cdrom://) must not stop the install.
-        debian) apt-get update || warn "apt-get update reported errors; installing with the lists available"
-                apt-get install -y --no-install-recommends "${packages[@]}" ;;
+        debian) apt-get install -y --no-install-recommends "${packages[@]}" ;;
         fedora) dnf install -y "${packages[@]}" ;;
         *) die "Unknown distribution: install the dependencies listed in README.md and use --skip-deps." ;;
     esac
