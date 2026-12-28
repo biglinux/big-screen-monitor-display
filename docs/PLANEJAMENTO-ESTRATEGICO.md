@@ -499,16 +499,16 @@ detalhadas quando entrarem em execução.
 | Problema | O pedido de build recebe 404; nenhum pacote desde 10/11 |
 | Evidência | `biglinux/…` execução de 26/11 23:40 UTC: `curl: (22) The requested URL returned error: 404` no primeiro `curl` (x86); tags de build param em `26.11.10-0124` |
 | Hipóteses **[H]** | token `WEBHOOK_TOKEN` revogado ou expirado; perdeu acesso a `BigLinux-Package-Build/build-package`; repositório renomeado |
-| Solução | pedir à equipe BigLinux um token válido (escopo mínimo: `repo` no repositório de build) ou o novo endereço; testar com `workflow_dispatch` |
+| Solução | a organização do endereço antigo não existe mais e o workflow saiu; um mantenedor com escrita em `biglinux/build-package` pede o pacote pelo `bpkg` (veja o CONTRIBUTING) |
 | Benefício | todos os usuários do BigLinux saem da 5.1.0 |
 | Prioridade / esforço | P0 / baixo para nós, depende de terceiros |
 | Dependências | equipe BigLinux |
-| Riscos | token com escopo amplo demais; registrar escopo e validade |
-| Arquivos | `.github/workflows/translate-and-build-package.yml`, segredo `WEBHOOK_TOKEN` do `biglinux/` |
-| Testes | executar *Translate and Build Package* manualmente; conferir nova tag `big-screen-monitor-display-AA.MM.DD-*` |
+| Riscos | o pedido é manual e pode ser esquecido; o *Delivery* avisa numa issue |
+| Arquivos | `CONTRIBUTING.md`, `pkgbuild/PKGBUILD` |
+| Testes | pedir o pacote pelo `bpkg`; conferir nova tag `big-screen-monitor-display-AA.MM.DD-*` |
 | Aceitação | nova tag de build criada e pacote com `--version` 5.6.x no repositório do BigLinux |
 | Rollback | não se aplica |
-| Checklist | ☐ contato com a equipe · ☐ token novo · ☐ execução manual verde · ☐ tag de build · ☐ `pacman -Si` mostra a versão nova |
+| Checklist | ☐ contato com a equipe · ☐ pedido pelo `bpkg` · ☐ tag de build · ☐ `pacman -Si` mostra a versão nova |
 
 ### T02 — Verificar a versão publicada após cada release
 

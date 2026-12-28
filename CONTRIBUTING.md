@@ -81,7 +81,11 @@ problemas, as correções vêm num PR seguinte e ficam registradas em
    notas vêm do CHANGELOG) e só então chama o *Mirror to biglinux*, que avança o
    `biglinux/big-screen-monitor-display`, de onde sai o pacote (precisa do segredo
    `BIGLINUX_SYNC_TOKEN`; veja o cabeçalho do workflow).
-4. O workflow *Delivery* confere todo dia se o repositório do BigLinux tem a
+4. Na `main` atualizada do `biglinux/big-screen-monitor-display`, um mantenedor do
+   BigLinux pede o pacote pelo gitrepo: `bpkg -o biglinux`, *Gerar pacote*,
+   repositório `stable`. Precisa de escrita em `biglinux/build-package`; se *Gerar
+   pacote* não aparecer, ligue *Ativar a geração de pacotes* na janela do gitrepo.
+5. O workflow *Delivery* confere todo dia se o repositório do BigLinux tem a
    release e abre uma issue `entrega` quando não tem.
 
 ## Segurança

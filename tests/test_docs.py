@@ -25,7 +25,6 @@ def test_aur_package_matches_the_biglinux_one():
     assert result.returncode == 0, result.stderr
 
 
-
 def load_make_aur():
     spec = importlib.util.spec_from_file_location("make_aur", os.path.join(ROOT, "tools", "make_aur.py"))
     module = importlib.util.module_from_spec(spec)
@@ -49,6 +48,7 @@ def test_aur_check_tolerates_built_pkgver(tmp_path, on_disk, current):
     if on_disk is not None:
         path.write_text(on_disk, encoding="utf-8")
     assert load_make_aur().is_current(str(path), "pkgver=5.6.1\npkgrel=1\n") is current
+
 
 def test_aur_package_installs_to_the_real_paths():
     with open(os.path.join(ROOT, "pkgbuild", "aur", "PKGBUILD"), encoding="utf-8") as fh:
@@ -86,8 +86,7 @@ def test_workflows_run_code_without_a_writing_token():
     """Dependencies from pip, Gradle and container images run in these jobs: only the job that
     publishes the APK, which builds nothing, may hold a token that writes to the repository."""
     import re
-    pending = {"install.yml",                          # waits for the choice between pinned and current images
-               "translate-and-build-package.yml"}      # cancels its own run with its token
+    pending = {"install.yml"}                          # waits for the choice between pinned and current images
     names = set(os.listdir(os.path.join(ROOT, ".github", "workflows")))
     assert pending <= names and "tests.yml" in names
     for name in sorted(names - pending):
