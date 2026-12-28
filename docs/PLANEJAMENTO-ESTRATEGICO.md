@@ -506,7 +506,7 @@ detalhadas quando entrarem em execução.
 | Riscos | o pedido é manual e pode ser esquecido; o *Delivery* avisa numa issue |
 | Arquivos | `CONTRIBUTING.md`, `pkgbuild/PKGBUILD` |
 | Testes | pedir o pacote pelo `bpkg`; conferir nova tag `big-screen-monitor-display-AA.MM.DD-*` |
-| Aceitação | nova tag de build criada e pacote com `--version` 5.6.x no repositório do BigLinux |
+| Aceitação | nova tag de build criada e pacote com o `--version` da última release no repositório do BigLinux |
 | Rollback | não se aplica |
 | Checklist | ☐ contato com a equipe · ☐ pedido pelo `bpkg` · ☐ tag de build · ☐ `pacman -Si` mostra a versão nova |
 
