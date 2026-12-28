@@ -20,6 +20,7 @@ Qt = QtCore.Qt
 QTimer = QtCore.QTimer
 QObject = QtCore.QObject
 QThread = QtCore.QThread
+QLockFile = QtCore.QLockFile
 QSize = QtCore.QSize
 QPoint = QtCore.QPoint
 QRect = QtCore.QRect
@@ -61,15 +62,3 @@ QShortcut = getattr(QtGui, "QShortcut", None) or QtWidgets.QShortcut   # QtGui i
 
 def exec_app(app):
     return app.exec() if hasattr(app, "exec") else app.exec_()
-
-
-def exec_menu(menu, pos):
-    return menu.exec(pos) if hasattr(menu, "exec") else menu.exec_(pos)
-
-
-def dark_palette(widget=None):
-    """True when the desktop palette is dark (window darker than its text)."""
-    palette = (widget.palette() if widget is not None else QApplication.palette())
-    window = palette.color(QPalette.ColorRole.Window)
-    text = palette.color(QPalette.ColorRole.WindowText)
-    return window.lightness() < text.lightness()

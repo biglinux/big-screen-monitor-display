@@ -55,6 +55,7 @@ sozinhos): lm_sensors, OpenRGB, playerctl, ferramentas de áudio.
 ```bash
 sudo ./uninstall-system.sh            # mantém as configurações
 sudo ./uninstall-system.sh --purge    # também /etc/big-screen-monitor-display (cópia em /var/backups)
+                                      # e /var/lib/big-screen-monitor-display (celulares pareados, histórico)
 ```
 
 Remove exatamente o que está no manifesto (e os nomes antigos acima), para o

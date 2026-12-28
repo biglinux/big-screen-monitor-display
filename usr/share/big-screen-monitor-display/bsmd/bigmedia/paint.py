@@ -186,10 +186,6 @@ def circle_mask(size, scale=3):
     return big.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def paste_masked(img, tile, xy, mask):
-    img.paste(tile, (int(xy[0]), int(xy[1])), mask)
-
-
 def chrome_panel(img, box, radius, stops, outline=None, gloss=0.35, seed=3, brushed_strength=0):
     """Rounded metallic slab: multi-stop gradient, optional brushing, gloss and outline."""
     x0, y0, x1, y1 = ibox(box)
@@ -244,18 +240,6 @@ def led(draw, center, r, color, lit):
     draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=face, outline=shade(color, 0.2))
     if lit and r >= 2:
         draw.ellipse((cx - r * 0.45, cy - r * 0.6, cx, cy - r * 0.1), fill=mix(color, (255, 255, 255), 0.7))
-
-
-def glow_layer(img, layer, color, radius, strength=1.2):
-    """Composite RGBA ``layer`` onto ``img`` with a soft halo (neon / LCD bloom)."""
-    alpha = layer.getchannel("A")
-    halo = alpha.filter(ImageFilter.GaussianBlur(radius)).point(lambda v: min(255, int(v * strength)))
-    glow = Image.new("RGBA", layer.size, (*color[:3], 0))
-    glow.putalpha(halo)
-    base = img.convert("RGBA")
-    base.alpha_composite(glow)
-    base.alpha_composite(layer)
-    return base.convert("RGB")
 
 
 # ---------------------------------------------------------------- glyphs
@@ -337,18 +321,30 @@ def glyph(draw, kind, box, color, weight=None):
 
 _TEXT_CACHE = collections.OrderedDict()
 TEXT_CACHE_SIZE = 96
+PIXEL_MIN = 10          # smallest type whose letters survive being doubled
+LATIN_END = "\u024f"
 
 
 def text_mask(text, size, bold=False, mono=False, pixel=False):
     """('L' mask, ascent offset) of ``text`` rendered once and cached."""
     key = (text, int(size), bold, mono, pixel)
-    hit = _TEXT_CACHE.get(key)
-    if hit is not None:
-        _TEXT_CACHE.move_to_end(key)
-        return hit
-    if pixel:
+    mask = _TEXT_CACHE.pop(key, None)       # and back in as the latest: displays share the cache
+    if mask is not None:
+        _TEXT_CACHE[key] = mask
+        return mask
+    small = int(size) // 2
+    if pixel and (small < PIXEL_MIN or max(text, default="") > LATIN_END):
+        # Too small, or too detailed a script, to be doubled: one bit per pixel at its own size.
+        fnt = font(size, False, True)
+        bbox = fnt.getbbox(text or " ")
+        mask = Image.new("1", (math.ceil(fnt.getlength(text or " ")) + 2,
+                               max(sum(fnt.getmetrics()), bbox[3]) + 2))
+        draw = ImageDraw.Draw(mask)
+        draw.fontmode = "1"
+        draw.text((1, 1), text, font=fnt, fill=1)
+        mask = mask.convert("L")
+    elif pixel:
         # Chunky bitmap look: a small mono font, thresholded and scaled up 2x.
-        small = max(5, int(size) // 2)
         fnt = font(small, False, True)
         bbox = fnt.getbbox(text or " ")
         tile = Image.new("L", (max(1, bbox[2] + 2), max(1, int(small * 1.25) + 2)), 0)

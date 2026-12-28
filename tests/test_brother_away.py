@@ -2,11 +2,13 @@ import json
 import random
 
 import pytest
+from PIL import Image, ImageChops
 
 from bsmd import runtime, settings, themes
-from bsmd.brother_away import BrotherAwayTheme, Reactions, pick_scale, stories
+from bsmd.brother_away import BrotherAwayTheme, Reactions, overlay, pick_scale, stories
 from bsmd.brother_away.dialogue import LINES, Dialogue
 from bsmd.brother_away.narrative import (EVENT, IDLE, PREPARATION, REACTION, RESOLUTION, Memory)
+from bsmd.brother_away.world import Crab, FallingCoconut
 
 SIZES = [(320, 240), (480, 320), (800, 480), (320, 480), (240, 320)]
 
@@ -205,7 +207,7 @@ def test_registered_and_selectable():
 def test_mermaid_draws_while_rising_and_sinking():
     # regression: with 1-3 px above the water the body rectangle was inverted
     # and Pillow raised "y1 must be greater than or equal to y0"
-    from PIL import Image, ImageDraw
+    from PIL import ImageDraw
 
     from bsmd.brother_away.world import Mermaid
     img = Image.new("RGBA", (64, 64))
@@ -214,3 +216,63 @@ def test_mermaid_draws_while_rising_and_sinking():
     for rise in [i / 18 for i in range(19)]:
         mermaid.rise = rise
         mermaid.draw(d, img, None)
+
+
+@pytest.mark.parametrize("size", [(160, 80), (80, 160), (320, 240), (480, 320), (320, 480), (1920, 480)])
+def test_speech_stays_on_the_panel_and_off_the_readings(size, monkeypatch):
+    drawn = []
+    bubble = overlay.draw_bubble
+
+    def spy(image, text, anchor, avoid=None, **kwargs):
+        drawn.append((bubble(image, text, anchor, avoid=avoid, **kwargs), avoid))
+        return drawn[-1][0]
+    monkeypatch.setattr(overlay, "draw_bubble", spy)
+    # The longest line of the dialogue, and one as long in a script without spaces.
+    spoken = max((text for lines in LINES.values() for text, _look, _gate in lines), key=len)
+    theme = make_theme()
+    for position in ("top_left", "top_right", "bottom_left", "bottom_right"):
+        values = ba_settings(overlay_position=position, ba_animation=False)
+        theme.render(*size, values, theme.ctx)
+        lay = theme.world.layout
+        for text in (spoken, "\u6d77" * (len(spoken) // 2)):
+            for x in (lay.walk_min, lay.island_cx, lay.walk_max):
+                theme.hero.x, theme.hero.speech = float(x), (text, 60.0)
+                theme.render(*size, values, theme.ctx)
+    assert len(drawn) >= 24
+    for rect, hud in drawn:
+        assert rect[0] >= 0 and rect[1] >= 0 and rect[2] <= size[0] and rect[3] <= size[1], (rect, size)
+        assert hud is None or not overlay._overlap(rect, hud), (rect, hud)
+
+
+def test_visitors_leave_the_scene_on_a_slow_panel():
+    """At 4 fps a coconut comes to rest and a crab that walked off is forgotten."""
+    theme = make_theme()
+    theme.render(320, 240, ba_settings(), theme.ctx)
+    lay = theme.world.layout
+    coconut = FallingCoconut(lay.palm_x, lay.horizon - 20, lay.ground)
+    crab = Crab(lay.island_left, lay.ground, lay.offscreen_sea)
+    theme.world.actors[:] = [coconut, crab]
+    for _ in range(4 * 60):
+        theme.world.update(0.25, theme.world.when, ba_settings(), {})
+    assert coconut.landed
+    assert not theme.world.actors
+
+
+@pytest.mark.parametrize("size", [(160, 80), (80, 160), (240, 240), (320, 240), (480, 320), (320, 480), (1920, 480)])
+def test_sleeper_lies_inside_the_panel(size):
+    theme = make_theme()
+    theme.render(*size, ba_settings(ba_animation=False), theme.ctx)
+    theme.engine.interrupt()
+    theme.world.hour_override = 12.0
+    hero = theme.hero
+    hero.x, hero.facing = stories._spot_under_crown(theme.engine), -1
+    hero.play("sleep")
+    hero.update(0.1, 0.0)
+    sprites = []
+    draw = hero.puppet.render
+    hero.puppet.render = lambda pose: sprites.append(draw(pose)) or sprites[-1]
+    asleep = theme._compose()
+    hero.puppet.render = lambda pose: Image.new("RGBA", sprites[0].size)
+    left, _top, right, _bottom = ImageChops.difference(asleep, theme._compose()).getbbox()
+    box = sprites[0].getbbox()
+    assert right - left >= box[2] - box[0] - 2, "part of him is outside the panel"

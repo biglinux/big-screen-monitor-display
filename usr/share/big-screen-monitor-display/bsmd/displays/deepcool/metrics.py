@@ -5,8 +5,9 @@ here reads sensors. A value the computer does not provide, or one that has
 gone stale, is ``None`` with a reason - never a zero. What reaches a
 device is decided by :func:`build_frame`:
 
-* single-field families (AK, AG, LS) choose which metric the field shows;
-  an unavailable metric is never shown (the field switches to one that is);
+* single-field families (AK, AG, LS) choose which metric the field shows: the
+  field switches to one that is available, and with none it gets 0, reported
+  like below, because the cooler keeps the last number it received;
 * fixed-layout families (AK PRO, LD, MYSTIQUE) always receive every field
   the firmware draws. They have no "blank" value: an unavailable metric is
   sent as 0 and reported as such in the status and the interface.
@@ -30,7 +31,6 @@ PRESETS = {
     "minimal": (N_("CPU Minimal"), N_("Only the temperature.")),
     "custom": (N_("CPU Custom"), N_("You choose what the configurable field shows.")),
 }
-PRESET_IDS = ("auto",) + tuple(PRESETS)
 
 # How each existing theme is represented on a numeric cooler (Theme Capability Adapter).
 THEME_ADAPTER = {
@@ -45,6 +45,8 @@ THEME_ADAPTER = {
                                                  "monitoring the CPU.")),
     "big_media_player": ("essentials", "unsupported", N_("Album art and playback need a graphic display; the "
                                                        "cooler keeps monitoring the CPU.")),
+    "segmentcrew": ("essentials", "unsupported", N_("The clock and its crew need a graphic display; the cooler "
+                                                  "keeps monitoring the CPU.")),
 }
 COMPATIBILITY = {"native": N_("Compatible"), "adapted": N_("Compatible with adaptation"),
                  "partial": N_("Partially compatible"), "unsupported": N_("Not compatible"),
@@ -134,10 +136,10 @@ def compatibility(family, theme_id):
 
 
 def main_metric(family, preset, settings, values, now):
-    """Metric of the single configurable field (AK, AG, LS) - never an unavailable one."""
+    """Metric of the single configurable field (AK, AG, LS): an unavailable one only when all are."""
     choices = [m for m in family.main_choices if values.get(m) is not None]
     if not choices:
-        return None
+        return family.main_choices[0]
     if preset == "custom":
         wanted = settings.get("dc_main", "auto")
     else:
@@ -158,7 +160,7 @@ class Frame:
     main: str = None                # single-field families: metric on the field
     alarm: bool = False
     fahrenheit: bool = False
-    missing: tuple = ()             # fixed fields sent as 0 because the value is unavailable
+    missing: tuple = ()             # fields sent as 0 because the value is unavailable
     preset: str = "essentials"
     source_theme: str = None
 
@@ -179,7 +181,7 @@ def build_frame(family, settings, values, now=None):
     fahrenheit = family.fahrenheit and settings.get("dc_temp_unit", "c") == "f"
     if family.layout == "single":
         main = main_metric(family, preset, settings, values, now)
-        fields = {main: values.get(main)} if main else {}
+        fields = {main: values.get(main)}
         if family.status_bar:
             fields[USAGE + "_bar"] = values.usage
     else:

@@ -185,6 +185,8 @@ class TouchEvent:
 
     @classmethod
     def parse(cls, payload, received=0.0):
+        if len(payload) < 12:
+            raise ValueError("short TOUCH")
         kind, _, x, y, _, tick = struct.unpack_from("<BBHHHI", payload)
         return cls(kind, x, y, tick, received)
 

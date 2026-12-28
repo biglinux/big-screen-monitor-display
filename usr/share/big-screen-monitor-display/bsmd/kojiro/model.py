@@ -8,19 +8,19 @@ Geometry is stored normalised (0..1) against a reference resolution
 panel, keeping circles round and text readable.
 """
 
-import copy
 import re
+import reprlib
 
 from ..i18n import N_
 
 VERSION = 1
 MAX_WIDGETS = 64
-COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-WIDGET_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-WALLPAPER_ID = re.compile(r"^[0-9a-f]{32}$")
+COLOR = re.compile(r"^#[0-9a-fA-F]{6}\Z")
+WIDGET_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
+WALLPAPER_ID = re.compile(r"^[0-9a-f]{32}\Z")
 ANCHORS = ("auto", "tl", "tc", "tr", "ml", "c", "mr", "bl", "bc", "br")
 TEXT_STYLES = ("normal", "mono", "digital", "pixel")
-FONT_FAMILY = re.compile(r"^[A-Za-z0-9 ._+-]{1,64}$")
+FONT_FAMILY = re.compile(r"^[A-Za-z0-9 ._+-]{1,64}\Z")
 BUILTIN_WALLPAPERS = ("cyberpunk", "neon_grid", "minimal", "matrix", "retro", "dark", "glass", "industrial")
 FITS = ("cover", "contain", "stretch", "center", "tile", "original")
 
@@ -89,7 +89,7 @@ OPTIONS = {
               "date_format": ("choice", ("auto", "dmy", "mdy", "ymd"), "auto")},
     "distro": {"logo": ("choice", ("auto", "none"), "auto"), "name": ("text", 40, ""),
                "show_name": ("bool", None, True), "circle": ("bool", None, True)},
-    "cores": {"max": ("int", (2, 64), 16)},
+    "cores": {"max": ("int", (2, 64), 64)},
     "ip": {"iface": ("text", 32, "auto")},
     "processes": {"count": ("int", (1, 8), 4), "sort": ("choice", ("cpu", "memory"), "cpu")},
     "text": {"text": ("text", 80, "Kojiro")},
@@ -132,6 +132,9 @@ COMMON = {
     "crit": ("float", (0.0, 200.0), 0.0),
     "blink_critical": ("bool", None, True),
 }
+
+# Common properties whose default is another one for a type.
+TYPE_DEFAULTS = {"clock": {"align": "center"}, "distro": {"align": "center"}}
 
 THEME = {
     "font": ("font", None, "default"),
@@ -187,6 +190,11 @@ def default_refresh(widget_type):
     return WIDGET_TYPES[widget_type][4]
 
 
+def _common(widget_type):
+    own = TYPE_DEFAULTS.get(widget_type, {})
+    return {key: (*spec[:2], own.get(key, spec[2])) for key, spec in COMMON.items()}
+
+
 def _coerce(spec, value):
     """(clean value, ok)."""
     kind, constraint, default = spec
@@ -230,7 +238,7 @@ def _section(data, schema, prefix, problems):
         if key in schema:
             result[key], ok = _coerce(schema[key], value)
             if not ok:
-                problems.append(f"{prefix}.{key}={value!r} invalid, using {result[key]!r}")
+                problems.append(f"{prefix}.{key}={reprlib.repr(value)} invalid, using {result[key]!r}")
     return result
 
 
@@ -243,7 +251,7 @@ def _geometry(value, default):
 def new_widget(widget_type, widget_id, x=0.1, y=0.1, ref=(800, 480), **overrides):
     """A widget of ``widget_type`` with default size and options."""
     label, _styles, style, (w, h), _refresh, _metric = WIDGET_TYPES[widget_type]
-    widget = {key: spec[2] for key, spec in COMMON.items()}
+    widget = {key: spec[2] for key, spec in _common(widget_type).items()}
     widget.update({"id": widget_id, "type": widget_type, "style": style, "x": x, "y": y,
                    "w": w / ref[0], "h": h / ref[1],
                    "opts": {key: spec[2] for key, spec in OPTIONS.get(widget_type, {}).items()}})
@@ -255,15 +263,15 @@ def new_widget(widget_type, widget_id, x=0.1, y=0.1, ref=(800, 480), **overrides
 
 
 def validate_widget(data, problems, prefix="widget"):
-    if not isinstance(data, dict) or data.get("type") not in WIDGET_TYPES:
-        problems.append(f"{prefix}: unknown widget type {data.get('type') if isinstance(data, dict) else data!r}")
+    widget_type = data.get("type") if isinstance(data, dict) else None
+    if not isinstance(widget_type, str) or widget_type not in WIDGET_TYPES:
+        problems.append(f"{prefix}: unknown widget type {reprlib.repr(widget_type)}")
         return None
-    widget_type = data["type"]
     widget_id = data.get("id")
     if not isinstance(widget_id, str) or not WIDGET_ID.match(widget_id):
-        problems.append(f"{prefix}: invalid id {widget_id!r}")
+        problems.append(f"{prefix}: invalid id {reprlib.repr(widget_id)}")
         return None
-    clean = _section(data, COMMON, f"{prefix}.{widget_id}", problems)
+    clean = _section(data, _common(widget_type), f"{prefix}.{widget_id}", problems)
     styles = WIDGET_TYPES[widget_type][1]
     clean.update({"id": widget_id, "type": widget_type,
                   "style": data.get("style") if data.get("style") in styles else WIDGET_TYPES[widget_type][2]})
@@ -302,8 +310,8 @@ def _ref(value, default):
 
 
 def migrate(data):
-    """Bring older Kojiro configurations to the current version (in place copy)."""
-    data = copy.deepcopy(data) if isinstance(data, dict) else {}
+    """A copy of an older Kojiro configuration in the current version."""
+    data = dict(data) if isinstance(data, dict) else {}
     version = data.get("version", VERSION)
     if not isinstance(version, int) or version > VERSION:
         version = VERSION

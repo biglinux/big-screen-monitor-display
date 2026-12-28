@@ -1,13 +1,12 @@
 """Planet and Old Computer renderers from the 3.x ``main.py``, plus shared
-helpers (icons, distro logo, cached external commands).
+helpers (icons, distro logo).
 
 Dark, Light, Neon and Cyberpunk became colour schemes of the Standard theme
 (``dashboard.py``) and GKrellM was rebuilt in ``gkrellm.py``.
 
 Changes compared with 3.x:
-* external commands (docker, playerctl, amixer) go through
-  :func:`cached_command`, which never blocks the render thread - a hung
-  ``docker ps`` used to freeze the whole display loop;
+* no external command runs while drawing: a hung ``docker ps`` used to freeze
+  the whole display loop;
 * fonts are cached instead of being loaded from disk on every frame;
 * bare ``except:`` clauses became ``except Exception:``.
 """
@@ -19,7 +18,6 @@ import os
 import platform
 import re
 import subprocess
-import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -52,43 +50,6 @@ class _FontCache:
 
     load_default = staticmethod(ImageFont.load_default)
 
-
-_COMMAND_CACHE = {}
-_COMMAND_LOCK = threading.Lock()
-
-
-def cached_command(argv, ttl=5.0, timeout=2.0):
-    """Return the last stdout of ``argv`` without ever blocking the caller.
-
-    Stale entries are refreshed by a short-lived background thread with a
-    hard timeout. Failures yield an empty string.
-    """
-    key = tuple(argv)
-    now = time.monotonic()
-    with _COMMAND_LOCK:
-        entry = _COMMAND_CACHE.setdefault(key, {"value": "", "at": -1e9, "running": False, "ok": None})
-        if entry["running"] or now - entry["at"] < ttl:
-            return entry["value"]
-        entry["running"] = True
-
-    def refresh():
-        try:
-            result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-            value, ok = result.stdout.strip(), result.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            value, ok = "", False
-        with _COMMAND_LOCK:
-            entry.update(value=value, at=time.monotonic(), running=False, ok=ok)
-
-    threading.Thread(target=refresh, name="cmd-cache", daemon=True).start()
-    return entry["value"]
-
-
-def cached_command_ok(argv):
-    """Whether the last run of ``argv`` succeeded (None while unknown)."""
-    with _COMMAND_LOCK:
-        entry = _COMMAND_CACHE.get(tuple(argv))
-        return None if entry is None else entry["ok"]
 
 def get_theme_colors(theme_name):
     themes = {
@@ -295,15 +256,9 @@ _PLANET_LAST_GLOBE = []
 ASTRONOMY_TIME = None
 
 
-def _planet_paths(settings, sun_path, moon_path):
-    if not settings.get("planet_show_paths", True):
-        return [], []
-    return sun_path, (moon_path if settings.get("planet_show_moon", True) else [])
-
-
 def _planet_globe_options(settings):
     return {"city_lights": settings.get("planet_city_lights", True), "night": settings.get("planet_night", True),
-            "show_moon": settings.get("planet_show_moon", True)}
+            "show_moon": settings.get("planet_show_moon", True), "show_paths": settings.get("planet_show_paths", True)}
 
 
 PLANET_ACCENTS = {"green": 85, "amber": 27, "violet": 195, "red": 251}   # target hue, 0..255
@@ -326,16 +281,40 @@ def planet_accent(image, accent):
     return result
 
 
+def _reading(key):
+    """A value of the last sample, or None before the first one."""
+    return float(SYSTEM_STATS.get(key) or 0.0) if SYSTEM_STATS.get("valid") else None
+
+
+def _percent_text(value):
+    return "—" if value is None else f"{value:.0f}%"
+
+
+def _gigabytes(key, unit):
+    megabytes = _reading(key)
+    return "—" if megabytes is None else f"{megabytes / 1024:.1f}{unit}"
+
+
+def _rate_text(key, short):
+    """Network rate in the panel's KB/s, or MB/s from 10 000 on, so it keeps its width."""
+    mbps = _reading(key)
+    if mbps is None:
+        return "—"
+    kilobytes = max(0.0, mbps * 125.0)
+    value, unit = (kilobytes, "K") if kilobytes < 10000 else (kilobytes / 1000, "M")
+    return f"{value:.0f}{unit}" if short else f"{value:.0f} {unit}B/s"
+
+
 def _planet_status_line():
     """Real data in place of the old fixed "SUNNY / WIND 3 / 22°C" text."""
     from .dashboard import format_uptime
-    uptime = format_uptime(SYSTEM_STATS.get("boot_time")) or "--"
+    uptime = format_uptime(SYSTEM_STATS.get("boot_time")) or "—"
     return f"UP {uptime} / {SYSTEM_STATS.get('hostname', '')}".upper()
 
 
 def _planet_gpu_clock(gpu):
     clock = gpu.get("clock_mhz") if gpu else None
-    return f"{clock}M" if clock else "--"
+    return f"{clock}M" if clock else "—"
 
 
 def _planet_temperature(value):
@@ -450,9 +429,22 @@ def _planet_texture():
     return _planet_texture.cached
 
 
-def _planet_globe(radius, phase, sun_position, moon_position, sun_path, moon_path,
-                  city_lights=True, night=True, show_moon=True):
+@functools.lru_cache(maxsize=4)
+def _planet_sky(when):
+    """(Earth's phase, sun, moon, sun's day track, moon's day track) at the minute ``when`` (UTC).
+
+    The phase is Greenwich sidereal time: the Earth turns because the clock does,
+    never because the renderer runs an animation timer."""
+    return (math.radians(_planet_sidereal_degrees(_planet_julian_day(when))),
+            _planet_sun_position(when), _planet_moon_position(when),
+            _planet_path(_planet_sun_position, when),
+            _planet_path(_planet_moon_position, when, step_minutes=120))
+
+
+@functools.lru_cache(maxsize=4)
+def _planet_globe(radius, when, city_lights=True, night=True, show_moon=True, show_paths=True):
     """Build the detailed Earth with clock-based illumination and tracks."""
+    phase, sun_position, moon_position, sun_path, moon_path = _planet_sky(when)
     radius = max(12, int(radius))
     yy, xx = np.mgrid[-radius:radius + 1, -radius:radius + 1]
     nx = xx / radius
@@ -534,8 +526,10 @@ def _planet_globe(radius, phase, sun_position, moon_position, sun_path, moon_pat
 
     # The two tracks show where the bodies have been and where they are going
     # over the surrounding 24 hours. The current markers are drawn brighter.
-    draw_path(sun_path, (255, 181, 72, 145))
-    draw_path(moon_path, (226, 237, 255, 110))
+    if show_paths:
+        draw_path(sun_path, (255, 181, 72, 145))
+        if show_moon:
+            draw_path(moon_path, (226, 237, 255, 110))
 
     moon_latitude, moon_longitude = moon_position
     sun_x, sun_y, sun_visible = project(sun_longitude, sun_latitude)
@@ -623,13 +617,8 @@ def render_dashboard_planet_portrait(width, height, settings):
 
     now_local = datetime.now()
     now_utc = datetime.now(timezone.utc)
-    astronomy_utc = (ASTRONOMY_TIME or now_utc).replace(second=0, microsecond=0)
-    julian_day = _planet_julian_day(astronomy_utc)
-    sun_position = _planet_sun_position(astronomy_utc)
-    moon_position = _planet_moon_position(astronomy_utc)
-    sun_path = _planet_path(_planet_sun_position, astronomy_utc)
-    moon_path = _planet_path(_planet_moon_position, astronomy_utc, step_minutes=120)
-    earth_phase = math.radians(_planet_sidereal_degrees(julian_day))
+    sky_time = (ASTRONOMY_TIME or now_utc).replace(second=0, microsecond=0)
+    earth_phase, sun_position, moon_position = _planet_sky(sky_time)[:3]
     moon_elongation = math.radians(
         _planet_normalize_longitude(moon_position[1] - sun_position[1]))
     moon_illumination = (1.0 - math.cos(moon_elongation)) / 2.0
@@ -688,8 +677,7 @@ def render_dashboard_planet_portrait(width, height, settings):
     d.ellipse((planet_cx - planet_radius - 4, planet_cy - planet_radius - 4,
                planet_cx + planet_radius + 4, planet_cy + planet_radius + 4),
               outline=(31, 120, 174), width=line_width)
-    globe = _planet_globe(planet_radius, earth_phase, sun_position, moon_position,
-                          *_planet_paths(settings, sun_path, moon_path), **_planet_globe_options(settings))
+    globe = _planet_globe(planet_radius, sky_time, **_planet_globe_options(settings))
     mask = Image.new("L", globe.size, 0)
     ImageDraw.Draw(mask).ellipse((0, 0, globe.width - 1, globe.height - 1), fill=255)
     img.paste(globe, (planet_cx - planet_radius, planet_cy - planet_radius), mask)
@@ -728,10 +716,11 @@ def render_dashboard_planet_portrait(width, height, settings):
             cpu_freq = psutil.cpu_freq().current
         except Exception:
             pass
-    cpu_freq_text = f"{cpu_freq:.0f}M" if cpu_freq else "--"
+    cpu_freq_text = f"{cpu_freq:.0f}M" if cpu_freq else "—"
     cpu_name = clipped(_planet_cpu_model(), 16)
     gpu_name = clipped(active_gpu.get("name", "GPU"), 16)
-    gpu_usage = float(active_gpu.get("percent", 0.0) or 0.0)
+    cpu_usage, ram_usage, disk_usage = (_reading(key) for key in ("cpu_percent", "ram_percent", "disk_percent"))
+    gpu_usage = float(active_gpu.get("percent") or 0.0) if active_gpu.get("usage_known") else None
     gpu_mem = float(active_gpu.get("mem_used_mb", 0) or 0)
     gpu_mem_total = float(active_gpu.get("mem_total_mb", 0) or 0)
     gpu_mem_percent = (gpu_mem / gpu_mem_total * 100.0) if gpu_mem_total else 0.0
@@ -741,13 +730,13 @@ def render_dashboard_planet_portrait(width, height, settings):
     def draw_hardware_row(y, label, model, temperature, load, accent):
         panel(inner_x, y, inner_w, card_h, (5, 14, 31))
         numeric = _planet_temperature(temperature)
-        temp_text = f"{numeric:.0f}°" if numeric is not None else "--"
+        temp_text = f"{numeric:.0f}°" if numeric is not None else "—"
         temp_w = get_text_width(d, temp_text, font_mono_bold)
         temp_color = colors["crit"] if (numeric is not None and numeric >= 85) else (
             colors["warn"] if (numeric is not None and numeric >= 60) else colors["good"])
         label_x = inner_x + max(4, int(6 * scale))
         temp_x = inner_x + inner_w - temp_w - max(4, int(6 * scale))
-        load_text = "—" if load is None else f"{load:.0f}%"
+        load_text = _percent_text(load)
         load = load or 0
         load_w = get_text_width(d, load_text, font_mono_bold)
         load_x = temp_x - load_w - max(8, int(10 * scale))
@@ -767,9 +756,9 @@ def render_dashboard_planet_portrait(width, height, settings):
                    width=max(2, line_width + 1))
 
     draw_hardware_row(card_y, "CPU", cpu_name, SYSTEM_STATS.get("cpu_temp"),
-                      SYSTEM_STATS.get("cpu_percent", 0), colors["good"])
+                      cpu_usage, colors["good"])
     draw_hardware_row(card_y + card_h + max(3, int(3 * scale)), "GPU", gpu_name,
-                      active_gpu.get("temp"), gpu_usage if active_gpu.get("usage_known") else None, colors["warn"])
+                      active_gpu.get("temp"), gpu_usage, colors["warn"])
 
     # Wider portrait panels (for example 480x800) have more vertical room.
     # Give that room to the telemetry graphs instead of leaving an empty
@@ -801,13 +790,12 @@ def render_dashboard_planet_portrait(width, height, settings):
                    width=max(2, line_width + 1))
 
     metric_specs = [
-        ("CPU", f"{SYSTEM_STATS.get('cpu_percent', 0):.0f}%", SYSTEM_STATS.get("cpu_percent", 0), CPU_USAGE_HISTORY,
-         colors["good"]),
+        ("CPU", _percent_text(cpu_usage), cpu_usage or 0, CPU_USAGE_HISTORY, colors["good"]),
         ("FREQ", cpu_freq_text, min(100.0, (cpu_freq or 0) / 40.0), [], colors["text_label"]),
-        ("GPU", gpu_percent_text(active_gpu), gpu_usage, GPU_USAGE_HISTORY, colors["warn"]),
+        ("GPU", _percent_text(gpu_usage), gpu_usage or 0, active_gpu.get("usage_history"), colors["warn"]),
         ("CLOCK", _planet_gpu_clock(active_gpu), min(100.0, (active_gpu.get("clock_mhz") or 0) / 30.0), [],
          colors["vram"]),
-        ("VRAM", f"{gpu_mem:.0f}M" if gpu_mem else "--", gpu_mem_percent, GPU_MEM_HISTORY, colors["vram"]),
+        ("VRAM", f"{gpu_mem:.0f}M" if gpu_mem else "—", gpu_mem_percent, active_gpu.get("mem_history"), colors["vram"]),
     ]
     for index, (label, value, percent, history, color) in enumerate(metric_specs):
         draw_metric(inner_x, metric_y + index * (metric_h + metric_gap),
@@ -819,9 +807,9 @@ def render_dashboard_planet_portrait(width, height, settings):
     net_up = max(0.0, SYSTEM_STATS.get("net_tx_mbps", 0.0) * 125.0)
     net_down = max(0.0, SYSTEM_STATS.get("net_rx_mbps", 0.0) * 125.0)
     network_specs = [
-        ("DISK", f"{SYSTEM_STATS.get('disk_percent', 0):.0f}%", SYSTEM_STATS.get("disk_percent", 0), colors["good"]),
-        ("U", f"{net_up:.0f}K", min(100.0, net_up / 10.0), colors["text_label"]),
-        ("D", f"{net_down:.0f}K", min(100.0, net_down / 10.0), colors["swap"]),
+        ("DISK", _percent_text(disk_usage), disk_usage or 0, colors["good"]),
+        ("U", _rate_text("net_tx_mbps", True), min(100.0, net_up / 10.0), colors["text_label"]),
+        ("D", _rate_text("net_rx_mbps", True), min(100.0, net_down / 10.0), colors["swap"]),
     ]
     network_gap = max(2, int(3 * scale))
     network_w = (inner_w - network_gap * 2) // 3
@@ -842,8 +830,7 @@ def render_dashboard_planet_portrait(width, height, settings):
     ram_h = max(18, height - margin - ram_y)
     panel(inner_x, ram_y, inner_w, ram_h, (5, 14, 31))
     text(inner_x + 5, ram_y + max(2, int(2 * scale)), "RAM", font_mono_bold, colors["text_label"])
-    ram_values = (f"{SYSTEM_STATS.get('ram_used_mb', 0) / 1024:.1f}G / "
-                  f"{SYSTEM_STATS.get('ram_total_mb', 0) / 1024:.1f}G")
+    ram_values = f"{_gigabytes('ram_used_mb', 'G')} / {_gigabytes('ram_total_mb', 'G')}"
     ram_value_w = get_text_width(d, ram_values, font_mono)
     text(inner_x + inner_w - ram_value_w - max(34, int(40 * scale)),
          ram_y + max(2, int(2 * scale)), ram_values, font_mono, colors["text_main"])
@@ -855,18 +842,18 @@ def render_dashboard_planet_portrait(width, height, settings):
               outline=colors["bar_bg"], width=max(2, int(3 * scale)))
     d.arc((ram_donut_cx - ram_donut_r, ram_donut_cy - ram_donut_r,
            ram_donut_cx + ram_donut_r, ram_donut_cy + ram_donut_r),
-          -90, -90 + int(360 * SYSTEM_STATS.get("ram_percent", 0) / 100),
+          -90, -90 + int(360 * (ram_usage or 0) / 100),
           fill=colors["good"], width=max(2, int(3 * scale)))
     ram_graph_y = ram_y + ram_h - max(4, int(5 * scale))
     ram_graph_x2 = ram_donut_cx - ram_donut_r - max(4, int(5 * scale))
     d.line((inner_x + 5, ram_graph_y, ram_graph_x2, ram_graph_y),
            fill=colors["bar_bg"], width=line_width)
     ram_fill_w = int((ram_graph_x2 - inner_x - 5) *
-                     max(0.0, min(100.0, SYSTEM_STATS.get("ram_percent", 0))) / 100.0)
+                     max(0.0, min(100.0, ram_usage or 0)) / 100.0)
     if ram_fill_w:
         d.line((inner_x + 5, ram_graph_y, inner_x + 5 + ram_fill_w, ram_graph_y),
                fill=colors["good"], width=max(2, line_width + 1))
-    ram_usage_text = f"{SYSTEM_STATS.get('ram_percent', 0):.0f}%"
+    ram_usage_text = _percent_text(ram_usage)
     ram_usage_w = get_text_width(d, ram_usage_text, font_mono)
     if ram_usage_w <= ram_donut_r * 1.6:      # never write over the ring
         text(ram_donut_cx - ram_usage_w / 2, ram_donut_cy - max(3, int(3 * scale)),
@@ -919,15 +906,8 @@ def render_dashboard_planet(width, height, settings):
 
     now_local = datetime.now()
     now_utc = datetime.now(timezone.utc)
-    astronomy_utc = (ASTRONOMY_TIME or now_utc).replace(second=0, microsecond=0)
-    julian_day = _planet_julian_day(astronomy_utc)
-    sun_position = _planet_sun_position(astronomy_utc)
-    moon_position = _planet_moon_position(astronomy_utc)
-    sun_path = _planet_path(_planet_sun_position, astronomy_utc)
-    moon_path = _planet_path(_planet_moon_position, astronomy_utc, step_minutes=120)
-    # Earth rotation is tied to Greenwich sidereal time. It advances because
-    # the clock advances, never because the renderer runs an animation timer.
-    earth_phase = math.radians(_planet_sidereal_degrees(julian_day))
+    sky_time = (ASTRONOMY_TIME or now_utc).replace(second=0, microsecond=0)
+    earth_phase, sun_position, moon_position = _planet_sky(sky_time)[:3]
     moon_elongation = math.radians(
         _planet_normalize_longitude(moon_position[1] - sun_position[1]))
     moon_illumination = (1.0 - math.cos(moon_elongation)) / 2.0
@@ -987,30 +967,10 @@ def render_dashboard_planet(width, height, settings):
         if fill_w:
             d.line((x + 5, graph_bottom, x + 5 + fill_w, graph_bottom), fill=color, width=max(2, line_width + 1))
 
-    def draw_temperature_gauge(x, y, w, h, label, value):
-        panel(x, y, w, h, (5, 14, 31))
-        numeric = _planet_temperature(value)
-        ratio = max(0.0, min(1.0, (numeric or 0.0) / 100.0))
-        track_x = x + w // 2 - max(2, int(3 * scale))
-        track_top = y + int(h * 0.25)
-        track_bottom = y + h - int(h * 0.15)
-        d.rounded_rectangle((track_x - 2, track_top, track_x + max(4, int(6 * scale)), track_bottom),
-                            radius=3, fill=colors["bar_bg"])
-        fill_top = track_bottom - int((track_bottom - track_top) * ratio)
-        if numeric is not None:
-            temp_color = colors["crit"] if numeric >= 85 else (colors["warn"] if numeric >= 60 else colors["good"])
-            d.rounded_rectangle((track_x - 2, fill_top, track_x + max(4, int(6 * scale)), track_bottom),
-                                radius=3, fill=temp_color)
-        value_text = f"{numeric:.0f}°" if numeric is not None else "--"
-        value_w = get_text_width(d, value_text, font_medium)
-        text(x + (w - value_w) // 2, y + 4, value_text, font_medium, colors["text_main"])
-        label_w = get_text_width(d, label, font_mono)
-        text(x + (w - label_w) // 2, y + h - int(13 * scale), label, font_mono, colors["text_muted"])
-
     # ORBITAL PANEL: information and the enlarged planet share one canvas.
     panel(orbital_x, 7, orbital_w, height - 14, (2, 8, 22))
     text(left_x, 11, "PLANET", font_title, colors["text_label"])
-    text(left_x, 31, "SYSTEM ORBIT", font_mono, colors["text_muted"])
+    text(left_x, 11 + int(20 * scale), "SYSTEM ORBIT", font_mono, colors["text_muted"])
     time_y = max(30, int(50 * scale))
     date_y = max(52, int(87 * scale))
     weather_y = max(66, int(105 * scale))
@@ -1021,9 +981,11 @@ def render_dashboard_planet(width, height, settings):
 
     solar_x = orbital_x + int(orbital_w * 0.56)
     text(solar_x, 11, "SOLAR TRACK", font_medium, colors["text_label"])
-    text(solar_x, 32, f"SUN  {sun_position[0]:+.1f}°  {sun_position[1]:+.1f}°", font_mono, (255, 190, 84))
-    text(solar_x, 49, f"MOON {moon_position[0]:+.1f}°  {moon_position[1]:+.1f}°", font_mono, colors["text_main"])
-    text(solar_x, 66, f"MOON LIGHT  {moon_illumination * 100:.0f}%", font_mono, colors["text_main"])
+    text(solar_x, 11 + int(21 * scale), f"SUN  {sun_position[0]:+.1f}°  {sun_position[1]:+.1f}°",
+         font_mono, (255, 190, 84))
+    text(solar_x, 11 + int(38 * scale), f"MOON {moon_position[0]:+.1f}°  {moon_position[1]:+.1f}°",
+         font_mono, colors["text_main"])
+    text(solar_x, 11 + int(55 * scale), f"MOON LIGHT  {moon_illumination * 100:.0f}%", font_mono, colors["text_main"])
 
     # CENTER: stars, orbital rings and the clock-oriented Earth.
     star_top = max(int(weather_y + 14), int(80 * scale))
@@ -1059,8 +1021,7 @@ def render_dashboard_planet(width, height, settings):
     d.arc((planet_cx - planet_radius - 15, planet_cy - planet_radius // 2,
            planet_cx + planet_radius + 15, planet_cy + planet_radius // 2), 185, 355,
           fill=(66, 185, 241), width=line_width)
-    globe = _planet_globe(planet_radius, earth_phase, sun_position, moon_position,
-                          *_planet_paths(settings, sun_path, moon_path), **_planet_globe_options(settings))
+    globe = _planet_globe(planet_radius, sky_time, **_planet_globe_options(settings))
     # Hide the square corners of the procedural globe with a circular mask.
     mask = Image.new("L", globe.size, 0)
     ImageDraw.Draw(mask).ellipse((0, 0, globe.width - 1, globe.height - 1), fill=255)
@@ -1103,10 +1064,11 @@ def render_dashboard_planet(width, height, settings):
             cpu_freq = psutil.cpu_freq().current
         except Exception:
             pass
-    cpu_freq_text = f"{cpu_freq:.0f}M" if cpu_freq else "--"
+    cpu_freq_text = f"{cpu_freq:.0f}M" if cpu_freq else "—"
     gpu_name = clipped(active_gpu.get("name", "GPU"), 20)
     cpu_name = clipped(_planet_cpu_model(), 20)
-    gpu_usage = float(active_gpu.get("percent", 0.0) or 0.0)
+    cpu_usage, ram_usage, disk_usage = (_reading(key) for key in ("cpu_percent", "ram_percent", "disk_percent"))
+    gpu_usage = float(active_gpu.get("percent") or 0.0) if active_gpu.get("usage_known") else None
     gpu_mem = float(active_gpu.get("mem_used_mb", 0) or 0)
     gpu_mem_total = float(active_gpu.get("mem_total_mb", 0) or 0)
     gpu_mem_percent = (gpu_mem / gpu_mem_total * 100.0) if gpu_mem_total else 0.0
@@ -1120,20 +1082,19 @@ def render_dashboard_planet(width, height, settings):
     cpu_card_y = max(30, int(41 * scale))
     gpu_card_x = hardware_x + card_w + card_gap
 
-    def draw_hardware_card(x, y, label, model, temperature, load, accent):
+    def draw_hardware_card(x, y, label, model, temperature, load, power, accent):
         panel(x, y, card_w, card_h, (5, 14, 31))
         text(x + 7, y + 5, label, font_medium, colors["text_label"])
         numeric = _planet_temperature(temperature)
-        temp_text = f"{numeric:.0f}°" if numeric is not None else "--"
+        temp_text = f"{numeric:.0f}°" if numeric is not None else "—"
         temp_w = get_text_width(d, temp_text, font_medium)
         temp_color = colors["crit"] if (numeric is not None and numeric >= 85) else (
             colors["warn"] if (numeric is not None and numeric >= 60) else colors["good"])
         text(x + card_w - temp_w - 7, y + 5, temp_text, font_medium, temp_color)
-        model_limit = 20 if width >= 600 else 13
-        text(x + 7, y + max(23, int(27 * scale)), clipped(model, model_limit),
+        text(x + 7, y + int(27 * scale), fit_text_to_width(d, model, card_w - 14, font_mono_bold),
              font_mono_bold, colors["text_main"])
-        text(x + 7, y + card_h - max(17, int(20 * scale)),
-             f"LOAD {'—' if load is None else f'{load:.0f}%'}  ·  V  --  ·  P  --", font_mono, colors["text_muted"])
+        load_text = f"LOAD {_percent_text(load)}" + (f"  ·  {power:.0f} W" if power else "")
+        text(x + 7, y + card_h - max(17, int(20 * scale)), load_text, font_mono, colors["text_muted"])
         load = load or 0
         track_y = y + card_h - max(5, int(7 * scale))
         d.line((x + 7, track_y, x + card_w - 7, track_y), fill=colors["bar_bg"], width=line_width)
@@ -1143,10 +1104,9 @@ def render_dashboard_planet(width, height, settings):
                    width=max(2, line_width + 1))
 
     draw_hardware_card(hardware_x, cpu_card_y, "CPU", cpu_name,
-                       SYSTEM_STATS.get("cpu_temp"), SYSTEM_STATS.get("cpu_percent", 0), colors["good"])
+                       SYSTEM_STATS.get("cpu_temp"), cpu_usage, SYSTEM_STATS.get("cpu_power_w"), colors["good"])
     draw_hardware_card(gpu_card_x, cpu_card_y, "GPU", gpu_name,
-                       active_gpu.get("temp"), gpu_usage if active_gpu.get("usage_known") else None,
-                       colors["warn"])
+                       active_gpu.get("temp"), gpu_usage, active_gpu.get("power_w"), colors["warn"])
 
     metric_gap = max(3, int(6 * scale))
     metric_cols = 2
@@ -1154,15 +1114,14 @@ def render_dashboard_planet(width, height, settings):
     metric_y = cpu_card_y + card_h + max(6, int(8 * scale))
     metric_h = max(34, int(66 * scale))
     metric_specs = [
-        ("CPU USAGE", f"{SYSTEM_STATS.get('cpu_percent', 0):.0f}%", SYSTEM_STATS.get("cpu_percent", 0),
-         CPU_USAGE_HISTORY, colors["good"]),
+        ("CPU USAGE", _percent_text(cpu_usage), cpu_usage or 0, CPU_USAGE_HISTORY, colors["good"]),
         ("CPU FREQ", cpu_freq_text, min(100.0, (cpu_freq or 0) / 40.0), [], colors["text_label"]),
-        ("GPU USAGE", gpu_percent_text(active_gpu), gpu_usage, GPU_USAGE_HISTORY, colors["warn"]),
+        ("GPU USAGE", _percent_text(gpu_usage), gpu_usage or 0, active_gpu.get("usage_history"), colors["warn"]),
         ("GPU CLOCK", _planet_gpu_clock(active_gpu), min(100.0, (active_gpu.get("clock_mhz") or 0) / 30.0), [],
          colors["vram"]),
-        ("MEM USED", f"{gpu_mem:.0f}M" if gpu_mem else "--", gpu_mem_percent, GPU_MEM_HISTORY, colors["vram"]),
-        ("RAM USAGE", f"{SYSTEM_STATS.get('ram_percent', 0):.0f}%",
-         SYSTEM_STATS.get("ram_percent", 0), RAM_USAGE_HISTORY, colors["good"]),
+        ("MEM USED", f"{gpu_mem:.0f}M" if gpu_mem else "—", gpu_mem_percent, active_gpu.get("mem_history"),
+         colors["vram"]),
+        ("RAM USAGE", _percent_text(ram_usage), ram_usage or 0, RAM_USAGE_HISTORY, colors["good"]),
     ]
     for index, (label, value, percent, history, color) in enumerate(metric_specs):
         metric_column = index % metric_cols
@@ -1175,13 +1134,11 @@ def render_dashboard_planet(width, height, settings):
     network_y = metric_y + metric_rows * (metric_h + metric_gap) + max(4, int(6 * scale))
     net_up = max(0.0, SYSTEM_STATS.get("net_tx_mbps", 0.0) * 125.0)
     net_down = max(0.0, SYSTEM_STATS.get("net_rx_mbps", 0.0) * 125.0)
-    def network_value(value):
-        return f"{value:.0f}K" if width < 600 else f"{value:.0f} KB/s"
     network_specs = [
-        ("DISK", f"{SYSTEM_STATS.get('disk_percent', 0):.0f}%", SYSTEM_STATS.get("disk_percent", 0), [],
-         colors["good"]),
-        ("NET/U", network_value(net_up), min(100.0, net_up / 10.0), NET_TX_HISTORY, colors["text_label"]),
-        ("NET/D", network_value(net_down), min(100.0, net_down / 10.0), NET_RX_HISTORY, colors["swap"]),
+        ("DISK", _percent_text(disk_usage), disk_usage or 0, [], colors["good"]),
+        ("NET/U", _rate_text("net_tx_mbps", width < 600), min(100.0, net_up / 10.0), NET_TX_HISTORY,
+         colors["text_label"]),
+        ("NET/D", _rate_text("net_rx_mbps", width < 600), min(100.0, net_down / 10.0), NET_RX_HISTORY, colors["swap"]),
     ]
     network_gap = max(3, int(5 * scale))
     network_w = (hardware_w - network_gap * 2) // 3
@@ -1196,10 +1153,10 @@ def render_dashboard_planet(width, height, settings):
     panel(hardware_x, ram_y, hardware_w, ram_h, (5, 14, 31))
     text(hardware_x + 7, ram_y + 5, "RAM", font_medium, colors["text_label"])
     text(hardware_x + 7, ram_y + max(21, int(24 * scale)),
-         f"{SYSTEM_STATS.get('ram_total_mb', 0) / 1024:.1f} GB TOTAL",
+         f"{_gigabytes('ram_total_mb', ' GB')} TOTAL",
          font_mono, colors["text_main"])
     text(hardware_x + 7, ram_y + max(31, int(43 * scale)),
-         f"{SYSTEM_STATS.get('ram_used_mb', 0) / 1024:.1f} G USED",
+         f"{_gigabytes('ram_used_mb', ' G')} USED",
          font_mono_bold, colors["good"])
     ram_donut_cx = hardware_x + hardware_w - max(25, int(31 * scale))
     ram_donut_cy = ram_y + ram_h // 2
@@ -1209,9 +1166,9 @@ def render_dashboard_planet(width, height, settings):
               outline=colors["bar_bg"], width=max(3, int(5 * scale)))
     d.arc((ram_donut_cx - ram_donut_r, ram_donut_cy - ram_donut_r,
            ram_donut_cx + ram_donut_r, ram_donut_cy + ram_donut_r),
-          -90, -90 + int(360 * SYSTEM_STATS.get("ram_percent", 0) / 100),
+          -90, -90 + int(360 * (ram_usage or 0) / 100),
           fill=colors["good"], width=max(3, int(5 * scale)))
-    ram_usage_text = f"{SYSTEM_STATS.get('ram_percent', 0):.0f}%"
+    ram_usage_text = _percent_text(ram_usage)
     ram_usage_w = get_text_width(d, ram_usage_text, font_mono_bold)
     text(ram_donut_cx - ram_usage_w / 2, ram_donut_cy - 4 * scale,
          ram_usage_text, font_mono_bold, colors["text_main"])
@@ -1323,11 +1280,13 @@ def render_dashboard_old_computer(width, height, settings):
             gy = int(top + (bottom - top) * fraction)
             d.line((left, gy, right, gy), fill=graph_grid, width=1)
 
+        if current is None:
+            return
         values = [float(item) for item in list(history or [])[-30:]]
         if values:
-            values.append(float(current or 0.0))
+            values.append(float(current))
         else:
-            values = [float(current or 0.0)]
+            values = [float(current)]
         values = values[-31:]
         points = []
         for index, value in enumerate(values):
@@ -1395,16 +1354,15 @@ def render_dashboard_old_computer(width, height, settings):
                 d.rectangle((x + 5, yy + 3, x + size, yy + max(7, size // 4)), fill=blue, outline=black)
             d.rectangle((x + 2, y + size - 2, x + size + 2, y + size + 3), fill=shadow, outline=black)
 
-    def series_stats(history, current):
-        values = [float(item) for item in list(history or []) if item is not None]
-        if current is not None:
-            values.append(float(current))
-        values = values or [0.0]
-        return sum(values) / len(values), max(values)
+    def average_and_peak(history, current):
+        if current is None:
+            return "AVG —  PEAK —"
+        values = [*map(float, history or ()), current]
+        return f"AVG {sum(values) / len(values):.0f}%  PEAK {max(values):.0f}%"
 
     def safe_temperature(value):
         numeric = _planet_temperature(value)
-        return f"{numeric:.0f}C" if numeric is not None else "--C"
+        return f"{numeric:.0f}C" if numeric is not None else "—C"
 
     def format_uptime():
         try:
@@ -1415,17 +1373,16 @@ def render_dashboard_old_computer(width, height, settings):
             minutes //= 60
             return f"{days}d {hours:02d}:{minutes:02d}" if days else f"{hours:02d}:{minutes:02d}"
         except Exception:
-            return "--:--"
+            return "—"
 
     gpu_list = SYSTEM_STATS.get("gpus", [])
     gpu_index = min(SYSTEM_STATS.get("active_gpu_idx", 0), max(0, len(gpu_list) - 1))
     gpu = gpu_list[gpu_index] if gpu_list else {}
-    cpu_usage = float(SYSTEM_STATS.get("cpu_percent", 0.0) or 0.0)
-    ram_usage = float(SYSTEM_STATS.get("ram_percent", 0.0) or 0.0)
-    gpu_usage = float(gpu.get("percent", 0.0) or 0.0)
+    cpu_usage, ram_usage = _reading("cpu_percent"), _reading("ram_percent")
+    gpu_usage = float(gpu.get("percent") or 0.0) if gpu.get("usage_known") else None
     gpu_mem = float(gpu.get("mem_used_mb", 0.0) or 0.0)
     gpu_mem_total = float(gpu.get("mem_total_mb", 0.0) or 0.0)
-    gpu_mem_percent = (gpu_mem / gpu_mem_total * 100.0) if gpu_mem_total else 0.0
+    gpu_mem_percent = (gpu_mem / gpu_mem_total * 100.0) if gpu_mem_total else None
     # The collector's value (the fastest core), like every other theme; psutil only
     # when the collector has none.
     cpu_freq = SYSTEM_STATS.get("cpu_freq_mhz")
@@ -1434,17 +1391,9 @@ def render_dashboard_old_computer(width, height, settings):
             cpu_freq = psutil.cpu_freq().current
         except Exception:
             pass
-    cpu_freq_text = f"{cpu_freq:.0f}MHz" if cpu_freq else "--MHz"
+    cpu_freq_text = f"{cpu_freq:.0f}MHz" if cpu_freq else "—"
     cpu_model = _planet_cpu_model()
     gpu_model = str(gpu.get("name", "GPU"))
-    ram_total_gb = SYSTEM_STATS.get("ram_total_mb", 0) / 1024.0
-    ram_used_gb = SYSTEM_STATS.get("ram_used_mb", 0) / 1024.0
-    vram_total_gb = gpu_mem_total / 1024.0
-    vram_used_gb = gpu_mem / 1024.0
-    cpu_avg, cpu_peak = series_stats(CPU_USAGE_HISTORY, cpu_usage)
-    ram_avg, ram_peak = series_stats(RAM_USAGE_HISTORY, ram_usage)
-    gpu_avg, gpu_peak = series_stats(GPU_USAGE_HISTORY, gpu_usage)
-    vram_avg, vram_peak = series_stats(GPU_MEM_HISTORY, gpu_mem_percent)
 
     # Window chrome and header.
     titlebar_h = max(18, int(height * (0.045 if portrait else 0.052))) if settings.get("oc_titlebar", True) else 0
@@ -1490,14 +1439,18 @@ def render_dashboard_old_computer(width, height, settings):
     time_w = get_text_width(d, time_value, time_font)
     header_name_width = max(20, width - header_x - content_pad - time_w - max(8, int(10 * scale)))
     text(header_x, header_title_y, fit_text_to_width(d, distro_name, header_name_width, header_font), header_font, navy)
-    subtitle = (f"KERNEL {SYSTEM_STATS.get('kernel', '--')}  |  "
-                f"HOST {SYSTEM_STATS.get('hostname', '--')}  |  UPTIME {format_uptime()}")
-    text(header_x, header_subtitle_y,
-         fit_text_to_width(d, subtitle, max(20, width - header_x - content_pad), small_bold),
+    if portrait:
+        clock_side = time_w
+    else:
+        date_value = now.strftime("%Y-%m-%d")
+        clock_side = max(time_w, get_text_width(d, date_value, small_font))
+    subtitle = (f"KERNEL {SYSTEM_STATS.get('kernel', '—')}  |  "
+                f"HOST {SYSTEM_STATS.get('hostname', '—')}  |  UPTIME {format_uptime()}")
+    text(header_x, max(header_subtitle_y, header_title_y + header_font.getbbox("Hg")[3]),
+         fit_text_to_width(d, subtitle, width - header_x - content_pad - clock_side - 8, small_bold),
          small_bold, dark_gray)
     text(width - content_pad - time_w, time_y, time_value, time_font, navy)
     if not portrait:
-        date_value = now.strftime("%Y-%m-%d")
         date_w = get_text_width(d, date_value, small_font)
         text(width - content_pad - date_w, time_y + max(29, int(31 * scale)), date_value, small_font, dark_gray)
 
@@ -1506,29 +1459,30 @@ def render_dashboard_old_computer(width, height, settings):
 
     graph_data = [
         ("CPU", cpu_usage, cpu_model, CPU_USAGE_HISTORY,
-         f"CLOCK {cpu_freq_text}  |  AVG {cpu_avg:.0f}%  PEAK {cpu_peak:.0f}%", "cpu"),
-        ("RAM", ram_usage, f"{ram_total_gb:.1f}GB DDR  MEMORY", RAM_USAGE_HISTORY,
-         f"{ram_used_gb:.1f}/{ram_total_gb:.1f}GB  |  AVG {ram_avg:.0f}%  PEAK {ram_peak:.0f}%", "ram"),
+         f"CLOCK {cpu_freq_text}  |  {average_and_peak(CPU_USAGE_HISTORY, cpu_usage)}", "cpu"),
+        ("RAM", ram_usage, f"{_gigabytes('ram_total_mb', 'GB')} MEMORY", RAM_USAGE_HISTORY,
+         f"{_gigabytes('ram_used_mb', '')}/{_gigabytes('ram_total_mb', 'GB')}  |  "
+         f"{average_and_peak(RAM_USAGE_HISTORY, ram_usage)}", "ram"),
     ]
     if settings.get("oc_show_gpu", True) and gpu.get("path"):
-        gpu_clock = f"{gpu['clock_mhz']}MHz" if gpu.get("clock_mhz") else "--MHz"
+        gpu_clock = f"{gpu['clock_mhz']}MHz" if gpu.get("clock_mhz") else "—"
+        vram_text = f"{gpu_mem / 1024:.1f}/{gpu_mem_total / 1024:.1f}GB" if gpu_mem_total else "—"
+        gpu_history, vram_history = gpu.get("usage_history"), gpu.get("mem_history")
         graph_data += [
-            ("GPU", gpu_usage if gpu.get("usage_known") else None, gpu_model, GPU_USAGE_HISTORY,
+            ("GPU", gpu_usage, gpu_model, gpu_history,
              f"CLOCK {gpu_clock}  |  TEMP {safe_temperature(gpu.get('temp'))}  |  "
-             f"AVG {gpu_avg:.0f}%  PEAK {gpu_peak:.0f}%",
-             "gpu"),
-            ("VRAM", gpu_mem_percent, gpu_model, GPU_MEM_HISTORY,
-             f"{vram_used_gb:.1f}/{vram_total_gb:.1f}GB  |  AVG {vram_avg:.0f}%  PEAK {vram_peak:.0f}%", "vram"),
+             f"{average_and_peak(gpu_history, gpu_usage)}", "gpu"),
+            ("VRAM", gpu_mem_percent, gpu_model, vram_history,
+             f"{vram_text}  |  {average_and_peak(vram_history, gpu_mem_percent)}", "vram"),
         ]
     if settings.get("oc_show_storage", False):
-        disk_percent = float(SYSTEM_STATS.get("disk_percent", 0.0) or 0.0)
-        swap_percent = float(SYSTEM_STATS.get("swap_percent", 0.0) or 0.0)
+        disk_percent, swap_percent = _reading("disk_percent"), _reading("swap_percent")
         disk_used, disk_total = SYSTEM_STATS.get("disk_used_gb") or 0, SYSTEM_STATS.get("disk_total_gb") or 0
         graph_data += [
             ("DISK", disk_percent, "ROOT FILESYSTEM /", [disk_percent] * 30,
              f"{disk_used:.0f}/{disk_total:.0f}GB  |  I/O {SYSTEM_STATS.get('disk_io_kbs', 0) / 1024:.1f}MB/S", "disk"),
             ("SWAP", swap_percent, "VIRTUAL MEMORY", [swap_percent] * 30,
-             f"{SYSTEM_STATS.get('swap_used_mb', 0) / 1024:.1f}/{SYSTEM_STATS.get('swap_total_mb', 0) / 1024:.1f}GB",
+             f"{_gigabytes('swap_used_mb', '')}/{_gigabytes('swap_total_mb', 'GB')}",
              "swap"),
         ]
 
@@ -1543,22 +1497,19 @@ def render_dashboard_old_computer(width, height, settings):
             head_h = max(56, int(h * 0.43))
             footer_h = max(17, int(18 * scale))
         icon_x = x + max(8, int(12 * scale))
-        icon_y = y + max(7, int(13 * scale))
+        icon_y = y + min(max(7, int(13 * scale)), max(4, (head_h - icon_size) // 2))      # above the graph
         draw_icon(icon_kind, icon_x, icon_y, icon_size)
         title_x = icon_x + icon_size + max(8, int(12 * scale))
         text(title_x, y + max(4, int(7 * scale)), label, title_font, navy)
-        percent_text = "—" if percent is None else f"{percent:.0f}%"
-        percent = percent or 0
+        percent_text = _percent_text(percent)
         percent_w = get_text_width(d, percent_text, percent_font)
         text(x + w - percent_w - max(9, int(12 * scale)), y + max(4, int(6 * scale)), percent_text, percent_font, navy)
         graph_y = y + head_h
         if h - head_h - footer_h - max(5, int(7 * scale)) < 18:
             footer_h = 0          # short card: keep the graph, drop the footer line
         graph_h = max(8, h - head_h - footer_h - max(5, int(7 * scale)))
-        model_text = fit_text_to_width(d, str(model).upper(), w - max(20, int(24 * scale)), model_font)
-        model_box = d.textbbox((0, 0), model_text, font=model_font)
-        model_h = max(7, model_box[3] - model_box[1])
-        model_y = graph_y - model_h - max(2, int(4 * scale))
+        model_text = fit_text_to_width(d, str(model).upper(), x + w - title_x - max(9, int(12 * scale)), model_font)
+        model_y = graph_y - model_font.getbbox(model_text)[3] - max(2, int(4 * scale))
         title_bottom = y + max(4, int(7 * scale)) + title_font.getbbox(label)[3]
         if model_y >= title_bottom:        # only when it does not touch the title
             text(title_x, model_y, model_text, model_font, dark_gray)

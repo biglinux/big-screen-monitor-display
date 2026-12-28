@@ -37,9 +37,8 @@ GET_PROTOCOL, SEND_STRING, START = 51, 52, 53
 STRINGS = ("BigLinux", "BigScreenMonitorDisplay", "Big Screen Monitor Display", "1",
            "https://github.com/ruscher/big-screen-monitor-display", "bsmd")
 # Interfaces an Android phone exposes in its usual USB modes.
-MTP = ("06", "01", "01")
+MTP = ("06", "01", "01")                          # and PTP: the same triple
 ADB = ("ff", "42", "01")
-PTP = ("06", "01", "01")
 SYSFS = os.environ.get("BSM_SYSFS", "/sys/bus/usb/devices")
 
 
@@ -76,7 +75,7 @@ def android_phones(sysfs=None):
                             _read(iface, "bInterfaceProtocol")))
             if _read(iface, "interface") == "MTP":
                 interfaces.add(MTP)
-        if not interfaces & {MTP, ADB, PTP}:
+        if not interfaces & {MTP, ADB}:
             continue
         phones.append({"path": name, "vid": int(vid, 16), "pid": int(pid, 16),
                        "bus": int(_read(path, "busnum") or 0), "address": int(_read(path, "devnum") or 0),
@@ -161,6 +160,7 @@ class AccessoryBridge:
         self.interface = interface
         self.ours, self.theirs = socket.socketpair()
         self.running = False
+        self.released = threading.Event()  # the interface can be claimed again
         self.threads = []
         self.ep_in = self.ep_out = None
 
@@ -171,8 +171,13 @@ class AccessoryBridge:
                 device.detach_kernel_driver(self.interface)
         except Exception:  # noqa: BLE001 - not supported everywhere
             pass
-        device.set_configuration()
-        config = device.get_active_configuration()
+        try:
+            config = device.get_active_configuration()
+        except self.core.USBError:
+            # Only when none is set: with USB debugging on, adb holds the other interface
+            # and the kernel refuses to set the configuration again.
+            device.set_configuration()
+            config = device.get_active_configuration()
         intf = config[(self.interface, 0)]
         self.util.claim_interface(device, self.interface)
         direction = self.util.endpoint_direction
@@ -183,13 +188,14 @@ class AccessoryBridge:
         if self.ep_in is None or self.ep_out is None:
             raise DisplayError(IO, "accessory without bulk endpoints")
         self.running = True
-        for target, name in ((self._usb_to_socket, "aoa-in"), (self._socket_to_usb, "aoa-out")):
-            thread = threading.Thread(target=target, name=name, daemon=True)
-            thread.start()
-            self.threads.append(thread)
+        self.threads = [threading.Thread(target=self._usb_to_socket, name="aoa-in", daemon=True),
+                        threading.Thread(target=self._socket_to_usb, name="aoa-out", daemon=True)]
+        self.threads[1].start()
+        self.threads[0].start()
         return self.ours
 
     def _usb_to_socket(self):
+        """Reads until the end, then releases the device once the other thread stopped using it."""
         timeout_error = getattr(self.core, "USBTimeoutError", ())
         while self.running:
             try:
@@ -204,73 +210,79 @@ class AccessoryBridge:
                 except OSError:
                     break
         self.close()
+        self.threads[1].join()
+        self._release()
 
     def _socket_to_usb(self):
-        self.theirs.settimeout(0.5)
         while self.running:
             try:
-                data = self.theirs.recv(65536)
-            except socket.timeout:
-                continue
+                data = self.theirs.recv(65536)         # close() ends it
             except OSError:
                 break
             if not data:
                 break
             try:
                 for start in range(0, len(data), self.READ_SIZE):
-                    self.ep_out.write(data[start:start + self.READ_SIZE], timeout=3000)
+                    piece = data[start:start + self.READ_SIZE]
+                    self.ep_out.write(piece, timeout=3000)
+                    if len(piece) < self.READ_SIZE and len(piece) % self.ep_out.wMaxPacketSize == 0:
+                        # The phone's read ends at a short packet or a full buffer: without this
+                        # empty packet it would keep the piece until more data came.
+                        self.ep_out.write(b"", timeout=3000)
             except Exception:  # noqa: BLE001
                 break
         self.close()
 
     def close(self):
-        if not self.running and not self.threads:
-            return
+        """Ask both threads to end; the device is released when they have."""
         self.running = False
-        for sock in (self.theirs,):
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            sock.close()
+        try:
+            self.theirs.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def abandon(self):
+        """After a failed :meth:`open`, before any thread runs."""
+        self.ours.close()
+        self._release()
+
+    def _release(self):
+        self.theirs.close()
         try:
             self.util.release_interface(self.device, self.interface)
             self.util.dispose_resources(self.device)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - unplugged, or never claimed
             pass
-        self.threads = []
+        self.released.set()
 
 
 class AccessoryWatcher:
-    """Service side: adopts phones that switched to accessory mode (hot-plug scan)."""
+    """Service side: adopts phones that switched to accessory mode."""
 
-    EVERY = 1.0
-
-    def __init__(self, hub, scan=None, usb_core=None, usb_util=None, clock=time.monotonic):
+    def __init__(self, hub, usb_core=None, usb_util=None, clock=time.monotonic):
         self.hub = hub
-        self.scan = scan
         self.usb_core = usb_core
         self.usb_util = usb_util
         self.clock = clock
-        self.bridges = {}            # usb path -> AccessoryBridge
-        self.last = -1e9
+        self.bridges = {}            # usb path -> (AccessoryBridge, Link)
         self.error = None
 
-    def step(self, settings):
-        now = self.clock()
-        if now - self.last < self.EVERY:
-            return
-        self.last = now
-        for path, bridge in list(self.bridges.items()):
-            if not bridge.running:
+    def step(self, settings, devices):
+        """Adopt the accessories among ``devices``, the USB devices of the latest discovery."""
+        for path, (bridge, link) in list(self.bridges.items()):
+            if bridge.released.is_set():
                 del self.bridges[path]
+            elif link.device_id is None and not settings.get("android_usb", True):
+                bridge.close()               # claimed, but no app has connected through it yet
         if not settings.get("android_usb", True):
+            self.error = None
             return
-        devices = (self.scan or _scan_usb)()
-        for device in devices:
-            if device.vid != GOOGLE_VID or device.pid not in ACCESSORY_PIDS or device.path in self.bridges:
-                continue
-            self._adopt(device)
+        accessories = [device for device in devices if device.vid == GOOGLE_VID and device.pid in ACCESSORY_PIDS]
+        if not accessories:
+            self.error = None
+        for device in accessories:
+            if device.path not in self.bridges:
+                self._adopt(device)
 
     def _adopt(self, info):
         from .link import Link
@@ -285,7 +297,11 @@ class AccessoryWatcher:
             if device is None:
                 return
             bridge = AccessoryBridge(device, core, util)
-            sock = bridge.open()
+            try:
+                sock = bridge.open()
+            except Exception:
+                bridge.abandon()
+                raise
         except Exception as error:  # noqa: BLE001 - permission, busy, unplugged
             message = f"USB accessory {info.path}: {error}"
             if message != self.error:
@@ -293,19 +309,18 @@ class AccessoryWatcher:
                 log.warning("android: %s", message)
             return
         self.error = None
-        self.bridges[info.path] = bridge
-        link = Link(sock, transport="usb-accessory", address=f"usb:{info.path}", tls=False, clock=self.clock)
+        link = Link(sock, transport="usb-accessory", address=f"usb:{info.path}", clock=self.clock,
+                    expects_hello=True)
         link.usb_hash = serial_hash(info.serial)
+        self.bridges[info.path] = (bridge, link)
         link.start()
         log.info("android: phone on USB %s in accessory mode", info.path)
         self.hub.adopt(link)
 
     def stop(self):
-        for bridge in self.bridges.values():
-            bridge.close()
+        bridges = [bridge for bridge, _link in self.bridges.values()]
         self.bridges.clear()
-
-
-def _scan_usb():
-    from ..discovery import scan_usb
-    return scan_usb()
+        for bridge in bridges:
+            bridge.close()
+        for bridge in bridges:
+            bridge.released.wait(1.0)

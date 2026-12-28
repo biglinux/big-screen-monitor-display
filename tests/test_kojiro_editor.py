@@ -112,3 +112,38 @@ def test_rebase_keeps_pixels(state):
         assert state.box(widget) == pytest.approx(before[widget["id"]], abs=1e-6)
     clean, problems = model.validate(state.config)
     assert not problems
+
+
+def test_same_value_keeps_portrait_automatic(state):
+    state.portrait, state.target = True, (480, 800)
+    state.select("cpu-1")
+    widget = state.primary()
+    state.set_prop("cpu-1", "glow", widget["glow"])
+    state.set_props_selected("visible", True)
+    for key, value in widget["opts"].items():
+        state.set_opt("cpu-1", key, value)
+    assert state.portrait_is_auto() and not state.undo_stack and "edit" not in state.changes
+
+
+def test_full_layout_refuses_more_widgets(state):
+    while state.add("text"):
+        pass
+    assert len(state.widgets()) == model.MAX_WIDGETS
+    steps = len(state.undo_stack)
+    assert state.duplicate() is False
+    assert len(state.widgets()) == model.MAX_WIDGETS and len(state.undo_stack) == steps
+
+
+def test_removed_wallpaper_leaves_undo_and_redo(state):
+    gone = "user:" + "a" * 16
+    state.set_section("wallpaper", "source", gone)
+    state.select("cpu-1")
+    state.set_prop("cpu-1", "glow", 11)
+    state.undo()
+    state.forget_wallpaper(gone)
+    seen = [state.config["wallpaper"]["source"]]
+    while state.redo():
+        seen.append(state.config["wallpaper"]["source"])
+    while state.undo():
+        seen.append(state.config["wallpaper"]["source"])
+    assert len(seen) == 4 and gone not in seen

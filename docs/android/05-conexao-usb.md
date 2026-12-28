@@ -21,7 +21,16 @@ Uma conexão física USB não dá, sozinha, um canal de dados com um app Android
    sockets; dali em diante é o mesmo `Link`, handshake e token da rede (sem TLS: o cabo é o canal).
    Ao parear por USB, o serviço guarda um **hash** do número de série USB para reconhecer o celular
    na próxima vez (o número em si não é guardado nem publicado).
-3. **Sem o cabo**, o app continua pela rede com a mesma identidade; o display e o tema são os mesmos.
+   O celular ligado fica reivindicado, à espera do app, pelo tempo que for. Se o serviço reiniciar com
+   o app aberto, a próxima mensagem dele (até 5 s) recebe `BYE` e ele conecta de novo.
+3. **App.** O acessório é aberto de novo a cada conexão, então apagar e acender a tela não exige
+   religar o cabo. Sem resposta em 15 s (serviço parado), o app tenta a rede e depois o cabo outra vez, mesmo
+   que a rede o recuse. O código de 6 dígitos é confirmado nos dois lados, como na rede.
+4. **Identidade.** Pelo cabo o computador informa a impressão digital do certificado, e o app a guarda
+   para a rede. Se o app já tinha um token desse computador, só aceita trocá-lo, ou trocar a
+   impressão digital, com a prova de que o computador conhece o token (ver [03](03-protocolo.md#prova-do-pc)).
+5. **Sem o cabo**, o app continua pela rede com a mesma identidade; o display e o tema são os mesmos.
+   Pareado pelo cabo antes de guardar a impressão digital, ele confirma uma vez com os códigos.
 
 O serviço nunca envia pedidos AOA e nunca recebe acesso a celulares fora do modo acessório: as regras
 udev do projeto continuam sem liberar fabricantes inteiros.

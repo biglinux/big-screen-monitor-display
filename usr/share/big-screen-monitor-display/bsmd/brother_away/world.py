@@ -156,6 +156,8 @@ class Actor:
 
 
 class FallingCoconut(Actor):
+    STEP = 1 / 30            # in one 0.25 s frame gravity alone would outrun the bounce
+
     def __init__(self, x, y0, target_y, bounce=True, hit=None):
         self.x, self.y, self.vy = float(x), float(y0), 0.0
         self.target = target_y
@@ -167,10 +169,15 @@ class FallingCoconut(Actor):
         self.vx = 0.0
 
     def update(self, dt, world):
+        for _ in range(math.ceil(dt / self.STEP)):
+            self._advance(min(dt, self.STEP))
+            dt -= self.STEP
+
+    def _advance(self, dt):
         if self.landed:
             self.rest += dt
             self.x += self.vx * dt
-            self.vx *= 0.9
+            self.vx *= 0.9 ** (dt / 0.125)
             if self.rest > 25:
                 self.done = True
             return
@@ -241,6 +248,7 @@ class Crab(Actor):
         delta = self.target - self.x
         step = self.speed * dt
         self.x += max(-step, min(step, delta))
+        self.done = self.x <= world.layout.offscreen_sea
 
     @property
     def arrived(self):
@@ -614,13 +622,13 @@ class World:
         light = self.light
         hour = self.hour
         night_amount = max(0.0, min(1.0, (0.7 - light) / 0.25))
-        clear = 1 - max(self.weather.darkness * 1.5, self.weather.fog)
+        clear = max(0.0, 1 - max(self.weather.darkness * 1.5, self.weather.fog))
         if night_amount > 0 and clear > 0.2:
             star_t = math.floor(self.time)          # twinkle steps once per second
             for x, y, phase, size in self.stars:
                 twinkle = math.sin(star_t * (1.5 + size) + phase)
                 if twinkle > -0.3 and size * night_amount * clear > 0.15:
-                    d.point((x, y), fill=P.mix(P.SKY_KEYS[0][1], P.STAR, night_amount * (0.6 + 0.4 * twinkle)))
+                    d.point((x, y), fill=P.mix(P.SKY_KEYS[0][1], P.STAR, night_amount * clear * (0.6 + 0.4 * twinkle)))
         # Sun: 6:00 -> 18:30 across the sky.
         if 5.6 < hour < 18.9:
             t = (hour - 5.6) / 13.3
@@ -628,9 +636,10 @@ class World:
             y = int(lay.horizon - math.sin(t * math.pi) * (lay.horizon * 0.82)) + 2
             radius = 5 + (2 if self.heat > 0.5 else 0) + (1 if t < 0.12 or t > 0.88 else 0)
             color = P.mix((255, 244, 180), (255, 150, 70), abs(t - 0.5) * 2 if abs(t - 0.5) > 0.35 else 0)
+            color = P.mix(img.getpixel((x, y))[:3], color, clear)
             if self.heat > 0.2:
                 r2 = radius + 3 + int(math.sin(math.floor(self.time * 2) / 2 * 4) + 1)
-                d.ellipse((x - r2, y - r2, x + r2, y + r2), fill=P.mix(color, (255, 255, 255), 0.3))
+                d.ellipse((x - r2, y - r2, x + r2, y + r2), fill=P.mix(color, (255, 255, 255), 0.3 * clear))
             d.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
         # Moon: 18:30 -> 6:00, real phase.
         if hour > 18.2 or hour < 6.2:
@@ -638,7 +647,7 @@ class World:
             x = int(lay.w * (0.08 + 0.84 * t))
             y = int(lay.horizon - math.sin(min(1, t) * math.pi) * (lay.horizon * 0.75)) + 3
             sprite = moon_sprite(5, moon_phase(self.when))
-            img.alpha_composite(sprite, (x - 5, y - 5))
+            img.paste(sprite, (x - 5, y - 5), sprite.getchannel("A").point(lambda a: round(a * clear)))
         if self.weather.rainbow > 0.1 and 6 < hour < 18:
             cx, cy = int(lay.w * 0.3), lay.horizon + 4
             for i, color in enumerate(((236, 70, 70), (250, 160, 60), (250, 230, 90), (90, 200, 100),

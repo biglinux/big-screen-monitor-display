@@ -11,6 +11,7 @@ import time
 from PIL import Image, ImageDraw
 
 from . import telemetry
+from .dashboard import shown_gpu, temperature
 from .i18n import _
 from .themes import ui_font
 
@@ -49,13 +50,17 @@ def palette(theme_id, settings):
                                          "warn", "crit")}
 
 
-def _metrics(stats):
-    gpus = stats.get("gpus") or []
-    items = [("CPU", stats.get("cpu_percent", 0.0), "cpu"), ("RAM", stats.get("ram_percent", 0.0), "ram")]
-    if gpus and gpus[0].get("path"):
-        items.append(("GPU", (gpus[0].get("percent") or 0.0) if gpus[0].get("usage_known") else None, "gpu"))
-    items.append((_("DISK"), stats.get("disk_percent", 0.0), "disk"))
-    return items
+def _metrics(stats, options=None):
+    """[(label, percent or None while unknown, colour key)] of the metrics the options leave on."""
+    options = options or {}
+    known = stats.get("valid")
+    items = [("CPU", stats.get("cpu_percent") if known else None, "cpu"),
+             ("RAM", stats.get("ram_percent") if known else None, "ram")]
+    gpu = shown_gpu(stats)
+    if gpu:
+        items.append(("GPU", gpu["percent"] if gpu.get("usage_known") else None, "gpu"))
+    items.append((_("DISK"), stats.get("disk_percent") if known else None, "disk"))
+    return [item for item in items if options.get(f"std_show_{item[2]}", True)]
 
 
 def _bar_color(colors, key, value):
@@ -67,42 +72,48 @@ def render(width, height, settings, theme_id="standard", stats=None):
     colors = palette(theme_id, settings)
     image = Image.new("RGB", (width, height), colors["bg"])
     draw = ImageDraw.Draw(image)
-    clock = time.strftime("%H:%M")
+    options = settings if theme_id not in ("gkrellm", "planet", "old_computer") else {}
+    now = time.localtime()
+    clock = time.strftime("%H:%M", now)
+    if not options.get("std_clock_24h", True):
+        clock = time.strftime("%I:%M", now).lstrip("0") + (" AM" if now.tm_hour < 12 else " PM")
     portrait = height > width
-    metrics = _metrics(stats)[:4 if portrait else 3]
+    metrics = _metrics(stats, options)[:4 if portrait else 3]
     pad = max(2, min(width, height) // 24)
     clock_h = int(height * (0.2 if portrait else 0.34))
     font = ui_font(max(9, int(clock_h * 0.86)), bold=True)
     while font.size > 9 and draw.textlength(clock, font=font) > width - 2 * pad:
         font = ui_font(font.size - 1, bold=True)
     draw.text(((width - draw.textlength(clock, font=font)) / 2, pad // 2), clock, font=font, fill=colors["accent"])
-    temp = stats.get("cpu_temp_value")
+    unit = options.get("std_temp_unit", "c")
+    temp = None if portrait else temperature(stats.get("cpu_temp_value"), unit)
     top = pad // 2 + clock_h + pad // 2
-    rows = len(metrics)
-    row_h = max(10, (height - top - pad) // rows)
-    label_font = ui_font(max(8, min(int(row_h * (0.42 if portrait else 0.62)), 22)), bold=True)
+    row_h = max(10, (height - top - pad) // max(1, len(metrics)))
+    # Every row keeps room for its widest value, and for a bar beside it in landscape.
+    widest = {key: f"100% 188°{unit.upper()}" if key == "cpu" and temp else "100%" for _label, _value, key in metrics}
+    bar_min = 0 if portrait else width // 12
+    size = max(8, min(int(row_h * (0.42 if portrait else 0.62)), 22))
+    while size > 8 and any(ui_font(size, bold=True).getlength(f"{label} {widest[key]} ") + bar_min > width - 2 * pad
+                           for label, _value, key in metrics):
+        size -= 1
+    label_font = ui_font(size, bold=True)
+    label_w = max((draw.textlength(f"{label} ", font=label_font) for label, _value, _key in metrics), default=0)
     for index, (label, value, key) in enumerate(metrics):
         y = top + index * row_h
-        text = "—" if value is None else None
+        text = "—" if value is None else f"{value:.0f}%"
+        if key == "cpu" and temp:
+            text += f" {temp}"
         value = max(0.0, min(100.0, float(value or 0)))
-        text = text or f"{value:.0f}%"
-        if key == "cpu" and temp is not None and not portrait:
-            text = f"{value:.0f}% {temp:.0f}°"
+        draw.text((pad, y), label, font=label_font, fill=colors["text"])
+        draw.text((width - pad - draw.textlength(text, font=label_font), y), text, font=label_font,
+                  fill=colors["text"])
         if portrait:
-            draw.text((pad, y), label, font=label_font, fill=colors["text"])
-            draw.text((width - pad - draw.textlength(text, font=label_font), y), text, font=label_font,
-                      fill=colors["text"])
             bar_y = y + label_font.size + 2
             bar_h = max(3, row_h - label_font.size - 5)
             bar_x0, bar_x1 = pad, width - pad
         else:
-            label_w = draw.textlength("RAM ", font=label_font)
-            text_w = draw.textlength("100% 99°", font=label_font) if key == "cpu" and temp is not None else \
-                draw.textlength("100%", font=label_font)
-            draw.text((pad, y), label, font=label_font, fill=colors["text"])
-            draw.text((width - pad - draw.textlength(text, font=label_font), y), text, font=label_font,
-                      fill=colors["text"])
-            bar_x0, bar_x1 = pad + label_w, width - pad - text_w - pad
+            bar_x0 = pad + label_w
+            bar_x1 = width - 2 * pad - draw.textlength(widest[key], font=label_font)
             bar_h = max(3, int(row_h * 0.5))
             bar_y = y + (label_font.size - bar_h) // 2 + 1
         if bar_x1 - bar_x0 > 4:

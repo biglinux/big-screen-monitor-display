@@ -8,7 +8,6 @@ interface when the agent runs, so window and display always agree on the
 player. Options are edited like every other tab and saved with "Apply".
 """
 
-import threading
 import time
 
 import gi
@@ -16,13 +15,14 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402  # after gi.require_version
 
-from bsmd import runtime, settings, themes  # noqa: E402
-from bsmd.bigmedia import skins  # noqa: E402
-from bsmd.i18n import N_, _, ngettext  # noqa: E402
-from bsmd.media import agent as media_agent, artwork, hub, model  # noqa: E402
-from gui import components as ui  # noqa: E402
+from bsmd import settings, themes  # noqa: E402  # after gi.require_version
+from bsmd.bigmedia import skins  # noqa: E402  # after gi.require_version
+from bsmd.bigmedia.modern import base as modern_base  # noqa: E402  # after gi.require_version
+from bsmd.i18n import N_, _, ngettext  # noqa: E402  # after gi.require_version
+from bsmd.media import agent as media_agent, artwork, hub, model  # noqa: E402  # after gi.require_version
+from gui import components as ui  # noqa: E402  # after gi.require_version
 
 THEME_ID = "big_media_player"
 SKIN_INSPIRATION = {
@@ -46,6 +46,8 @@ MODERN_INSPIRATION = {
 }
 COLLECTION_LABELS = {"classic": N_("Classic"), "modern": N_("Modern")}
 THUMB = (192, 128)
+SHORTCUTS = {Gdk.KEY_space: "play_pause", Gdk.KEY_Right: "next", Gdk.KEY_Left: "previous", Gdk.KEY_Up: "volume_up",
+             Gdk.KEY_Down: "volume_down", Gdk.KEY_m: "mute"}
 STATUS_LABELS = {"Playing": N_("Playing"), "Paused": N_("Paused"), "Stopped": N_("Stopped")}
 
 
@@ -71,10 +73,9 @@ class MediaPlayerPage:
         self._volume_lock = False
         self._dropdown_lock = False
         self._thumbs = {}
-        self.active = False
+        self._timer = None
         self._build()
         self.widget = self.page
-        GLib.timeout_add(1000, self._tick)
 
     # ------------------------------------------------------------ media core
     def ensure_core(self):
@@ -85,6 +86,9 @@ class MediaPlayerPage:
             self.conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         except GLib.Error as error:
             ui.set_pill(self.np_state, _("No session D-Bus: {error}").format(error=error.message), "error")
+            for control in (*self.buttons.values(), self.seek, self.player_row):
+                control.set_sensitive(False)
+            self._volume_unavailable()
             return False
         self.local_hub = hub.MediaHub()
         hub.set_local(self.local_hub)
@@ -96,16 +100,23 @@ class MediaPlayerPage:
         return True
 
     def close(self):
+        self.set_active(False)
         if self.core is not None:
             self.core.close()
             self.core = None
         hub.set_local(None)
 
     def set_active(self, active):
-        self.active = active
+        """The page is followed once a second, only while it is on screen."""
+        if active == (self._timer is not None):
+            return
         if active:
-            self.ensure_core()
-            self._render_thumbs()
+            self._timer = GLib.timeout_add(1000, self._tick)
+            if self.ensure_core():
+                self._tick()
+        else:
+            GLib.source_remove(self._timer)
+            self._timer = None
 
     def reload(self):
         """Settings were reverted/restored in the window."""
@@ -119,8 +130,7 @@ class MediaPlayerPage:
     # ------------------------------------------------------------ commands
     def command(self, action, value=0.0, bus=""):
         def reply(ok, message):
-            if not ok and message:
-                GLib.idle_add(self.window.toast, self._explain(message))
+            GLib.idle_add(self._show_problem, "" if ok else self._explain(message))
             GLib.idle_add(self._refresh_now)
 
         if self.agent_ok and self.conn is not None:
@@ -138,6 +148,13 @@ class MediaPlayerPage:
             return
         if self.ensure_core():
             self.core.command(action, bus, value, reply)
+
+    def _show_problem(self, text):
+        """Why the last control did nothing, under the controls until the next one works."""
+        if text and text != self.problem.get_label():
+            self.problem.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        self.problem.set_label(text)
+        self.problem.set_visible(bool(text))
 
     @staticmethod
     def _explain(message):
@@ -161,19 +178,25 @@ class MediaPlayerPage:
         customise = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text=_("All player options"))
         customise.set_child(Adw.ButtonContent(icon_name="emblem-system-symbolic", label=_("Customise")))
         customise.connect("clicked", lambda *_a: self.open_options())
-        content = ui.page_layout(self.banner, ui.adaptive_split(hero, self.preview, threshold=900), gallery,
+        content = ui.page_layout(self.banner, ui.adaptive_split(hero, self.preview), gallery,
                                  maximum=1300)
         self.page = ui.navigation_page(_("Big Media Player"), content, tag="big_media_player",
-                                       header_end=[customise])
-        shortcuts = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
-        for accel, action, value in (("<Control>space", "play_pause", 0), ("<Control>Right", "next", 0),
-                                     ("<Control>Left", "previous", 0), ("<Control>Up", "volume_up", 0),
-                                     ("<Control>Down", "volume_down", 0), ("<Control>m", "mute", 0)):
-            shortcuts.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string(accel),
-                                                    Gtk.CallbackAction.new(lambda *_a, a=action, v=value:
-                                                                           self.command(a, v) or True)))
-        self.page.add_controller(shortcuts)
+                                       main_action=customise)
+        # GtkWindow and the sliders use Ctrl+arrows too: the keys are taken on their way down.
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self._key_pressed)
+        w.add_controller(keys)
         self.grid.connect("map", lambda _g: self._render_thumbs())
+
+    def _key_pressed(self, _controller, key, _code, state):
+        action = SHORTCUTS.get(Gdk.keyval_to_lower(key))
+        window = self.window
+        if action is None or state & Gtk.accelerator_get_default_mod_mask() != Gdk.ModifierType.CONTROL_MASK \
+                or not self.page.get_mapped() or window.get_visible_dialog() is not None \
+                or isinstance(window.get_focus(), Gtk.Editable):
+            return Gdk.EVENT_PROPAGATE
+        self.command(action)
+        return Gdk.EVENT_STOP
 
     def open_options(self):
         """Every option of the player, grouped, on its own page."""
@@ -216,10 +239,12 @@ class MediaPlayerPage:
         page.add(self._modern_group())
 
         meta = w._group(_("Metadata"), _("Only what the player reports is shown; nothing is invented."))
-        for key, title in (("bmp_show_title", _("Title")), ("bmp_show_artist", _("Artist")),
-                           ("bmp_show_album", _("Album")), ("bmp_show_description", _("Description")),
-                           ("bmp_show_source", _("Source application"))):
-            meta.add(w._switch(key, title))
+        without_artist = _("Most modern skins show it only when the track has no artist.")
+        for key, title, subtitle in (
+                ("bmp_show_title", _("Title"), None), ("bmp_show_artist", _("Artist"), None),
+                ("bmp_show_album", _("Album"), None), ("bmp_show_description", _("Description"), without_artist),
+                ("bmp_show_source", _("Source application"), without_artist)):
+            meta.add(w._switch(key, title, subtitle))
         meta.add(w._switch("bmp_marquee", _("Scroll long titles")))
         meta.add(w._combo("bmp_marquee_speed", _("Scrolling speed"), [("slow", _("Slow")), ("normal", _("Normal")),
                                                                     ("fast", _("Fast"))]))
@@ -256,7 +281,8 @@ class MediaPlayerPage:
         vol.add(w._combo("bmp_volume_source", _("Volume shown"), [
             ("system", _("System output (recommended)")), ("player", _("Player's own volume, when available"))]))
         vol.add(w._switch("bmp_volume_percent", _("Show percentage")))
-        vol.add(w._switch("bmp_show_output", _("Show output device name")))
+        vol.add(w._switch("bmp_show_output", _("Show output device name"),
+                          _("Big Vinyl, Big Pure, Big Ember, Big Groove and Big Wave have no room for it.")))
         vol.add(w._scale("bmp_volume_step", _("Step of the volume keys"), 1, 20, 1))
         vol.add(w._scale("bmp_volume_max", _("Safe maximum"), 100, 150, 5,
                          _("Above 100 % the audio is amplified and may distort.")))
@@ -326,14 +352,11 @@ class MediaPlayerPage:
         return page
 
     def _entry(self, key, title, placeholder=""):
-        row = Adw.EntryRow(title=title)
-        row.set_text(self.window.values.get(key, "") or "")
-        row.set_show_apply_button(True)
+        row = Adw.EntryRow(title=title, max_length=settings.SCHEMA[key][1],
+                           text=self.window.values.get(key, "") or "")
         if placeholder:
             row.set_tooltip_text(placeholder)
-        row.connect("apply", lambda r: self.window._set(key, r.get_text().strip()))
-        row.connect("changed", lambda r: self.window._set(key, r.get_text().strip())
-                    if len(r.get_text()) <= settings.SCHEMA[key][1] else None)
+        row.connect("changed", lambda r: self.window._set(key, r.get_text().strip()))
         self.window._register(key, row, "entry")
         return row
 
@@ -368,8 +391,7 @@ class MediaPlayerPage:
         seek = Gtk.Box(spacing=10)
         self.elapsed_label = Gtk.Label(label="--:--", css_classes=["numeric", "caption"])
         self.time_label = Gtk.Label(label="--:--", css_classes=["numeric", "caption", "dim-label"])
-        self.seek = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
-        self.seek.set_hexpand(True)
+        self.seek = ui.slider(0, 1)
         self.seek.set_draw_value(False)
         ui.set_label(self.seek, _("Position"))
         self.seek.connect("change-value", self._on_seek)
@@ -379,7 +401,7 @@ class MediaPlayerPage:
         card.append(seek)
 
         box = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
-        self.buttons = {}
+        self.buttons, self.tips = {}, {}
         for action, icon, tip in (("shuffle", "media-playlist-shuffle-symbolic", _("Shuffle")),
                                   ("previous", "media-skip-backward-symbolic", _("Previous")),
                                   ("play_pause", "media-playback-start-symbolic", _("Play/Pause (Ctrl+Space)")),
@@ -391,6 +413,7 @@ class MediaPlayerPage:
             button.add_css_class("flat")
             ui.set_label(button, tip)
             button.connect("clicked", lambda _b, a=action: self.command(a))
+            self.tips[action] = tip
             self.buttons[action] = button
             box.append(button)
         play = self.buttons["play_pause"]
@@ -398,6 +421,9 @@ class MediaPlayerPage:
         play.add_css_class("suggested-action")
         play.set_size_request(48, 48)
         card.append(box)
+        self.problem = ui.caption("", dim=False)
+        self.problem.set_visible(False)
+        card.append(self.problem)
 
         volume = Gtk.Box(spacing=8)
         self.mute_button = Gtk.ToggleButton(icon_name="audio-volume-high-symbolic", tooltip_text=_("Mute (Ctrl+M)"),
@@ -406,8 +432,7 @@ class MediaPlayerPage:
         self.mute_button.add_css_class("flat")
         ui.set_label(self.mute_button, _("Mute"))
         self.mute_button.connect("toggled", self._on_mute)
-        self.volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
-        self.volume.set_hexpand(True)
+        self.volume = ui.slider(0, 100)
         self.volume.set_draw_value(True)
         self.volume.set_value_pos(Gtk.PositionType.RIGHT)
         ui.set_label(self.volume, _("System volume"))
@@ -425,9 +450,6 @@ class MediaPlayerPage:
         players.add_css_class("boxed-list")
         players.append(self.player_row)
         card.append(players)
-        # kept for the code that still reads them
-        self.status_row = None
-        self.volume_row = None
         return card
 
     def _modern_group(self):
@@ -438,7 +460,10 @@ class MediaPlayerPage:
             ("skin", _("Original colours of the skin")), ("cover", _("Taken from the album art")),
             ("custom", _("Custom accent colour")), ("mono", _("Monochrome")), ("contrast", _("High contrast"))],
             _("Text contrast is always kept readable.")))
-        accent = self._entry("bmp_accent_color", _("Accent colour (#RRGGBB)"), "#3584e4")
+        accent = Adw.EntryRow(title=_("Accent colour (#RRGGBB)"), max_length=settings.SCHEMA["bmp_accent_color"][1],
+                              text=w.values.get("bmp_accent_color") or "", tooltip_text="#3584e4")
+        accent.connect("changed", self._accent_changed)
+        w._register("bmp_accent_color", accent, "entry")
         try:
             button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER)
             rgba = Gdk.RGBA()
@@ -473,6 +498,19 @@ class MediaPlayerPage:
         group.add(w._switch("bmp_track_banner", _("New track banner"),
                             _("Title and artist slide in over the cover for three seconds.")))
         return group
+
+    def _accent_changed(self, row):
+        """A colour no skin could use is told in the row and not kept."""
+        text = row.get_text().strip()
+        valid = not text or modern_base.parse_hex(text) is not None
+        row.set_title(_("Accent colour (#RRGGBB)") if valid else _("Not a colour: write # and six digits, 0-9 or a-f"))
+        if valid:
+            row.remove_css_class("error")
+            row.reset_state(Gtk.AccessibleState.INVALID)
+            self.window._set("bmp_accent_color", text)
+        else:
+            row.add_css_class("error")
+            row.update_state([Gtk.AccessibleState.INVALID], [Gtk.AccessibleInvalidState.TRUE])
 
     def _gallery_group(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -519,9 +557,7 @@ class MediaPlayerPage:
         for key, title in (("agent", _("Media agent (desktop session)")), ("service", _("Display service")),
                            ("dbus", _("MPRIS players")), ("audio", _("Audio system")),
                            ("art", _("Album art cache")), ("errors", _("Recent problems"))):
-            row = Adw.ActionRow(title=title, subtitle="—")
-            row.set_subtitle_lines(4)
-            row.set_subtitle_selectable(True)
+            row = ui.info_row(title, lines=4)
             self.diag[key] = row
             group.add(row)
         start = Gtk.Button(label=_("Start"), valign=Gtk.Align.CENTER)
@@ -585,35 +621,21 @@ class MediaPlayerPage:
         dialog.open(self.window, None, self._logo_chosen)
 
     def _logo_chosen(self, dialog, result):
-        try:
-            path = dialog.open_finish(result).get_path()
-        except GLib.Error:
-            return
         from bsmd.kojiro import store
-        from kojiro_page import _store_writable
-
-        def worker():
-            try:
-                png = store.normalize_image(path)
-                if _store_writable():
-                    image_id, error = store.save_wallpaper(png), None
-                else:
-                    ok, message = self.run_helper(["import-wallpaper"], png)
-                    image_id, error = (message, None) if ok else (None, message)
-            except store.StoreError as exc:
-                image_id, error = None, str(exc)
-            GLib.idle_add(self._logo_imported, image_id, error)
-        threading.Thread(target=worker, daemon=True).start()
+        from kojiro_page import chosen_path, import_image
+        path = chosen_path(self.window, dialog.open_finish, result)
+        if path is not None:
+            self.window.run_busy(lambda: import_image(self.run_helper, lambda: store.normalize_image(path)),
+                                 self._logo_imported)
 
     def _logo_imported(self, image_id, error):
         if error or not image_id:
             self.window._error(_("The image could not be imported"), error or _("Unknown error"))
-            return False
+            return
         self.window.values["bmp_logo_custom"] = image_id
         self.window.values["bmp_logo"] = "custom"
         self.window._reload_widgets()
         self.window.toast(_("Logo imported. Press Apply to use it on the display."))
-        return False
 
     def _clear_cache(self):
         artwork.ArtCache().clear()
@@ -638,18 +660,17 @@ class MediaPlayerPage:
         try:
             subprocess.Popen(args, start_new_session=True, stdout=subprocess.DEVNULL)  # stderr: the journal
         except OSError as error:
-            self.window.toast(_("Could not start the media agent: {error}").format(error=error))
+            self.window._error(_("The media agent did not start"), str(error))
 
     # ------------------------------------------------------------ refresh
     def _tick(self):
-        if self.active:
-            self._probe_agent()
-            self._refresh_now()
-            if hasattr(self, "diag"):
-                self._refresh_diagnostics()
-            else:
-                self._refresh_fit()
-        return True
+        self._probe_agent()
+        self._refresh_now()
+        if hasattr(self, "diag"):
+            self._refresh_diagnostics()
+        else:
+            self._refresh_fit()
+        return GLib.SOURCE_CONTINUE
 
     def _refresh_fit(self):
         size = self.window._device_size()
@@ -718,8 +739,9 @@ class MediaPlayerPage:
         self.buttons["play_pause"].set_sensitive(caps["pause"] if playing else caps["play"])
         for action, cap in (("previous", "previous"), ("next", "next"), ("stop", "stop")):
             self.buttons[action].set_sensitive(caps[cap])
-            if not caps[cap] and player:
-                self.buttons[action].set_tooltip_text(_("Not available for this media"))
+            self.buttons[action].set_tooltip_text(
+                _("Not available for this media") if player and not caps[cap] else self.tips[action])
+        self.player_row.set_sensitive(True)
         self.buttons["shuffle"].set_sensitive(bool(player and player["shuffle"] is not None and caps["control"]))
         self.buttons["loop"].set_sensitive(bool(player and player["loop"] is not None and caps["control"]))
         if player and player["shuffle"]:
@@ -749,13 +771,20 @@ class MediaPlayerPage:
                                            "audio-volume-high-symbolic")
             self.volume_caption.set_label(_("System volume · {output}").format(
                 output=volume["output"] or _("default output")))
+            for control in (self.volume, self.mute_button):
+                control.set_sensitive(True)
+            self.volume.set_draw_value(True)
         else:
-            self.volume_caption.set_label(_("The system volume could not be accessed.") +
-                                          (f" ({volume['error']})" if volume["error"] else ""))
-        self.volume.set_sensitive(volume["available"])
-        self.mute_button.set_sensitive(volume["available"])
+            self._volume_unavailable(volume["error"])
         self._volume_lock = False
         return False
+
+    def _volume_unavailable(self, reason=""):
+        text = _("The system volume could not be accessed.")
+        self.volume_caption.set_label(f"{text} ({reason})" if reason else text)
+        for control in (self.volume, self.mute_button):
+            control.set_sensitive(False)
+        self.volume.set_draw_value(False)       # the handle rests at 0, which is not the volume
 
     def _update_cover(self, player):
         """Real album art from the media core (never a stand-in picture)."""
@@ -768,9 +797,6 @@ class MediaPlayerPage:
         self.cover_icon.set_visible(image is None)
         if image is None:
             self._cover_key = None          # the art may still be downloading: try again next tick
-
-    def status_changed(self):
-        pass
 
     def _refresh_diagnostics(self):
         if self.agent_ok:
@@ -822,12 +848,7 @@ class MediaPlayerPage:
                                       if k.startswith("bmp_") and k != "bmp_skin")))
         for skin_id in skins.SKIN_IDS:
             def work(skin_id=skin_id):
-                ctx = runtime.RenderContext(preview=True)
-                theme = themes.create(THEME_ID, ctx)
-                try:
-                    image = themes.render_for_panel(theme, size[0], size[1], dict(values, bmp_skin=skin_id), ctx)
-                finally:
-                    theme.close()
+                image = themes.still(THEME_ID, size, dict(values, bmp_skin=skin_id))
                 image.thumbnail(ui.THUMB_RENDER)
                 return image
             self.window.thumbnailer.request(("skin", skin_id, size, signature), work,

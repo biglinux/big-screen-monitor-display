@@ -12,16 +12,12 @@ import os
 import sys
 
 THUMB = (240, 160)
+KEEP = 40               # pictures left in the folder: the newest, for a theme chosen again
 
 
 def render(theme_id, values, size):
-    from bsmd import runtime, themes
-    ctx = runtime.RenderContext(preview=True)
-    theme = themes.create(theme_id, ctx)
-    try:
-        image = themes.render_for_panel(theme, size[0], size[1], dict(values, theme=theme_id), ctx)
-    finally:
-        theme.close()
+    from bsmd import themes
+    image = themes.still(theme_id, size, values)
     image.thumbnail(THUMB)
     return image
 
@@ -37,6 +33,13 @@ def _sample_telemetry():
         collector.sample_once()
     except Exception:  # noqa: BLE001 - thumbnails without numbers are still useful
         pass
+
+
+def prune(directory):
+    pictures = sorted((entry for entry in os.scandir(directory) if entry.name.endswith(".png")),
+                      key=lambda entry: entry.stat().st_mtime, reverse=True)
+    for entry in pictures[KEEP:]:
+        os.unlink(entry.path)
 
 
 def main():
@@ -64,6 +67,7 @@ def main():
             print(f"done {key}", flush=True)
         except Exception as error:  # noqa: BLE001 - one broken theme must not stop the others (reported)
             print(f"fail {key} {type(error).__name__}: {error}", flush=True)
+    prune(out)
     return 0
 
 

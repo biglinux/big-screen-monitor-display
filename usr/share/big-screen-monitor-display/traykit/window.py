@@ -6,10 +6,13 @@ tray icon, so it is only positioned on X11, when the icon geometry is known.
 Colours come from the desktop palette, so light and dark themes keep contrast.
 """
 
+import html
+
 from bsmd.i18n import _
 
-from .qt import (QApplication, QFrame, QHBoxLayout, QIcon, QKeySequence, QLabel, QPoint, QProgressBar, QPushButton,
-                 QRect, QScrollArea, QShortcut, QSize, QSizePolicy, QTimer, QtWidgets, QVBoxLayout, QWidget, Qt)
+from .qt import (QApplication, QButtonGroup, QColor, QFrame, QHBoxLayout, QIcon, QKeySequence, QLabel, QPalette,
+                 QPoint, QProgressBar, QPushButton, QRect, QScrollArea, QShortcut, QSize, QTimer, QtCore, QtWidgets,
+                 QVBoxLayout, QWidget, Qt)
 
 STYLE = """
 QFrame#note, QFrame#message {
@@ -20,7 +23,7 @@ QFrame#note, QFrame#message {
 QFrame#message[error="true"] { border-color: #c62828; }
 QLabel#title { font-size: 15px; font-weight: 600; }
 QLabel#section { font-weight: 600; padding-top: 6px; }
-QLabel#muted { color: palette(placeholder-text); }
+QLabel#muted { color: @muted; }
 QLabel#pill {
     border-radius: 9px;
     padding: 2px 10px;
@@ -28,6 +31,18 @@ QLabel#pill {
 }
 QProgressBar#busy { max-height: 3px; border: 0; background: transparent; }
 QProgressBar#busy::chunk { background: palette(highlight); }
+"""
+
+CHIP_STYLE = """
+QPushButton {
+    border: 1px solid palette(mid);
+    border-radius: 12px;
+    padding: 3px 12px;
+    background: palette(button);
+}
+QPushButton:hover { border-color: palette(highlight); }
+QPushButton:checked { border: 2px solid palette(highlight); background: palette(alternate-base); font-weight: 600; }
+QPushButton:disabled { color: palette(placeholder-text); }
 """
 
 # state -> (dot colour, label); the tray icon's dot colours (traykit.icons.DOT_COLOURS:
@@ -40,6 +55,27 @@ STATES = {
 }
 
 
+def contrast(one, other):
+    """WCAG contrast ratio of two colours."""
+    def luminance(colour):
+        red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                            for value in (colour.redF(), colour.greenF(), colour.blueF()))
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    light, dark = sorted((luminance(one), luminance(other)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def muted_colour(palette):
+    """Colour of secondary text: the text's, as close to the window's as 4.5:1 allows."""
+    text, window = palette.color(QPalette.ColorRole.WindowText), palette.color(QPalette.ColorRole.Window)
+    for share in range(60, 100, 5):
+        colour = QColor(*(round((a * share + b * (100 - share)) / 100) for a, b in
+                          zip(text.getRgb()[:3], window.getRgb()[:3], strict=True)))
+        if contrast(colour, window) >= 4.5:
+            return colour.name()
+    return text.name()
+
+
 def section_label(text):
     label = QLabel(text)
     label.setObjectName("section")
@@ -49,6 +85,7 @@ def section_label(text):
 def muted_label(text="", wrap=True):
     label = QLabel(text)
     label.setObjectName("muted")
+    label.setTextFormat(Qt.TextFormat.PlainText)        # it may hold a name a phone chose
     label.setWordWrap(wrap)
     return label
 
@@ -60,7 +97,7 @@ class PanelWindow(QWidget):
         self.setObjectName("panel")
         self.setWindowTitle(title)
         self.setWindowIcon(QIcon.fromTheme(icon_name))
-        self.setStyleSheet(STYLE)
+        self._restyle()
         self.setMinimumWidth(360)
         self.resize(500, 680)
 
@@ -128,6 +165,7 @@ class PanelWindow(QWidget):
         layout = QHBoxLayout(frame)
         layout.setContentsMargins(12, 10, 12, 10)
         label = QLabel()
+        label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(label, 1)
@@ -147,17 +185,30 @@ class PanelWindow(QWidget):
 
     def add_session_option(self, text, checked, callback):
         """Check box at the end of the window body (keeps the footer short on narrow windows)."""
-        from .qt import QtWidgets
-        box = QtWidgets.QCheckBox(text)
-        box.setChecked(checked)
-        box.toggled.connect(callback)
-        self.body.addWidget(box)
-        return box
+        self.session_box = QtWidgets.QCheckBox(text)
+        self.session_box.setChecked(checked)
+        self.session_box.toggled.connect(callback)
+        self.body.addWidget(self.session_box)
+
+    def show_autostart(self, enabled):
+        self.session_box.blockSignals(True)
+        self.session_box.setChecked(enabled)
+        self.session_box.blockSignals(False)
+
+    def _restyle(self):
+        style = STYLE.replace("@muted", muted_colour(QApplication.palette()))
+        if style != self.styleSheet():
+            self.setStyleSheet(style)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            self._restyle()
 
     # ------------------------------------------------------------ state
     def set_state(self, kind, text, subtitle=None):
         colour = STATES.get(kind, STATES["off"])[0]
-        self.pill.setText(f"<span style='color:{colour}'>●</span> {text}")
+        self.pill.setText(f"<span style='color:{colour}'>●</span> {html.escape(text)}")
         self.pill.setToolTip(text)
         self.pill.setAccessibleName(text)
         if subtitle is not None:
@@ -265,7 +316,35 @@ class FlowLayout(QtWidgets.QLayout):
         return y + line - rect.y()
 
 
-def expanding():
-    widget = QWidget()
-    widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-    return widget
+class Chips(QWidget):
+    """One choice among a few, as chips that wrap; ``chosen(key)`` runs when the person picks one."""
+
+    def __init__(self, chosen, choices=()):
+        super().__init__()
+        self.setStyleSheet(CHIP_STYLE)
+        self.flow = FlowLayout(self)
+        self.group = QButtonGroup(self)
+        self.buttons = {}
+        self._chosen, self._choices = chosen, []
+        self.offer(choices)
+
+    def offer(self, choices, current=None):
+        """``choices``: [(key, label) or (key, label, icon)]. Equal ones keep their buttons, and with
+        them the focus and a press under way."""
+        if list(choices) != self._choices:
+            self._choices = list(choices)
+            for button in self.buttons.values():
+                self.group.removeButton(button)
+                self.flow.removeWidget(button)      # the layout must not hold a widget being destroyed
+                button.deleteLater()
+            self.buttons = {}
+            for key, label, *icon in choices:
+                button = self.buttons[key] = QPushButton(*icon, label)
+                button.setCheckable(True)
+                button.clicked.connect(lambda _checked=False, k=key: self._chosen(k))
+                self.group.addButton(button)
+                self.flow.addWidget(button)
+        self.group.setExclusive(False)
+        for key, button in self.buttons.items():
+            button.setChecked(key == current)
+        self.group.setExclusive(True)

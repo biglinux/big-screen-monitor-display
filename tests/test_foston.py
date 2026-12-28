@@ -7,11 +7,13 @@ recorded separately in docs/foston-fs707dc/10-testes-hardware.md.
 
 import os
 import pathlib
+import select
 import shutil
 import struct
 import subprocess
 import threading
 import time
+import tty
 import zlib
 
 import numpy as np
@@ -20,7 +22,7 @@ from PIL import Image, ImageDraw
 
 from bsmd import frames, health, settings, touch
 from bsmd.displays import discovery, registry
-from bsmd.displays.base import PROTOCOL, TIMEOUT, DisplayError
+from bsmd.displays.base import DISCONNECTED, PROTOCOL, TIMEOUT, DisplayError
 from bsmd.displays.discovery import UsbDevice
 from bsmd.displays.foston import protocol as fsp
 from bsmd.displays.foston.driver import MODEL, FostonDisplay
@@ -68,6 +70,16 @@ def test_parser_resynchronises_and_rejects_bad_crc():
     assert parser.crc_errors == 1 and parser.dropped > 0
 
 
+def test_parser_refuses_a_damaged_or_endless_header():
+    good = fsp.message(fsp.PONG, b"abcd")
+    damaged = bytearray(good)
+    damaged[4] ^= 0x01                            # sequence number: only the header CRC covers it
+    head = struct.pack("<2sBBHHIH", fsp.MAGIC, fsp.VERSION, fsp.PONG, 0, 0, fsp.MAX_PAYLOAD + 1, 0)
+    endless = head + struct.pack("<H", fsp.crc16(head))
+    parser = fsp.Parser()
+    assert [m.payload for m in parser.feed(bytes(damaged) + endless + good)] == [b"abcd"]
+
+
 def test_oversized_payload_refused():
     with pytest.raises(ValueError):
         fsp.message(fsp.RECT, b"\0" * (fsp.MAX_PAYLOAD + 1))
@@ -104,6 +116,8 @@ def test_hello_ack_parse():
     assert (ack.width, ack.height, ack.bpp, ack.os_version) == (800, 480, 16, (5, 0, 1400))
     assert ack.touch and ack.usb_switched and ack.brightness == 1
     assert ack.strings["port"] == "COM9:" and ack.strings["usb_previous"] == "Mass_Storage_Class"
+    with pytest.raises(ValueError):
+        fsp.HelloAck.parse(payload[:20])
 
 
 # ------------------------------------------------------- C core of the client
@@ -114,17 +128,20 @@ def host_decoder(tmp_path_factory):
     if not compiler:
         pytest.skip("no host C compiler")
     out = tmp_path_factory.mktemp("fsp") / "host_decode"
-    subprocess.run([compiler, "-O2", "-Wall", "-Wextra", "-Werror", "-std=c99", "-o", str(out),
+    subprocess.run([compiler, "-O2", "-Wall", "-Wextra", "-Werror", "-std=c99",
+                    "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-o", str(out),
                     os.path.join(CLIENT, "tests", "host_decode.c"), os.path.join(CLIENT, "src", "fsp.c")],
                    check=True)
     return str(out)
 
 
-def run_decoder(decoder, tmp_path, stream, size, bottom_up=False):
+def run_decoder(decoder, tmp_path, stream, size, bottom_up=False, small_scratch=False):
     src, dst = tmp_path / "stream.bin", tmp_path / "fb.bin"
     src.write_bytes(stream)
     args = [decoder, str(size[0]), str(size[1]), str(src), str(dst)] + (["bottom-up"] if bottom_up else [])
-    result = subprocess.run(args, check=True, capture_output=True, text=True)
+    args += ["small-scratch"] if small_scratch else []
+    result = subprocess.run(args, check=False, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
     fb = np.fromfile(dst, dtype="<u2").reshape(size[1], size[0])
     stats = dict(item.split("=") for item in result.stdout.split())
     return (fb[::-1] if bottom_up else fb), {k: int(v) for k, v in stats.items()}
@@ -181,6 +198,244 @@ def test_c_core_rejects_corrupt_and_hostile_input(host_decoder, tmp_path):
     assert fb[0, 0] == 0x1234 and fb[5, 5] == 0          # the valid FILL still landed
 
 
+def raw_header(payload, magic=b"FS", version=1, length=None, spoil=0):
+    """A message whose header is wrong in one field and right in the others, CRC included."""
+    header = struct.pack("<2sBBHHIH", magic, version, fsp.FILL, 0, 0, len(payload) if length is None else length,
+                         fsp.crc16(payload))
+    return header + struct.pack("<H", fsp.crc16(header) ^ spoil) + payload
+
+
+def rect(encoding, data, x=0, y=0, w=4, h=4):
+    return fsp.message(fsp.RECT, struct.pack("<HHHHBBHH", x, y, w, h, encoding, 0, 0, 0) + data)
+
+
+class Deflate:
+    """A deflate stream written bit by bit (RFC 1951), to say what zlib never would."""
+
+    def __init__(self, final=1, kind=1):
+        self.stream, self.size = 0, 0
+        self.bits(final, 1).bits(kind, 2)
+
+    def bits(self, value, count):
+        self.stream |= value << self.size
+        self.size += count
+        return self
+
+    def code(self, value, count):                           # Huffman codes go most significant bit first
+        return self.bits(int(f"{value:0{count}b}"[::-1], 2), count)
+
+    def literals(self, count):                              # fixed table: 0x30 + byte, 8 bits
+        for _ in range(count):
+            self.code(0x31, 8)
+        return self
+
+    def end(self):                                          # fixed table: symbol 256
+        return self.code(0, 7)
+
+    def zlib(self, head=b"\x78\x9c", tail=b"\0" * 4):
+        return head + self.stream.to_bytes((self.size + 7) // 8, "little") + tail
+
+
+def dynamic(symbols, *, nlen=257, ndist=1, lengths=None):
+    """A dynamic block up to its two tables. ``symbols``: (code length symbol, extra value) pairs, written with
+    the canonical code that ``lengths`` ({symbol: bits}) describes."""
+    lengths = lengths or {0: 2, 1: 2, 17: 2, 18: 2}
+    order = (16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15)
+    block = Deflate(kind=2).bits(nlen - 257, 5).bits(ndist - 1, 5).bits(15, 4)
+    for symbol in order:
+        block.bits(lengths.get(symbol, 0), 3)
+    codes, code, previous = {}, 0, 0
+    for symbol in sorted(lengths, key=lambda s: (lengths[s], s)):
+        code <<= lengths[symbol] - previous
+        previous = lengths[symbol]
+        codes[symbol] = code
+        code += 1
+    extra = {16: 2, 17: 3, 18: 7}
+    for symbol, value in symbols:
+        block.code(codes[symbol], lengths[symbol])
+        if symbol in extra:
+            block.bits(value, extra[symbol])
+    return block
+
+
+# Literal 0 and end of block (256) with one bit each, no distance code; then 32 literals and the end.
+TABLE = [(1, 0), (18, 138 - 11), (18, 117 - 11), (1, 0)]
+BODY = 0b1 << 32
+
+
+def stored(size, data, check=None):
+    return b"\x78\x9c\x01" + struct.pack("<HH", size, size ^ 0xFFFF if check is None else check) + data + b"\0" * 4
+
+
+REFUSED = {
+    "rectangle: shorter than its header": fsp.message(fsp.FILL, struct.pack("<HHHHB", 0, 0, 4, 4, 1)),
+    "rectangle: no width": fsp.message(fsp.FILL, struct.pack("<HHHHH", 0, 0, 0, 4, 1)),
+    "rectangle: no height": fsp.message(fsp.FILL, struct.pack("<HHHHH", 0, 0, 4, 0, 1)),
+    "rectangle: past the right edge": fsp.message(fsp.FILL, struct.pack("<HHHHH", 1, 0, 4, 4, 1)),
+    "rectangle: past the bottom edge": fsp.message(fsp.FILL, struct.pack("<HHHHH", 0, 1, 4, 4, 1)),
+    "RECT: shorter than its header": fsp.message(fsp.RECT, struct.pack("<HHHHBBH", 0, 0, 4, 4, fsp.ENC_RLE, 0, 0)),
+    "RECT: unknown encoding": rect(9, b"\1" * 32),
+    "raw: missing pixels": rect(fsp.ENC_RAW, b"\1" * 30),
+    "raw: extra pixels": rect(fsp.ENC_RAW, b"\1" * 34),
+    "rle: ends before a token": rect(fsp.ENC_RLE, struct.pack("<HH", 0x8000 | 14, 1)),
+    "rle: run past the rectangle": rect(fsp.ENC_RLE, struct.pack("<HH", 0x8000 | 16, 1)),
+    "rle: run without its pixel": rect(fsp.ENC_RLE, struct.pack("<H", 0x8000 | 15)),
+    "rle: missing literals": rect(fsp.ENC_RLE, struct.pack("<H", 15) + b"\1" * 30),
+    "rle: trailing data": rect(fsp.ENC_RLE, struct.pack("<HHH", 0x8000 | 15, 1, 1)),
+    "zlib: shorter than its frame": rect(fsp.ENC_DEFLATE, Deflate().literals(2).end().zlib()[:5], w=1, h=1),
+    "zlib: not deflate": rect(fsp.ENC_DEFLATE, Deflate().literals(32).end().zlib(head=b"\x79\x18")),
+    "zlib: preset dictionary": rect(fsp.ENC_DEFLATE, Deflate().literals(32).end().zlib(head=b"\x78\x20")),
+    "zlib: header check": rect(fsp.ENC_DEFLATE, Deflate().literals(32).end().zlib(head=b"\x78\x9d")),
+    "inflate: reserved block": rect(
+        fsp.ENC_DEFLATE, Deflate(final=0).literals(32).end().bits(1, 1).bits(3, 2).zlib()),
+    "inflate: input ends in a block": rect(fsp.ENC_DEFLATE, Deflate().literals(32).bits(0, 5).zlib()),
+    "inflate: fewer bytes than the rectangle": rect(fsp.ENC_DEFLATE, Deflate().literals(31).end().zlib()),
+    "stored: length check": rect(fsp.ENC_DEFLATE, stored(32, b"\1" * 32, check=0)),
+    "stored: missing data": rect(fsp.ENC_DEFLATE, stored(32, b"\1" * 31)),
+    "stored: past the output": rect(fsp.ENC_DEFLATE, stored(33, b"\1" * 33)),
+    "fixed: literal past the output": rect(fsp.ENC_DEFLATE, Deflate().literals(33).end().zlib()),
+    "fixed: unused length code": rect(fsp.ENC_DEFLATE, Deflate().literals(1).code(0xC6, 8).code(0, 5).end().zlib()),
+    "fixed: unused distance code": rect(fsp.ENC_DEFLATE, Deflate().literals(29).code(1, 7).code(30, 5).end().zlib()),
+    "fixed: distance before the output": rect(
+        fsp.ENC_DEFLATE, Deflate().literals(1).code(1, 7).code(1, 5).literals(28).end().zlib()),
+    "fixed: copy past the output": rect(fsp.ENC_DEFLATE, Deflate().literals(30).code(1, 7).code(0, 5).end().zlib()),
+    "dynamic: too many length codes": rect(fsp.ENC_DEFLATE, dynamic(
+        [(1, 0), (18, 138 - 11), (18, 117 - 11), (1, 0), (18, 20)], nlen=287).bits(BODY, 33).zlib()),
+    "dynamic: too many distance codes": rect(fsp.ENC_DEFLATE, dynamic(
+        [*TABLE, (18, 20)], ndist=31).bits(BODY, 33).zlib()),
+    "dynamic: incomplete code of the tables": rect(fsp.ENC_DEFLATE, dynamic(
+        [*TABLE, (0, 0)], lengths={0: 2, 1: 2, 18: 2}).bits(BODY, 33).zlib()),
+    "dynamic: repeat before any length": rect(fsp.ENC_DEFLATE, dynamic(
+        [(16, 0)], lengths={0: 2, 1: 2, 16: 2, 18: 2}).bits(BODY, 33).zlib()),
+    "dynamic: repeat past the tables": rect(fsp.ENC_DEFLATE, dynamic(
+        [*TABLE, (18, 0)]).bits(BODY, 33).zlib()),
+    "dynamic: over-subscribed literals": rect(fsp.ENC_DEFLATE, dynamic(
+        [(1, 0), (1, 0), (18, 138 - 11), (18, 116 - 11), (1, 0), (0, 0)]).bits(BODY, 33).zlib()),
+    "dynamic: over-subscribed distances": rect(fsp.ENC_DEFLATE, dynamic(
+        [*TABLE, (1, 0), (1, 0), (1, 0)], ndist=3).bits(BODY, 33).zlib()),
+    "dynamic: incomplete literals": rect(fsp.ENC_DEFLATE, dynamic(
+        [(2, 0), (18, 138 - 11), (18, 117 - 11), (2, 0), (0, 0)], lengths={0: 2, 2: 2, 17: 2, 18: 2}).bits(
+            0b10 << 64, 66).zlib()),
+    "dynamic: incomplete distances": rect(fsp.ENC_DEFLATE, dynamic(
+        [*TABLE, (2, 0)], lengths={0: 2, 1: 2, 2: 2, 18: 2}).bits(BODY, 33).zlib()),
+}
+GOOD = fsp.message(fsp.FILL, struct.pack("<HHHHH", 3, 3, 1, 1, 0x1234))
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_c_core_refuses_each_malformed_message(host_decoder, tmp_path, case):
+    """Guards: security refusal: one hostile message per check of fsp.c, on a panel as big as the
+    rectangle so that the address sanitizer sees a single byte too many."""
+    fb, stats = run_decoder(host_decoder, tmp_path, REFUSED[case] + GOOD, (4, 4))
+    assert stats["naks"] == 1 and stats["messages"] == 2
+    assert fb[3, 3] == 0x1234                               # the next message is still understood
+
+
+def test_c_core_decodes_the_streams_the_table_starts_from(host_decoder, tmp_path):
+    """Each family of the table is refused for its one defect, not for being unreadable."""
+    for data in (Deflate().literals(32).end().zlib(), stored(32, b"\1" * 32),
+                 dynamic([*TABLE, (0, 0)]).bits(BODY, 33).zlib()):
+        assert len(zlib.decompress(data[2:-4], wbits=-15)) == 32    # zlib agrees
+        _fb, stats = run_decoder(host_decoder, tmp_path, rect(fsp.ENC_DEFLATE, data), (4, 4))
+        assert stats["naks"] == 0 and stats["messages"] == 1
+        _fb, stats = run_decoder(host_decoder, tmp_path, rect(fsp.ENC_DEFLATE, data), (4, 4), small_scratch=True)
+        assert stats["naks"] == 1                           # no room to inflate the rectangle
+
+
+@pytest.mark.parametrize("bad", [
+    {"magic": b"XS"}, {"magic": b"FX"}, {"version": 2}, {"length": fsp.MAX_PAYLOAD + 1}, {"spoil": 1},
+], ids=lambda bad: next(iter(bad)))
+def test_c_core_skips_a_wrong_header(host_decoder, tmp_path, bad):
+    fill = struct.pack("<HHHHH", 0, 0, 4, 4, 0x5678)
+    fb, stats = run_decoder(host_decoder, tmp_path, raw_header(fill, **bad) + GOOD, (4, 4))
+    assert stats["messages"] == 1 and stats["dropped"] > 0
+    assert fb[0, 0] == 0 and fb[3, 3] == 0x1234
+
+
+def test_c_core_survives_a_full_buffer(host_decoder, tmp_path):
+    largest = fsp.message(fsp.RECT, struct.pack("<HHHHBBHH", 0, 0, 4, 4, 9, 0, 0, 0) + bytes(fsp.MAX_PAYLOAD - 14))
+    fb, stats = run_decoder(host_decoder, tmp_path, largest * 2 + GOOD, (4, 4))
+    assert stats["messages"] == 3 and stats["naks"] == 2 and fb[3, 3] == 0x1234
+
+
+CE_SHIM = r"""
+#include <stdio.h>
+#include <string.h>
+#include "fsp.h"
+typedef unsigned int DWORD;
+typedef int LONG;
+typedef unsigned short WCHAR;
+#define CP_UTF8 65001
+#define WM_CLOSE 16
+#define WM_APP_CALIBRATE 32769
+#define InterlockedExchange(target, value) (*(target) = (value))
+#define EnterCriticalSection(lock) ((void)0)
+#define LeaveCriticalSection(lock) ((void)0)
+#define PostMessageW(window, message, w, l) ((void)0)
+#define GetTickCount() 0
+#define log_line(...) ((void)0)
+#define set_status(text) puts("waiting screen")
+#define backlight_set(percent) ((void)0)
+static int MultiByteToWideChar(int page, int flags, const char *in, int len, WCHAR *out, int room)
+{
+    (void)page; (void)flags; (void)in; (void)len; (void)out; (void)room;
+    return 0;
+}
+static LONG g_connected, g_touch_enabled;
+static DWORD g_move_interval;
+static WCHAR g_host[64];
+static uint16_t pixels[16];
+static fsp_surface g_surface = {pixels, 4, 4, 4};
+static uint8_t *g_scratch;
+static size_t g_scratch_len;
+static void send_hello_ack(void) { puts("HELLO_ACK"); }
+static void blit_box(const fsp_box *box) { printf("draw %d\n", box->x1 - box->x0); }
+static int send_msg(uint8_t type, const uint8_t *p, uint32_t len)
+{
+    printf("%02x %d\n", type, type == FSP_NAK && len == 3 ? p[2] : -1);
+    return 1;
+}
+"""
+
+CE_MAIN = r"""
+int main(void)
+{
+    static uint8_t buf[FSP_HEADER + FSP_MAX_PAYLOAD], in[4096];
+    fsp_parser parser;
+    fsp_msg msg;
+    fsp_box dirty = {0, 0, 0, 0};
+    DWORD decode_ms = 0;
+    fsp_parser_init(&parser, buf, sizeof(buf));
+    fsp_feed(&parser, in, fread(in, 1, sizeof(in), stdin));
+    while (fsp_next(&parser, &msg) == FSP_GOT_MSG) {
+        handle_message(&msg, &dirty, &decode_ms);
+        fsp_consume(&parser);
+    }
+    return 0;
+}
+"""
+
+
+def test_disconnected_client_asks_for_a_whole_frame(tmp_path):
+    """After 30 s of silence the client is on its waiting screen: a computer that goes on with the same
+    session (back from suspend) must not draw over it, and learns that it has to start again."""
+    with open(os.path.join(CLIENT, "src", "main.c"), encoding="utf-8") as fh:
+        source = fh.read()
+    handler = source[source.index("static void handle_message("):source.index("/* Reader thread:")]
+    (tmp_path / "handler.c").write_text(CE_SHIM + handler + CE_MAIN, encoding="utf-8")
+    subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", "-I", os.path.join(CLIENT, "src"), "-o",
+                    str(tmp_path / "handler"), str(tmp_path / "handler.c"), os.path.join(CLIENT, "src", "fsp.c")],
+                   check=True)
+    frame = (fsp.message(fsp.FILL, struct.pack("<HHHHH", 0, 0, 4, 4, 1)) + fsp.message(fsp.PRESENT, fsp.present(1)) +
+             fsp.message(fsp.PING, b"1234"))
+    stream = (fsp.message(fsp.HELLO, fsp.hello("pc")) + frame + fsp.message(fsp.BYE, bytes([fsp.BYE_WAIT])) + frame +
+              fsp.message(fsp.HELLO, fsp.hello("pc")) + frame)
+    out = subprocess.run([str(tmp_path / "handler")], input=stream, capture_output=True, check=True).stdout
+    resync = next(code for code, name in fsp.NAK_REASONS.items() if name == "resync")
+    drawn = ["HELLO_ACK", "draw 4", f"{fsp.PRESENTED:02x} -1", f"{fsp.PONG:02x} -1"]
+    assert out.decode().splitlines() == [*drawn, "waiting screen", *[f"{fsp.NAK:02x} {resync}"] * 3, *drawn]
+
+
 # ------------------------------------------------------------------- driver
 
 class EmulatedPanel(FostonDisplay):
@@ -218,6 +473,67 @@ def test_driver_handshake_frames_and_controls():
     panel.close()
 
 
+class SerialDevice:
+    """The emulated device behind a real serial port; ``reads`` cleared: it stopped reading."""
+
+    def __init__(self):
+        self.device, self.reads = EmulatedDevice(), threading.Event()
+        self.master, self.slave = os.openpty()
+        tty.setraw(self.slave)
+        self.port = os.ttyname(self.slave)
+        self.reads.set()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            while self.reads.wait(20):
+                if select.select([self.master], [], [], 0.05)[0] and self.reads.is_set():
+                    self.device.write(os.read(self.master, 65536))
+                while not self.device.out.empty():
+                    os.write(self.master, self.device.out.get())
+        except OSError:
+            return
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_goodbye_on_a_serial_port_never_waits_long(stuck):
+    serial_device = SerialDevice()
+    panel = FostonDisplay(serial_device.port, host_name="test")
+    panel.open()
+    panel.present(busy_image(3))
+    if stuck:
+        serial_device.reads.clear()
+        time.sleep(0.1)
+        fd = panel.transport.ser.fileno()
+        with pytest.raises(BlockingIOError):
+            while True:
+                os.write(fd, bytes(4096))
+    start = time.monotonic()
+    panel.close()
+    assert time.monotonic() - start < 2.5
+    if not stuck:
+        assert wait(lambda: serial_device.device.messages[-1] == fsp.BYE)
+    os.close(serial_device.master)
+    os.close(serial_device.slave)
+
+
+@pytest.mark.parametrize("trouble", ["error", "in flight"])
+def test_no_goodbye_to_a_device_in_trouble(trouble):
+    panel = EmulatedPanel()
+    panel.open()
+    panel.present(busy_image(3))
+    if trouble == "error":
+        panel._fail(DisplayError(DISCONNECTED, "reader failed"))
+    else:
+        panel.device.withhold_credit = True
+        panel.device.drop_present = True
+        panel.PRESENT_TIMEOUT = 0.1
+        with pytest.raises(DisplayError):
+            panel._present_once(busy_image(4))
+    panel.close()
+    assert fsp.BYE not in panel.device.messages
+
+
 def test_driver_without_client_reports_timeout():
     panel = EmulatedPanel(EmulatedDevice(silent=True))
     panel.HELLO_TIMEOUT = 0.3
@@ -251,6 +567,40 @@ def test_driver_refuses_unknown_client():
     with pytest.raises(DisplayError) as error:
         panel.open()
     assert error.value.kind == PROTOCOL
+
+
+@pytest.mark.parametrize("width,height", [(4097, 480), (65535, 65535), (800, 63)])
+def test_impossible_panel_size_is_refused(width, height):
+    class Giant(EmulatedDevice):
+        def _reply(self, kind, payload):
+            if kind == fsp.HELLO_ACK:
+                payload = payload[:2] + struct.pack("<HH", width, height) + payload[6:]
+            super()._reply(kind, payload)
+    panel = EmulatedPanel(Giant())
+    with pytest.raises(DisplayError) as error:
+        panel.open()
+    assert error.value.kind == PROTOCOL and panel.hello is None
+
+
+def test_client_of_another_protocol_version_is_refused(monkeypatch):
+    panel = EmulatedPanel()
+    reply = panel.device._reply
+    panel.device._reply = lambda kind, payload: reply(
+        kind, struct.pack("<H", fsp.VERSION + 1) + payload[2:] if kind == fsp.HELLO_ACK else payload)
+    with pytest.raises(DisplayError) as error:
+        panel.open()
+    assert error.value.kind == PROTOCOL
+
+
+def test_short_touch_ends_the_link():
+    panel = EmulatedPanel()
+    panel.open()
+    panel.device._reply(fsp.TOUCH, bytes(5))
+    assert wait(lambda: panel._error is not None)
+    with pytest.raises(DisplayError) as error:
+        panel.present(busy_image(4))
+    assert error.value.kind == PROTOCOL
+    panel.close()
 
 
 def test_unplug_is_reported_as_disconnected():
@@ -574,6 +924,38 @@ def test_runtime_end_to_end_with_touch(foston_runtime):
     assert status["touch"]["events"] >= 4 and status["stats"]["touch_events"] >= 4
 
 
+def test_device_commands_reach_only_what_they_may(foston_runtime):
+    """A paired phone's menu shares the session with the panel: a fixed list, off with touch."""
+    app = foston_runtime([EmulatedPanel()])
+    assert wait(lambda: app.sessions and app.sessions["simulated"].touch is not None)
+    session, sent = app.sessions["simulated"], []
+    app.media_command = lambda action, value=0.0: sent.append(action)
+    session._on_device_command("set", {"key": "std_scheme", "value": "nord"})
+    session._on_device_command("set", {"key": "enabled", "value": False})
+    session._on_device_command("set", {"key": "brightness", "value": "bright"})
+    session._on_device_command("media", {"action": "quit"})
+    assert not session.touch.overrides.values and not sent
+    session._on_device_command("set", {"key": "theme", "value": "planet"})
+    session._on_device_command("media", {"action": "next"})
+    assert session.settings()["theme"] == "planet" and sent == ["next"]
+    session._on_device_command("set", {"key": "touch_media", "value": False})
+    session._on_device_command("media", {"action": "next"})
+    session._on_device_command("set", {"key": "touch_media", "value": True})
+    session._on_device_command("set", {"key": "touch_enabled", "value": False})
+    session._on_device_command("media", {"action": "next"})
+    assert sent == ["next"]
+
+
+def test_touch_switched_off_on_the_panel(foston_runtime):
+    panel = EmulatedPanel()
+    app = foston_runtime([panel], {"theme": "standard", "displays": {"simulated": {"touch_enabled": False}}})
+    assert wait(lambda: len(panel.device.presented) >= 1)
+    session = app.sessions["simulated"]
+    for kind, x in ((fsp.TOUCH_DOWN, 600), (fsp.TOUCH_UP, 300)):
+        session._on_touch(fsp.TouchEvent(kind, x, 240, 0, session.clock()))
+    assert session.settings()["theme"] == "standard" and "touch_events" not in session.stats
+
+
 def test_runtime_recovers_after_unplug_and_keeps_other_panels(foston_runtime):
     from bsmd.displays.simulated import SimulatedDisplay
     panel, other = EmulatedPanel(), SimulatedDisplay((480, 320))
@@ -628,6 +1010,36 @@ def test_credits_let_large_frames_through():
     panel.close()
 
 
+def test_credit_of_the_damaged_frame_does_not_reopen_the_window():
+    """A CREDIT sent before the device handled the repair HELLO counts from the old one."""
+    class LateCredit(EmulatedDevice):
+        def _handle_one(self, msg):
+            if msg.kind == fsp.HELLO:
+                self._reply(fsp.CREDIT, struct.pack("<I", 500_000_000))
+            super()._handle_one(msg)
+    panel = EmulatedPanel(LateCredit())
+    panel.open()
+    panel.device.withhold_credit = True
+    panel.PRESENT_TIMEOUT = 0.3
+    panel._resync()
+    panel._send(fsp.RECT, bytes(panel.WINDOW))
+    with pytest.raises(DisplayError) as error:
+        panel._send(fsp.RECT, bytes(1024))
+    assert error.value.kind == TIMEOUT
+    panel.close()
+
+
+def test_credit_counter_wraps_at_32_bits():
+    panel = EmulatedPanel()
+    panel.open()
+    panel._sent = panel._credited = panel.device.consumed = 2 ** 32 - 1000
+    panel.PRESENT_TIMEOUT = 0.5
+    panel.present(busy_image(5))
+    panel.present(busy_image(6))
+    assert panel._sent > 2 ** 32 and "resyncs" not in panel.stats
+    panel.close()
+
+
 def test_bar_hides_brightness_when_the_panel_has_no_backlight_control():
     host, clock = Host(), Clock()
     host.brightness_supported = lambda: False
@@ -637,7 +1049,7 @@ def test_bar_hides_brightness_when_the_panel_has_no_backlight_control():
     assert ui.buttons and not [b for b in ui.buttons if b[1] == "brightness"]
 
 
-def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_path):
+def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_path, monkeypatch):
     from bsmd.displays.foston import install
     sysfs = tmp_path / "sys"
     for block, ids in (("sdf", ("045e", "ffff")), ("sde", ("0781", "55bb"))):
@@ -660,6 +1072,12 @@ def test_client_installer_finds_only_the_navigator_and_verifies_the_copy(tmp_pat
     assert target == str(nav / "BigScreen" / "bsmd-ce.exe")
     assert pathlib.Path(target).read_bytes() == client.read_bytes()
     assert not os.path.exists(target + ".new")
+    # A volume that keeps other bytes than it was given: the client is not started from it.
+    copy = shutil.copyfile
+    monkeypatch.setattr(install.shutil, "copyfile", lambda source, new: (
+        copy(source, new), pathlib.Path(new).write_bytes(b"MZ" + bytes(2560))))
+    with pytest.raises(OSError, match="verification"):
+        install.install(str(nav), str(client))
 
 
 def test_packaged_client_matches_its_checksum():

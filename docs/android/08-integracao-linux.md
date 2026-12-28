@@ -24,6 +24,7 @@
 * Grupo **Celulares e tablets Android**: conectar pela rede, conectar por cabo USB, estado da escuta,
   pedidos de pareamento (Permitir/Recusar com o código), aparelhos pareados (conectado/último
   contato, remover com confirmação), celulares no cabo ("Usar como display") e **Adicionar Android…**.
+  O diálogo mostra também o pedido que chega (com o código) e o celular que acabou de ser adicionado.
 * Comandos (aprovar, recusar, remover, abrir/fechar pareamento) vão pelo spool root do `bsm-helper`
   (polkit), como os demais comandos por display.
 

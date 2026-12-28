@@ -63,7 +63,7 @@ Microsoft ("PROTOTYPE--Remember to change idVendor"):
 
 | Item | Estado |
 |---|---|
-| Arquivos do volume (2 090) | `foston-monitor/backup/2026-11-18-volume/volume-files.tar` + `files.sha256` |
+| Arquivos do volume (2 090) | copiados em 18/11/2026, com SHA-256; ficam fora do repositório (são do fabricante) |
 | Hash do tar | `49fc9c68874c59429f07c9bc1f0f235f9e10a623ae08edda71d63fc91e7ae799` |
 | Imagem bruta de `/dev/sdf` | **não feita** (exige root): `sudo dd if=/dev/sdf of=foston-sdf.img bs=4M status=progress && sha256sum foston-sdf.img` |
 | ROM/NAND interna | não acessível sem desmontagem; não foi necessária |

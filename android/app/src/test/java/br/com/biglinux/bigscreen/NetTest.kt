@@ -52,6 +52,31 @@ class NetTest {
     }
 
     @Test
+    fun linkAddressesAreFilteredAndLimited() {
+        assertEquals(listOf("192.168.1.20", "pc.ts.net"),
+            Net.usable(listOf(" 192.168.1.20", "", "http://x", "pc.ts.net", "192.168.1.20", "a b")))
+        assertEquals(Net.MAX_ADDRESSES, Net.usable((1..200).map { "10.0.0.$it" }).size)
+    }
+
+    @Test
+    fun namesFromOutsideStayOneReadableLine() {
+        assertEquals("My PC (192.168.1.2)?", Net.readableName("My\n PC\u202E (192.168.1.2)?\u0000 "))
+        assertEquals(40, Net.readableName("x".repeat(500)).length)
+        assertEquals("", Net.readableName("\u200B\u2028"))
+    }
+
+    @Test
+    fun typedAddressesAreReadOrRefused() {
+        fun read(text: String) = Net.parse(text)?.let { "${it.host} ${it.port}" }
+        assertEquals("192.168.1.20 7717", read(" 192.168.1.20 "))
+        assertEquals("pc.tailnet.ts.net 7800", read("pc.tailnet.ts.net:7800"))
+        assertEquals("fd00::20 7717", read("fd00::20"))
+        assertEquals("fd00::20 7800", read("[fd00::20]:7800"))
+        for (bad in listOf("", ":7717", "pc:", "pc:77a", "pc:0", "pc:65536", "pc:+77", "http://192.168.1.20", "a b",
+            "[fd00::20", "[fd00::20]7717", "[pc]:7717")) assertEquals(bad, null, read(bad))
+    }
+
+    @Test
     fun theHomeNetworkGetsAHeadStart() {
         assertEquals(0L, Net.startDelay("192.168.0.235"))
         assertEquals(Net.VPN_HEAD_START_MS, Net.startDelay("100.109.119.104"))

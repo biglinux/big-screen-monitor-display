@@ -1,13 +1,16 @@
 """Multi-display runtime: independent sessions, hot-plug discovery, spool commands."""
 
+import errno
 import json
 import os
+import socket
+import time
 
 import pytest
 from PIL import Image
 
-from bsmd import frames, health, patterns, runtime, settings
-from bsmd.displays import registry
+from bsmd import frames, health, patterns, runtime, settings, telemetry
+from bsmd.displays import discovery, registry
 from bsmd.displays.discovery import UsbDevice
 from bsmd.displays.simulated import SimulatedDisplay
 from test_runtime import FakeNotifier, FastRuntime, kinds, wait_for
@@ -80,6 +83,49 @@ def test_per_display_reconnect_only_touches_that_display(make):
     app.request("reconnect", "test", display="simulated-1")
     assert wait_for(lambda: two.opens >= 2)
     assert one.opens == 1
+
+
+def test_spool_waits_for_whole_commands_and_survives_a_failing_one(tmp_path, monkeypatch):
+    config = tmp_path / "settings.json"
+    settings.save({}, str(config))
+    app = runtime.Runtime(settings.SettingsStore(str(config)), simulate=[], status_file=str(tmp_path / "status.json"),
+                          state_directory=str(tmp_path / "state"))
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    for index in range(runtime.MAX_SPOOL_FILES):
+        (spool / f".{index}.json").write_text('{"action": "rec')              # still being written
+    for index in range(2):
+        (spool / f"{index}.json").write_text('{"action": "reconnect"}')
+    seen = []
+
+    def fail_once(*args, **_kwargs):
+        seen.append(args)
+        if len(seen) == 1:
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(app, "request", fail_once)
+    app._read_spool()
+    assert len(seen) == 2
+    assert len(list(spool.iterdir())) == runtime.MAX_SPOOL_FILES
+    assert app.incidents.recent(1)[0]["kind"] == "command_error"
+
+
+def test_spool_drops_what_is_no_command(tmp_path, monkeypatch):
+    app = runtime.Runtime(settings.SettingsStore(str(tmp_path / "settings.json")), simulate=[],
+                          status_file=str(tmp_path / "status.json"), state_directory=str(tmp_path / "state"))
+    spool = tmp_path / "commands"
+    spool.mkdir()
+    command = '{"action": "reconnect"}'
+    (spool / "a.txt").write_text(command)
+    (spool / "b.json").write_text(command + " " * 4096)
+    (spool / "c.json").write_text(f"[{command}]")
+    for index in range(runtime.MAX_SPOOL_FILES):
+        (spool / f"d{index}.json").write_text(command)
+    seen = []
+    monkeypatch.setattr(app, "request", lambda *args, **_kwargs: seen.append(args))
+    app._read_spool()
+    assert len(seen) == runtime.MAX_SPOOL_FILES - 3
+    assert len(list(spool.iterdir())) == 3 and not app.incidents.recent(1)
 
 
 def test_spool_pattern_is_shown_then_theme_restored(make):
@@ -161,6 +207,112 @@ def test_hotplug_adds_and_removes_sessions(make, fake_panels):
     assert app.sessions["usb-5-1.4.4"].link.state == health.HEALTHY
 
 
+def test_a_failing_scan_does_not_end_the_supervisor(make, fake_panels):
+    bus = FakeBus(AX206_DEV)
+    errors = [RuntimeError("boom")]
+
+    def scan():
+        if errors:
+            raise errors.pop()
+        return bus()
+
+    start, _config = make
+    app, _ = start(scan=scan)
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions)
+    assert not errors and "discovery_error" in kinds(app)
+
+
+def test_removed_display_with_a_stuck_thread_still_counts(make, fake_panels):
+    """Dropping the session must not hide its hung transfer from the watchdog, nor
+    let a second thread open the same port."""
+    bus = FakeBus(AX206_DEV)
+    start, config = make
+    app, _ = start(scan=bus)
+    assert wait_for(lambda: "usb-5-1.4.4" in fake_panels and fake_panels["usb-5-1.4.4"].frames >= 1)
+    panel, old = fake_panels["usb-5-1.4.4"], app.sessions["usb-5-1.4.4"]
+    panel.faults = [("hang", 4.0)]
+    old.request("invalidate")
+    assert wait_for(lambda: not panel.faults)
+    settings.save({"displays": {"usb-5-1.4.4": {"enabled": False}}}, str(config))
+    assert wait_for(lambda: not app.sessions)
+    settings.save({"displays": {"usb-5-1.4.4": {"enabled": True}}}, str(config))
+    assert wait_for(lambda: app.stall_reported, timeout=3)
+    assert not app.sessions                             # its old thread still holds the device
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions, timeout=8)
+    assert old.ended() and wait_for(lambda: not app.stall_reported)
+
+
+def test_udev_event_starts_a_scan(make, fake_panels, monkeypatch):
+    bus = FakeBus()
+    udev, listener = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    listener.setblocking(False)
+    monkeypatch.setattr(discovery, "scan_usb", bus)
+    monkeypatch.setattr(discovery, "udev_events", lambda: listener)
+    monkeypatch.setattr(FastRuntime, "DISCOVERY_FALLBACK", 60.0)
+    start, _config = make
+    app, _ = start()
+    assert wait_for(lambda: app.link.state == health.RETRYING)
+    bus.devices.append(AX206_DEV)
+    udev.send(b"libudev\0ACTION=add\0SUBSYSTEM=block\0")
+    assert not wait_for(lambda: app.sessions, timeout=0.6)
+    udev.send(b"libudev\0ACTION=add\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0")
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions, timeout=2)
+    udev.close()
+
+
+class BrokenEvents:
+    """A netlink socket always readable whose ``recv`` fails with each code in turn, then with the last one."""
+
+    def __init__(self, *codes):
+        self.codes, self.closed = list(codes), False
+        self.reader, self.writer = os.pipe()
+        os.write(self.writer, b"x")
+
+    def fileno(self):
+        return self.reader
+
+    def recv(self, _size):
+        code = self.codes.pop(0) if len(self.codes) > 1 else self.codes[0]
+        raise OSError(code, os.strerror(code))
+
+    def close(self):
+        self.closed = True
+        os.close(self.reader)
+        os.close(self.writer)
+
+
+def test_lost_udev_events_count_as_a_change():
+    events = BrokenEvents(errno.ENOBUFS, errno.EAGAIN)
+    assert discovery.usb_changed(events) is True
+    events.close()
+
+
+def test_broken_udev_socket_goes_back_to_sweeping(make, fake_panels, monkeypatch):
+    bus, events = FakeBus(), BrokenEvents(errno.EIO)
+    monkeypatch.setattr(discovery, "scan_usb", bus)
+    monkeypatch.setattr(discovery, "udev_events", lambda: events)
+    monkeypatch.setattr(FastRuntime, "DISCOVERY_FALLBACK", 60.0)
+    start, _config = make
+    app, _ = start()
+    assert wait_for(lambda: events.closed, timeout=4)
+    bus.devices.append(AX206_DEV)
+    assert wait_for(lambda: "usb-5-1.4.4" in app.sessions, timeout=4)
+
+
+def test_nothing_is_sampled_without_a_display(make, fake_panels):
+    bus = FakeBus()
+    start, _config = make
+    app, _ = start(scan=bus)
+    assert wait_for(lambda: app.link.state == health.RETRYING and app.hb["telemetry"].iterations)
+    time.sleep(0.3)
+    sampled = telemetry.SYSTEM_STATS.get("sampled_at")
+    assert not wait_for(lambda: telemetry.SYSTEM_STATS.get("sampled_at") != sampled, timeout=1.5)
+    assert not app.stall_reported
+    bus.devices.append(AX206_DEV)
+    assert wait_for(lambda: telemetry.SYSTEM_STATS["valid"] and
+                    telemetry.SYSTEM_STATS["sampled_at"] != sampled, timeout=4)
+
+
 def test_shared_ids_default_to_rev_a_and_can_be_reassigned(make, fake_panels):
     """1a86:5722 without a known serial: rev. A (as every earlier version), XuanFang on request."""
     bus = FakeBus(AMBIGUOUS_CH340)
@@ -189,8 +341,11 @@ def test_disabled_display_is_not_driven(make, fake_panels):
     app, _ = start({"displays": {"usb-3-2": {"enabled": False}}}, scan=bus)
     assert wait_for(lambda: "usb-5-1.4.4" in fake_panels and fake_panels["usb-5-1.4.4"].frames >= 1)
     assert "usb-3-2" not in app.sessions
+    assert wait_for(lambda: [(entry["id"], entry["source"]["profile"]) for entry in app.status()["disabled"]]
+                    == [("usb-3-2", "weact_b")])
     settings.save({"displays": {"usb-3-2": {"enabled": True}}}, str(config))
     assert wait_for(lambda: "usb-3-2" in app.sessions)
+    assert wait_for(lambda: app.status()["disabled"] == [])
     settings.save({"displays": {"usb-3-2": {"enabled": False}}}, str(config))
     assert wait_for(lambda: "usb-3-2" not in app.sessions)
 

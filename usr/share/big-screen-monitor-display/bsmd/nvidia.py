@@ -11,6 +11,7 @@ as it was.
 import ctypes
 import logging
 import threading
+import time
 
 log = logging.getLogger("bsmd.nvidia")
 
@@ -18,6 +19,7 @@ LIBRARY = "libnvidia-ml.so.1"
 SUCCESS = 0
 TEMPERATURE_GPU = 0
 CLOCK_GRAPHICS = 0
+RETRY_AFTER = 60.0        # the driver may be loaded after this process started
 
 
 class _Utilization(ctypes.Structure):
@@ -34,24 +36,25 @@ class NVML:
     def __init__(self, loader=None):
         self._loader = loader or (lambda: ctypes.CDLL(LIBRARY))
         self._lib = None
-        self._failed = False
+        self._failed_at = None
         self._handles = {}
         self._lock = threading.Lock()
 
     def _ensure(self):
-        if self._lib is not None or self._failed:
+        now = time.monotonic()
+        if self._lib is not None or self._failed_at is not None and now - self._failed_at < RETRY_AFTER:
             return self._lib
+        first, self._failed_at = self._failed_at is None, now
         try:
             lib = self._loader()
             init = getattr(lib, "nvmlInit_v2", None) or lib.nvmlInit
             code = init()
         except (OSError, AttributeError) as error:
             log.debug("NVML not available: %s", error)
-            self._failed = True
             return None
         if code != SUCCESS:
-            log.info("NVML could not start (code %s): NVIDIA usage and temperature unavailable", code)
-            self._failed = True
+            log.log(logging.INFO if first else logging.DEBUG,
+                    "NVML could not start (code %s): NVIDIA usage and temperature unavailable", code)
             return None
         self._lib = lib
         return lib
@@ -62,8 +65,10 @@ class NVML:
         handle = ctypes.c_void_p()
         by_bus = getattr(lib, "nvmlDeviceGetHandleByPciBusId_v2", None) or lib.nvmlDeviceGetHandleByPciBusId
         code = by_bus(pci_slot.encode("ascii"), ctypes.byref(handle))
-        self._handles[pci_slot] = handle if code == SUCCESS else None
-        return self._handles[pci_slot]
+        if code != SUCCESS:
+            return None
+        self._handles[pci_slot] = handle
+        return handle
 
     def read(self, pci_slot):
         """{"percent", "mem_percent", "temp_value", "mem_used_mb", "mem_total_mb", "power_w",
@@ -96,6 +101,8 @@ class NVML:
             enc, period = ctypes.c_uint(), ctypes.c_uint()
             if lib.nvmlDeviceGetEncoderUtilization(handle, ctypes.byref(enc), ctypes.byref(period)) == SUCCESS:
                 out["enc_percent"] = float(enc.value)
+            if not out:
+                del self._handles[pci_slot]      # the card or its driver went away: ask for it again
             return out or None
 
 

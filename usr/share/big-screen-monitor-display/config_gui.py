@@ -7,8 +7,10 @@ push detail pages). Sections are built the first time they are shown.
 
 Editing model: every control edits ``self.values`` (a copy of the settings);
 previews follow at once; a bar at the bottom shows pending changes, and
-"Apply" saves them through the polkit helper (validated, atomic). The
-service reloads the file within a second, so nothing restarts.
+"Apply" sends only them to the polkit helper, which merges them into the file
+(validated, atomic): the tray apps write the same file. A file changed by
+another program is read again, keeping the pending changes. The service
+reloads the file within a second, so nothing restarts.
 """
 
 import copy
@@ -42,6 +44,7 @@ from gui.brother_away_page import BrotherAwayPage  # noqa: E402
 from gui.dashboard import Dashboard  # noqa: E402
 from gui import tray_settings  # noqa: E402
 from gui.preferences_page import PreferencesPage, apply_style, load_gui_settings, save_gui_settings  # noqa: E402
+from gui.rest_page import RestPage, clock_group  # noqa: E402
 from gui.theme_gallery import ThemeGallery  # noqa: E402
 
 HELPER = "/usr/lib/big-screen-monitor-display/bsm-helper"
@@ -53,8 +56,9 @@ SECTIONS = (
     ("kojiro", N_("Customise"), N_("Kojiro Design Studio"), "applications-graphics-symbolic"),
     ("big_media_player", N_("Customise"), N_("Big Media Player"), "audio-x-generic-symbolic"),
     ("brother_away", N_("Customise"), N_("Brother Away"), "weather-clear-symbolic"),
-    ("performance", N_("System"), N_("Performance"), "speedometer-symbolic"),
-    ("diagnostics", N_("System"), N_("Diagnostics"), "utilities-system-monitor-symbolic"),
+    ("rest", N_("Customise"), N_("Screen Rest"), "weather-clear-night-symbolic"),
+    ("performance", N_("System"), N_("Performance"), "power-profile-performance-symbolic"),
+    ("diagnostics", N_("System"), N_("Diagnostics"), "applications-engineering-symbolic"),
     ("preferences", N_("System"), N_("Preferences"), "preferences-system-symbolic"),
 )
 SECTION_TITLES = {key: title for key, _group, title, _icon in SECTIONS}
@@ -83,8 +87,13 @@ def run_helper(args, payload=None, timeout=120):
 
 
 def save_settings(values):
-    """Persist settings: directly when writable (development), else via helper."""
+    """Replace every setting: directly when writable (development), else via helper."""
     return control.save_settings(values, helper=HELPER)
+
+
+def save_changes(before, after, over_damage=False):
+    """Write only what ``after`` changes in ``before``."""
+    return control.save_changes(before, after, helper=HELPER, over_damage=over_damage)
 
 
 def play_success_sound():
@@ -116,8 +125,9 @@ class PreviewRenderer:
     it on only while its picture is on screen.
     """
 
-    def __init__(self, picture, max_fps=None):
+    def __init__(self, picture, ready, max_fps=None):
         self.picture = picture
+        self.ready = ready          # set while there are readings: a still frame must not be drawn without
         self.max_fps = max_fps
         self.values = None
         self.face = None            # telemetry devices (DeepCool): callable drawing the cooler's face
@@ -127,7 +137,7 @@ class PreviewRenderer:
         self.size = (480, 320)
         self._stop = threading.Event()
         self._wake = threading.Event()
-        self._pending_story = None
+        self._told = None
         self.active = True
         self.still = False
         self._stale = True
@@ -151,9 +161,13 @@ class PreviewRenderer:
         self._stale = True
         self._wake.set()
 
-    def play_story(self, story):
-        self._pending_story = story
+    def tell(self, action):
+        """Run ``action(theme)`` in the thread of the preview, before its next frame."""
+        self._told = action
         self._wake.set()
+
+    def play_story(self, story):
+        self.tell(lambda theme: theme.debug_seek(0.1, story))
 
     def stop(self):
         self._stop.set()
@@ -182,6 +196,7 @@ class PreviewRenderer:
                 self._wake.wait()
                 self._wake.clear()
                 continue
+            self.ready.wait(1.0)
             self._stale = False
             face = self.face
             if face is not None:
@@ -205,9 +220,9 @@ class PreviewRenderer:
                     self.theme.close()
                 self.theme = themes.create(values.get("theme"), self.ctx)
                 self.theme_key = key
-            if self._pending_story and hasattr(self.theme, "debug_seek"):
-                self.theme.debug_seek(0.1, self._pending_story)
-                self._pending_story = None
+            if self._told is not None:
+                action, self._told = self._told, None
+                action(self.theme)
             started = time.monotonic()
             try:
                 image = themes.render_for_panel(self.theme, width, height, values, self.ctx)
@@ -240,21 +255,27 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.set_size_request(360, 480)
         ui.load_css()
         apply_style(load_gui_settings().get("style", "system"))
-        self.saved = settings.load()
+        self._replace_all = False        # defaults restored: Apply writes the whole file
+        self.saved = None
+        self.damage_banner = Adw.Banner(use_markup=False)      # it shows an error of the system
+        self.damage_banner.connect("button-clicked", lambda *_: self._repair())
+        self._read_saved()
         self.values = copy.deepcopy(self.saved)
-        self.status = runtime.read_status()
-        self.service_fresh = self._status_fresh()
+        self.status = self._read_status()       # None while the service is stopped or hung
         self._loading = True
         self._widgets = {}
         self._previews = []
         self._banners = {}
         self._closed = False
+        self._status_source = None      # set while the window is on screen
+        self._close_after_apply = False
         self.welcome_dismissed = False
+        self.rest_hint = not load_gui_settings().get("rest_hint_answered")
         self.current_section = None
         self.sections = {}
-        self.thumbnailer = ui.Thumbnailer()
         self.worker = ui.SerialWorker()
         self.collector = telemetry.Collector(interval=2.0)
+        self.thumbnailer = ui.Thumbnailer(self.collector.sampled)
         self.collector.want_sensors = True      # GKrellM preview lists real sensors
         self.collector.start()
 
@@ -270,11 +291,14 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.content_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120,
                                        hhomogeneous=False, vhomogeneous=False)
         content = Adw.ToolbarView(content=self.content_stack)
+        content.add_bottom_bar(self.damage_banner)
         content.add_bottom_bar(self._pending_bar())
         self.content_page = Adw.NavigationPage(child=content, title=_("Home"))
         self.split = Adw.NavigationSplitView(sidebar=self._build_sidebar(), content=self.content_page,
                                              min_sidebar_width=220, max_sidebar_width=280)
-        ui.ADAPTIVE.attach(self, collapse_targets=[(self.split, "collapsed", True)])
+        ui.ADAPTIVE.attach(self, collapse_targets=[
+            (self.split, "collapsed", True),
+            (self.pending_revealer.get_child(), "orientation", Gtk.Orientation.VERTICAL)])
         self.toasts = Adw.ToastOverlay(child=self.split)
         self.set_content(self.toasts)
         self._install_actions()
@@ -282,16 +306,37 @@ class ConfigWindow(Adw.ApplicationWindow):
         self._loading = False
         self.show_section("home")
         self._refresh_dirty()
-        self._refresh_status()
-        self._status_source = GLib.timeout_add_seconds(2, self._refresh_status)
         self.connect("close-request", self._on_close)
-        # Previews pause while the window is in the background or minimised.
+        # Previews pause while the window is in the background; everything does while it is not seen.
         self.connect("notify::is-active", lambda *_: self._focus_changed())
-        self.connect("notify::suspended", lambda *_: self._focus_changed())
+        for signal in ("map", "unmap", "notify::suspended"):
+            self.connect(signal, lambda *_: self._visibility_changed())
+
+    def _visibility_changed(self):
+        """Follow the service, the sensors and the player only while the window can be seen."""
+        seen = self.get_mapped() and not self.is_suspended() and not self._closed
+        if seen != (self._status_source is not None):
+            if seen:
+                self.displays_page.refresh()
+                self._refresh_status()
+                self._status_source = GLib.timeout_add_seconds(2, self._refresh_status)
+            else:
+                GLib.source_remove(self._status_source)
+                self._status_source = None
+            self._follow_section()
+        self._focus_changed()
+
+    def _follow_section(self):
+        """Run what the section on screen needs, and nothing else."""
+        section = self.current_section if self._status_source is not None else None
+        self.collector.active = section not in (None, "performance", "diagnostics", "preferences")
+        if hasattr(self, "kojiro_page") and self.kojiro_page.worker.active != (section == "kojiro"):
+            self.kojiro_page.set_active(section == "kojiro")
+        if hasattr(self, "media_page"):
+            self.media_page.set_active(section == "big_media_player")
 
     def _focused(self):
-        suspended = self.get_suspended() if hasattr(self, "get_suspended") else False
-        return (self.is_active() or os.environ.get("BSM_PREVIEW_ALWAYS")) and not suspended
+        return (self.is_active() or os.environ.get("BSM_PREVIEW_ALWAYS")) and not self.is_suspended()
 
     def _focus_changed(self):
         focused = self._focused()
@@ -378,17 +423,12 @@ class ConfigWindow(Adw.ApplicationWindow):
             nav.add(self._build_section(key, nav))
             self.sections[key] = nav
             self.content_stack.add_named(nav, key)
-        previous, self.current_section = self.current_section, key
+        self.current_section = key
         self.content_stack.set_visible_child_name(key)
         self.content_page.set_title(_(SECTION_TITLES[key]))
         self.sidebar.select_row(self.sidebar_rows[key])
         self.split.set_show_content(True)
-        if previous == "kojiro" and key != "kojiro":
-            self.kojiro_page.set_active(False)
-        if key == "kojiro":
-            self.kojiro_page.set_active(True)
-        if hasattr(self, "media_page"):
-            self.media_page.set_active(key == "big_media_player")
+        self._follow_section()
         if key == "home":
             self.dashboard.update()
         elif key == "preferences" and hasattr(self, "preferences_page"):
@@ -397,13 +437,19 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._refresh_diagnostics()
         elif key == "performance":
             self._refresh_perf()
+        elif key == "rest":
+            self.rest_page.status_changed()
+
+    def rest_hint_answered(self):
+        self.rest_hint = False
+        save_gui_settings(dict(load_gui_settings(), rest_hint_answered=True))
 
     def _build_section(self, key, nav):
         if key == "home":
             self.dashboard = Dashboard(self)
             return self.dashboard.page
         if key == "displays":
-            self.displays_page.nav = nav
+            self.displays_page.set_navigation(nav)
             return self.displays_page.page
         if key == "themes":
             self.theme_gallery = ThemeGallery(self, nav)
@@ -423,6 +469,9 @@ class ConfigWindow(Adw.ApplicationWindow):
         if key == "brother_away":
             self.brother_away_page = BrotherAwayPage(self)
             return self.brother_away_page.page
+        if key == "rest":
+            self.rest_page = RestPage(self)
+            return self.rest_page.page
         if key == "performance":
             return self._page_performance()
         if key == "diagnostics":
@@ -452,22 +501,29 @@ class ConfigWindow(Adw.ApplicationWindow):
             banner.set_revealed(not self._theme_used(theme_id, self.values))
 
     # ---------------------------------------------------------- previews
-    def live_preview(self, theme_id, description, height=300, follow_display=False, max_fps=None):
+    def live_preview(self, theme_id, description, height=300, max_fps=None):
         """A display preview rendered by the real theme engine; it renders only while on screen."""
         frame = ui.DisplayPreview(description, height=height)
-        renderer = PreviewRenderer(frame.picture, max_fps)
+        renderer = PreviewRenderer(frame.picture, self.collector.sampled, max_fps)
         renderer.active = False
-        entry = {"frame": frame, "renderer": renderer, "theme": theme_id, "display": None,
-                 "follow": follow_display}
-        entry["mapped"] = False
-
-        def visible_changed(_frame, visible):
-            entry["mapped"] = visible
-            renderer.set_active(visible and self._focused(), still=visible)
-        frame.connect("visible-changed", visible_changed)
+        entry = {"frame": frame, "renderer": renderer, "theme": theme_id, "display": None, "mapped": False,
+                 "drawn": None}
+        frame.connect("visible-changed", self._preview_visible)
         self._previews.append(entry)
         self._update_preview(entry)
         return frame
+
+    def _preview_visible(self, frame, visible):
+        for entry in self._previews:
+            if entry["frame"] is frame:
+                entry["mapped"] = visible
+                entry["renderer"].set_active(visible and self._focused(), still=visible)
+
+    def release_preview(self, frame):
+        """Stop drawing a preview whose page is gone."""
+        for entry in [entry for entry in self._previews if entry["frame"] is frame]:
+            entry["renderer"].stop()
+            self._previews.remove(entry)
 
     def renderer_of(self, frame):
         return next(entry["renderer"] for entry in self._previews if entry["frame"] is frame)
@@ -478,11 +534,23 @@ class ConfigWindow(Adw.ApplicationWindow):
                 entry["display"] = display_id
                 self._update_preview(entry)
 
+    def display_status(self, display_id):
+        """What the service says of one display, or None."""
+        return next((d for d in (self.status or {}).get("displays") or [] if d.get("id") == display_id), None)
+
+    def shown_values(self, display_id):
+        """Settings a display is shown with: a theme chosen on the display itself counts, unless
+        the window has a change of its own."""
+        values = settings.merged(self.values, display_id)
+        live = ((self.display_status(display_id) or {}).get("settings") or {}).get("theme")
+        if live and values.get("theme") == settings.merged(self.saved, display_id).get("theme"):
+            values["theme"] = live
+        return values
+
     def _display_size(self, display_id):
-        for display in (self.status or {}).get("displays") or []:
-            device = display.get("device") if display.get("id") == display_id else None
-            if device and device.get("width") and device.get("height"):
-                return device["width"], device["height"]
+        device = (self.display_status(display_id) or {}).get("device")
+        if device and device.get("width") and device.get("height"):
+            return device["width"], device["height"]
         return None
 
     def _update_preview(self, entry):
@@ -491,24 +559,27 @@ class ConfigWindow(Adw.ApplicationWindow):
         if face is None and entry["display"]:
             face = smartmonitor_view.face_renderer(self, entry["display"])
             face_size = smartmonitor_view.PREVIEW_SIZE
-        entry["renderer"].face = face
         if face is not None:
-            entry["frame"].set_ratio(*face_size)
-            entry["renderer"].update(settings.merged(self.values, entry["display"]), face_size)
-            return
-        size = self._display_size(entry["display"]) if entry["display"] else None
-        if entry["display"]:
-            values = settings.merged(self.values, entry["display"])
-        elif entry["theme"]:
-            values = dict(self.values, theme=entry["theme"])
+            values, size = self.shown_values(entry["display"]), face_size
         else:
-            values = self.values
-        size = size or self._device_size()
+            size = self._display_size(entry["display"]) if entry["display"] else None
+            if entry["display"]:
+                values = self.shown_values(entry["display"])
+            elif entry["theme"]:
+                values = dict(self.values, theme=entry["theme"])
+            else:
+                values = self.values
+            size = size or self._device_size()
+        drawn = (face is not None, size, values)
+        if drawn == entry["drawn"]:
+            return
+        entry["drawn"] = copy.deepcopy(drawn)
         width, height = size
-        if str(values.get("orientation")).startswith("vertical") and width > height:
+        if face is None and str(values.get("orientation")).startswith("vertical") and width > height:
             width, height = height, width
+        entry["renderer"].face = face
         entry["frame"].set_ratio(width, height)
-        entry["renderer"].update(values, size)
+        entry["renderer"].update(entry["drawn"][2], size)
 
     # ---------------------------------------------------------- building helpers
     def _register(self, key, widget, extra):
@@ -539,9 +610,8 @@ class ConfigWindow(Adw.ApplicationWindow):
         row = Adw.ActionRow(title=title)
         if subtitle:
             row.set_subtitle(subtitle)
-        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        scale = ui.slider(low, high, step)
         scale.set_value(self.values.get(key, low))
-        scale.set_hexpand(True)
         scale.set_size_request(200, -1)
         scale.set_valign(Gtk.Align.CENTER)
         scale.set_draw_value(True)
@@ -593,8 +663,14 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.apply_button = Gtk.Button(label=_("Apply"), tooltip_text=_("Save and send to the displays (Ctrl+S)"))
         self.apply_button.add_css_class("suggested-action")
         self.apply_button.connect("clicked", lambda *_: self._apply())
-        for widget in (icon, self.changes_label, self.apply_spinner, self.revert_button, self.apply_button):
-            bar.append(widget)
+        text = Gtk.Box(spacing=12)
+        text.append(icon)
+        text.append(self.changes_label)
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.END)
+        for button in (self.apply_spinner, self.revert_button, self.apply_button):
+            buttons.append(button)
+        bar.append(text)
+        bar.append(buttons)
         self.pending_revealer = Gtk.Revealer(child=bar, transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
                                              reveal_child=False)
         return self.pending_revealer
@@ -701,8 +777,7 @@ class ConfigWindow(Adw.ApplicationWindow):
                 ("gk_show_inet", _("Other network interfaces")), ("gk_show_mem", _("Memory")),
                 ("gk_show_swap", _("Swap")), ("gk_show_disk", _("Partitions")), ("gk_show_gpu", _("GPU")),
                 ("gk_show_battery", _("Battery")), ("gk_show_sys", _("Fans and power")),
-                ("gk_show_docker", _("Docker containers")), ("gk_show_devices", _("Removable media")),
-                ("gk_show_media", _("Media player"))):
+                ("gk_show_devices", _("Removable media")), ("gk_show_media", _("Media player"))):
             modules.add(self._switch(key, title))
         page.add(modules)
         return page
@@ -722,6 +797,11 @@ class ConfigWindow(Adw.ApplicationWindow):
                                _("Where they were and will be over 24 hours.")))
         globe.add(self._switch("planet_show_moon", _("Moon")))
         page.add(globe)
+        return page
+
+    def _options_segmentcrew(self):
+        page = _Groups()
+        page.add(clock_group(self, _("Clock")))
         return page
 
     def _options_old_computer(self):
@@ -797,7 +877,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         for key in ("auto", "economy", "balanced", "fluid"):
             effect = _(PROFILE_EFFECT[key]).format(
                 fps=runtime.FPS_PROFILES[key], telemetry=runtime.TELEMETRY_INTERVAL[key],
-                period=min(1.0, 0.5 * themes.STATIC_PERIOD_FACTOR[key]))
+                period=themes.static_period({"performance_profile": key}, None))
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             head = Gtk.Box(spacing=8)
             head.append(Gtk.Image(icon_name=PROFILE_ICON[key]))
@@ -842,23 +922,23 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.diag_rows = {}
         for key, title in (("service", _("Service")), ("device", _("Display")),
                            ("last", _("Last confirmed transfer")), ("recoveries", _("Automatic recoveries")),
-                           ("pipeline", _("Pipeline"))):
-            row = Adw.ActionRow(title=title, subtitle="—")
-            row.add_css_class("property")
+                           ("pipeline", _("Pipeline")), ("presence", _("Detection of use"))):
+            row = ui.info_row(title)
             self.diag_rows[key] = row
             state.add(row)
 
         tools = self._group(_("Tools"))
         for title, subtitle, icon, callback in (
                 (_("Recover the display now"), _("Reconnects and redraws without restarting the service."),
-                 "view-refresh-symbolic", lambda *_: self._helper_action(["recover"], _("Recovery requested."))),
+                 "view-refresh-symbolic",
+                 lambda row: self._helper_action(["recover"], _("Recovery requested."), row)),
                 (_("Restart the service"), _("Use if the display stays frozen."), "system-reboot-symbolic",
-                 lambda *_: self._helper_action(["service", "restart"], _("Service restarted."))),
+                 lambda row: self._helper_action(["service", "restart"], _("Service restarted."), row)),
                 (_("Export diagnostics"), _("Saves a report to share when asking for help."),
-                 "document-save-symbolic", lambda *_: self._export()),
+                 "document-save-symbolic", self._export),
                 (_("Report a problem"), _("Copies the diagnostic report and opens the issue form. "
                                           "Review it before posting."),
-                 "dialog-question-symbolic", lambda *_: self._report_problem())):
+                 "dialog-question-symbolic", self._report_problem)):
             row = Adw.ActionRow(title=title, subtitle=subtitle, activatable=True)
             row.add_prefix(Gtk.Image.new_from_icon_name(icon))
             row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
@@ -879,7 +959,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         diagnose.connect("clicked", lambda *_: self._run_diagnostics())
         content = ui.page_layout(self.diag_card, self.results_group, state, tools, self.incidents_group,
                                  maximum=900)
-        return ui.navigation_page(_("Diagnostics"), content, tag="diagnostics", header_end=[diagnose])
+        return ui.navigation_page(_("Diagnostics"), content, tag="diagnostics", main_action=diagnose)
 
     def diagnose(self):
         self.show_section("diagnostics")
@@ -927,9 +1007,11 @@ class ConfigWindow(Adw.ApplicationWindow):
                 widget.set_selected(index)
 
     def _refresh_dirty(self):
-        dirty = {k for k in self.values if self.values[k] != self.saved.get(k)}
+        dirty = settings.changes(self.saved, self.values)
+        if not dirty:
+            self._replace_all = False
         applying = self.apply_spinner.get_visible()
-        self.apply_button.set_sensitive(bool(dirty) and not applying)
+        self.apply_button.set_sensitive(bool(dirty) and not applying and not self._unreadable)
         self.revert_button.set_sensitive(bool(dirty) and not applying)
         self.changes_label.set_label(_("Unsaved changes ({count})").format(count=len(dirty)) if dirty else
                                      (_("Applying…") if applying else ""))
@@ -940,6 +1022,8 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._update_banner(theme_id)
         if hasattr(self, "theme_gallery"):
             self.theme_gallery.values_changed()
+        if hasattr(self, "rest_page"):
+            self.rest_page.values_changed()
         if hasattr(self, "dashboard") and self.current_section == "home":
             self.dashboard.update()
 
@@ -949,14 +1033,65 @@ class ConfigWindow(Adw.ApplicationWindow):
             return device["width"], device["height"]
         return PREVIEW_SIZES.get(self.values.get("size"), (480, 320))
 
-    def _reload_widgets(self):
+    def _read_saved(self):
+        stamp = settings.file_stamp(settings.config_path())
+        saved, _problems, error = settings.read_file_checked(settings.config_path())
+        self._unreadable = error if isinstance(error, OSError) else None
+        self._damaged = error is not None and self._unreadable is None
+        self._saved_stamp = settings.READ_AGAIN if self._unreadable else stamp
+        if self.saved is None or self._unreadable is None:
+            self.saved = saved
+        self._good_copy = settings.read_backup() if self._damaged else None
+        if isinstance(self._unreadable, PermissionError):
+            self.damage_banner.set_title(_("This account may not read the settings file, so changes cannot be "
+                                           "saved. Repair Permissions allows it again."))
+            self.damage_banner.set_button_label(_("Repair Permissions"))
+        elif self._unreadable:
+            self.damage_banner.set_title(_("The settings file could not be read, so changes cannot be saved: "
+                                           "{error}. The window keeps trying. If this message stays, check the "
+                                           "disk.").format(error=self._unreadable.strerror))
+            self.damage_banner.set_button_label(None)
+        elif self._damaged:
+            self.damage_banner.set_title(_("The settings file is damaged and could not be read, so the "
+                                           "options show the default values. The damaged file is kept."))
+            self.damage_banner.set_button_label(_("Restore the Last Good Copy") if self._good_copy
+                                                else _("Use the Default Values"))
+        self.damage_banner.set_revealed(error is not None)
+
+    def _reread(self, before):
+        """Take the file as it is now and keep what was edited here since ``before``."""
+        shown, pending = self.values, settings.changes(before, self.values)
+        self._read_saved()
+        if not self._replace_all:
+            self.values = settings.patched(self.saved, pending)
+        changed = settings.changes(shown, self.values)
+        if changed:
+            self._reload_widgets(kojiro="kojiro" in changed or any(
+                "kojiro" in entry for entry in changed.get("displays", {}).values()))
+        else:
+            self._refresh_dirty()
+
+    def _repair(self):
+        """Replace the damaged file with the last good copy (else the defaults), or
+        make an unreadable one readable."""
+        if self._unreadable:
+            self._helper_action(["migrate"], _("Permissions repaired."), self.damage_banner)
+            return
+        pending = settings.changes(self.saved, self.values)
+        self.saved = self._good_copy or settings.defaults()
+        self.values = settings.patched(self.saved, pending)
+        self._reload_widgets()
+        self._apply()
+
+    def _reload_widgets(self, kojiro=True):
         self._loading = True
         for key, entries in self._widgets.items():
             for widget, extra in entries:
                 self._set_widget(widget, extra, self.values.get(key))
         self._loading = False
+        self.displays_page.sync_pages()
         self.displays_page.refresh(force=True)
-        if hasattr(self, "kojiro_page"):
+        if kojiro and hasattr(self, "kojiro_page"):
             self.kojiro_page.reload()
         if hasattr(self, "media_page"):
             self.media_page.sync_skin()
@@ -964,6 +1099,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self._refresh_dirty()
 
     def _revert(self):
+        self._replace_all = False
         self.values = copy.deepcopy(self.saved)
         self._reload_widgets()
         self.toast(_("Changes discarded."))
@@ -982,40 +1118,46 @@ class ConfigWindow(Adw.ApplicationWindow):
 
     def _restore(self):
         self.values = settings.defaults()
+        self._replace_all = True
         self._reload_widgets()
         self.toast(_("Defaults loaded. Press Apply to use them."))
 
     def _apply(self):
-        values = copy.deepcopy(self.values)
+        if self._unreadable:
+            self._error(_("Could not apply the settings"), self.damage_banner.get_title())
+            return False
+        before, values, damaged = self.saved, copy.deepcopy(self.values), self._damaged
+        restored, self._replace_all = self._replace_all, False
         self.apply_spinner.set_visible(True)
         self._refresh_dirty()
 
         def worker():
-            ok, message = save_settings(values)
-            GLib.idle_add(self._applied, ok, message, values)
+            ok, message = save_settings(values) if restored else save_changes(before, values, damaged)
+            GLib.idle_add(self._applied, ok, message, values, restored)
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _applied(self, ok, message, values):
+    def _applied(self, ok, message, values, restored):
         self.apply_spinner.set_visible(False)
+        closing, self._close_after_apply = self._close_after_apply, False
         if ok:
             theme_changed = values.get("theme") != self.saved.get("theme")
-            self.saved = values
-            self._refresh_dirty()
-            self._update_sound_agent(values)
-            self._update_media_agent(values)
-            toast = Adw.Toast(title=_("Settings applied. The display updates in a moment."), timeout=4)
-            if theme_changed and values.get("theme") in ("kojiro", "big_media_player", "brother_away"):
-                target = values["theme"]
-                toast.set_button_label(_("Customise"))
-                toast.connect("button-clicked", lambda *_: self.show_section(target))
-            self.toasts.add_toast(toast)
-            if message:
-                self.toast(_("Some values were corrected: {details}").format(details=message))
+            self._reread(values)
+            self._update_sound_agent(self.saved)
+            self._update_media_agent(self.saved)
+            editor = values.get("theme") if theme_changed else None
+            self.toast(_("Settings applied. The display updates in a moment."),
+                       (_("Customise"), lambda: self.show_section(editor))
+                       if editor in ("kojiro", "big_media_player", "brother_away") else None)
             if values.get("ui_sound_feedback"):
                 play_success_sound()
+            if message:
+                self._error(_("Some values were corrected"), message)
+            elif closing:
+                self.close()
         else:
+            self._replace_all = self._replace_all or restored
             self._refresh_dirty()
             self._error(_("Could not apply the settings"), message)
         return False
@@ -1029,26 +1171,37 @@ class ConfigWindow(Adw.ApplicationWindow):
                 subprocess.Popen([sys.executable, main_py, "--sound-agent"], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as error:
-            self.toast(_("Could not configure the sound agent: {error}").format(error=error))
+            self._error(_("The sound agent did not start"), str(error))
 
     def _update_media_agent(self, values):
-        """The session agent feeds the display; start it when a display uses the theme
-        (it is also autostarted at login and exits by itself when unused)."""
+        """The session agent tells what is playing and whether the computer is used; start it
+        when a display needs that (it is also autostarted at login, and one is enough)."""
         from bsmd.media import agent as media_agent
-        if media_agent.theme_in_use(values):
+        if media_agent.needed(values):
             main_py = os.path.join(BASE_DIR, "main.py")
             try:
                 subprocess.Popen([sys.executable, main_py, "--media-agent"], start_new_session=True,
                                  stdout=subprocess.DEVNULL)
             except OSError as error:
-                self.toast(_("Could not start the media agent: {error}").format(error=error))
+                self._error(_("The media agent did not start"), str(error))
 
-    def _helper_action(self, args, success):
-        def worker():
-            ok, message = run_helper(args)
-            GLib.idle_add(lambda: (self.toast(success) if ok else self._error(_("Operation failed"), message))
-                          and False)
-        threading.Thread(target=worker, daemon=True).start()
+    def run_busy(self, work, done, widget=None):
+        """Run ``work`` off the main loop and give what it returns to ``done``; ``widget``, the
+        control that asked, cannot ask again before that."""
+        if widget is not None:
+            ui.set_busy(widget, True)
+
+        def finished(result):
+            if widget is not None:
+                ui.set_busy(widget, False)
+            done(*result)
+            return GLib.SOURCE_REMOVE
+        threading.Thread(target=lambda: GLib.idle_add(finished, work()), daemon=True).start()
+
+    def _helper_action(self, args, success, widget=None):
+        self.run_busy(lambda: run_helper(args),
+                      lambda ok, message: self.toast(success) if ok else self._error(_("Operation failed"), message),
+                      widget)
 
     def _startup_state(self, state, _error):
         self._loading, loading = True, self._loading
@@ -1059,26 +1212,26 @@ class ConfigWindow(Adw.ApplicationWindow):
         if self._loading:
             return
         verb = "enable" if row.get_active() else "disable"
-        row.set_sensitive(False)
 
-        def worker():
-            ok, message = run_helper(["service", verb])
+        def done(ok, message):
+            if ok:
+                self.toast(_("The service will start with the computer.") if verb == "enable"
+                           else _("The service will no longer start with the computer."))
+            else:
+                self._loading = True
+                row.set_active(not row.get_active())
+                self._loading = False
+                self._error(_("Could not change the startup setting"), message)
+        self.run_busy(lambda: run_helper(["service", verb]), done, row)
 
-            def done():
-                row.set_sensitive(True)
-                if ok:
-                    self.toast(_("The service will start with the computer.") if verb == "enable"
-                               else _("The service will no longer start with the computer."))
-                else:
-                    self._loading = True
-                    row.set_active(not row.get_active())
-                    self._loading = False
-                    self._error(_("Could not change the startup setting"), message)
-            GLib.idle_add(done)
-        threading.Thread(target=worker, daemon=True).start()
-
-    def toast(self, text):
-        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+    def toast(self, text, action=None):
+        """A confirmation; ``action``: (label, callback) of its button. A failure goes to ``_error``."""
+        toast = Adw.Toast(use_markup=False, title=text, timeout=4)
+        if action is not None:
+            label, callback = action
+            toast.set_button_label(label)
+            toast.connect("button-clicked", lambda _t: callback())
+        self.toasts.add_toast(toast)
 
     def _error(self, heading, body):
         dialog = Adw.AlertDialog(heading=heading, body=body or _("Unknown error"))
@@ -1086,19 +1239,25 @@ class ConfigWindow(Adw.ApplicationWindow):
         dialog.present(self)
 
     # ---------------------------------------------------------- status
-    def _status_fresh(self):
+    @staticmethod
+    def _read_status():
         path = runtime.find_status_file()
         try:
-            return self.status is not None and path is not None and time.time() - os.path.getmtime(path) < 15
+            if path is None or time.time() - os.path.getmtime(path) >= control.STATUS_STALE_AFTER:
+                return None
         except OSError:
-            return False
+            return None
+        return runtime.read_status(path)
 
     def _refresh_status(self):
-        if self._closed:
-            return False
-        self.status = runtime.read_status()
-        self.service_fresh = self._status_fresh()
-        self.displays_page.refresh()
+        if settings.file_stamp(settings.config_path()) != self._saved_stamp and not self.apply_spinner.get_visible():
+            self._reread(self.saved)
+        self.status = self._read_status()
+        self.displays_page.follow_status()
+        if hasattr(self, "kojiro_page"):
+            self.kojiro_page.status_changed()
+        for entry in self._previews:
+            self._update_preview(entry)
         self._update_sidebar_status()
         tray_settings.status_changed(self, load_gui_settings, save_gui_settings)
         if self.current_section == "home" and hasattr(self, "dashboard"):
@@ -1107,10 +1266,12 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._refresh_diagnostics()
         if hasattr(self, "perf_rows") and self.current_section == "performance":
             self._refresh_perf()
-        return True
+        if hasattr(self, "rest_page") and self.current_section == "rest":
+            self.rest_page.status_changed()
+        return GLib.SOURCE_CONTINUE
 
     def _update_sidebar_status(self):
-        status = self.status if self.service_fresh else None
+        status = self.status
         for kind in ("success", "warning", "error"):
             self.status_dot.remove_css_class(kind)
         displays = (status or {}).get("displays") or []
@@ -1134,7 +1295,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         problems.set_label("!")
 
     def _refresh_perf(self):
-        status = self.status if self.service_fresh else None
+        status = self.status
         if status is None:
             for row in self.perf_rows.values():
                 row.set_subtitle(_("The service is not running."))
@@ -1151,22 +1312,23 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.perf_rows["drop"].set_subtitle(str(stats.get("frames_dropped", 0)))
 
     def _refresh_diagnostics(self):
-        status = self.status if self.service_fresh else None
+        status = self.status
         if status is None:
             self.diag_card.show("error", "dialog-error-symbolic", _("The monitor service is not running"),
                                 _("Run the diagnosis to find out why, or start the service."),
-                                [(_("Start Service"), lambda: self._helper_action(["service", "start"],
-                                                                                 _("Service started.")))])
+                                [(_("Start Service"), lambda: self._helper_action(
+                                    ["service", "start"], _("Service started."), self.diag_card.pressed))])
             for row in self.diag_rows.values():
                 row.set_subtitle("—")
             self.worker.submit("is-active", lambda: diagnostics.systemctl_query("is-active"),
-                               lambda state, _e: self.diag_rows["service"].set_subtitle(state or "—"))
+                               lambda state, _e: self.diag_rows["service"].set_subtitle(
+                                   diagnostics.unit_state(state) or "—"))
             self._show_incidents([])
             return
         state = status.get("state")
         description = diagnostics.describe_state(status)
         if state == "healthy" and not status.get("stalled"):
-            self.diag_card.show("accent", "emblem-ok-symbolic", _("Everything is working"), description, [])
+            self.diag_card.show("accent", "object-select-symbolic", _("Everything is working"), description, [])
         else:
             self.diag_card.show("warning", "dialog-warning-symbolic", _("Attention needed"), description,
                                 [(_("Diagnose"), self._run_diagnostics)])
@@ -1182,6 +1344,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.diag_rows["recoveries"].set_subtitle(str(status.get("recoveries", 0)))
         self.diag_rows["pipeline"].set_subtitle(_("A thread stopped making progress.") if status.get("stalled")
                                                 else _("Telemetry, rendering and transfer are progressing."))
+        self.diag_rows["presence"].set_subtitle(diagnostics.describe_presence(status))
         self._show_incidents(status.get("incidents", []))
 
     def _show_incidents(self, incidents):
@@ -1193,11 +1356,10 @@ class ConfigWindow(Adw.ApplicationWindow):
             self.incidents_group.remove(row)
         self._incident_rows = []
         for incident in list(reversed(incidents))[:12]:
-            icon = {"info": "emblem-ok-symbolic", "warning": "dialog-warning-symbolic"}.get(
+            icon = {"info": "object-select-symbolic", "warning": "dialog-warning-symbolic"}.get(
                 incident.get("severity"), "dialog-error-symbolic")
-            row = Adw.ActionRow(title=GLib.markup_escape_text(incident.get("message", "")),
-                                subtitle=incident.get("time", "")[:19].replace("T", " "))
-            row.set_title_lines(2)
+            row = ui.plain_row(incident.get("message", ""), incident.get("time", "")[:19].replace("T", " "),
+                               title_lines=2)
             image = Gtk.Image.new_from_icon_name(icon)
             set_accessible_label(image, incident.get("severity", ""))
             row.add_prefix(image)
@@ -1224,22 +1386,24 @@ class ConfigWindow(Adw.ApplicationWindow):
             self.results_group.remove(row)
         self._result_rows = []
         for check in report["checks"]:
-            icon = "emblem-ok-symbolic" if check["ok"] else (
+            icon = "object-select-symbolic" if check["ok"] else (
                 "dialog-error-symbolic" if check["severity"] == "error" else "dialog-warning-symbolic")
-            row = Adw.ActionRow(title=GLib.markup_escape_text(check["title"]),
-                                subtitle=GLib.markup_escape_text(check["detail"]))
-            row.set_subtitle_lines(3)
+            row = ui.plain_row(check["title"], check["detail"], subtitle_lines=3)
             image = Gtk.Image.new_from_icon_name(icon)
             set_accessible_label(image, _("OK") if check["ok"] else _("Problem"))
             row.add_prefix(image)
             fix = check.get("fix")
             if fix:
                 labels = {"restart": _("Restart service"), "recover": _("Recover"), "enable": _("Enable"),
-                          "migrate": _("Import")}
+                          "reconnect": _("Reconnect"), "migrate": _("Import")}
                 args = {"restart": ["service", "restart"], "recover": ["recover"], "enable": ["service", "enable"],
-                        "migrate": ["migrate"]}[fix]
+                        "migrate": ["migrate"]}.get(fix)
                 button = Gtk.Button(label=labels[fix], valign=Gtk.Align.CENTER)
-                button.connect("clicked", lambda _b, a=args: self._helper_action(a, _("Done.")))
+                if fix == "reconnect":
+                    button.connect("clicked", lambda b, d=check["display"]: self.displays_page.command(
+                        {"action": "reconnect", "display": d}, b))
+                else:
+                    button.connect("clicked", lambda b, a=args: self._helper_action(a, _("Done."), b))
                 row.add_suffix(button)
             self.results_group.add(row)
             self._result_rows.append(row)
@@ -1264,44 +1428,80 @@ class ConfigWindow(Adw.ApplicationWindow):
             parts.append(str(error))
         return "\n".join(parts)
 
-    def _report_problem(self):
+    def _report_problem(self, row):
         """Copy a report (shorter journal: it is pasted into a web form) and open the issue chooser."""
-        def worker():
-            text = self._report_text(journal_lines=80)
-            GLib.idle_add(finish, f"```text\n{text}\n```")
-
-        def finish(text):
-            self.get_clipboard().set(text)
+        def done(text):
+            self.get_clipboard().set(f"```text\n{text}\n```")
             Gtk.UriLauncher.new(ISSUES_NEW_URL).launch(self, None, None, None)
             self.toast(_("Report copied. Paste it into the form."))
-            return False
-        threading.Thread(target=worker, daemon=True).start()
+        self.run_busy(lambda: (self._report_text(journal_lines=80),), done, row)
 
-    def _export(self):
+    def _export(self, row):
         dialog = Gtk.FileDialog(title=_("Export diagnostics"),
                                 initial_name=f"big-screen-monitor-{time.strftime('%Y%m%d-%H%M%S')}.txt")
-        dialog.save(self, None, self._export_finish)
+        dialog.save(self, None, self._export_finish, row)
 
-    def _export_finish(self, dialog, result):
+    def _export_finish(self, dialog, result, row):
         try:
             target = dialog.save_finish(result)
-        except GLib.Error:
+        except GLib.Error as error:
+            if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                self._error(_("Could not save the report"), error.message)
             return
-        path = target.get_path()
 
-        def worker():
-            text = self._report_text()
+        def work():
+            """The folder may be on a phone or in the network: only GIO can write there."""
             try:
-                with open(path, "w", encoding="utf-8") as handle:
-                    handle.write(text)
-                GLib.idle_add(self.toast, _("Report saved to {path}").format(path=path))
-            except OSError as error:
-                GLib.idle_add(self._error, _("Could not save the report"), str(error))
-        threading.Thread(target=worker, daemon=True).start()
+                target.replace_contents(self._report_text().encode(), None, False, Gio.FileCreateFlags.NONE, None)
+            except GLib.Error as error:
+                return False, error.message
+            return True, target.get_parse_name()
+
+        def done(saved, text):
+            if saved:
+                self.toast(_("Report saved to {path}").format(path=text))
+            else:
+                self._error(_("Could not save the report"), text)
+        self.run_busy(work, done, row)
+
+    def _ask_to_close(self):
+        """Keep the window open for what would be lost: True while the person or Apply decides."""
+        if self.apply_spinner.get_visible():
+            self._close_after_apply = True
+            return True
+        changes = len(settings.changes(self.saved, self.values))
+        if not changes:
+            return False
+        dialog = Adw.AlertDialog(
+            heading=_("Apply the changes before closing?"),
+            body=ngettext("{count} change was not applied and will be lost if you discard it.",
+                          "{count} changes were not applied and will be lost if you discard them.",
+                          changes).format(count=changes))
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("discard", _("Discard"))
+        dialog.add_response("apply", _("Apply"))
+        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_response_enabled("apply", not self._unreadable)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", self._close_answered)
+        dialog.present(self)
+        return True
+
+    def _close_answered(self, _dialog, answer):
+        if answer == "discard":
+            self._replace_all = False
+            self.values = copy.deepcopy(self.saved)
+            self.close()
+        elif answer == "apply":
+            self._close_after_apply = self._apply()
 
     def _on_close(self, *_args):
+        if self._ask_to_close():
+            return True
         self._closed = True
-        GLib.source_remove(self._status_source)
+        self._visibility_changed()
         for entry in self._previews:
             entry["renderer"].stop()
         self.thumbnailer.stop()
@@ -1309,6 +1509,7 @@ class ConfigWindow(Adw.ApplicationWindow):
             self.kojiro_page.close()
         if hasattr(self, "media_page"):
             self.media_page.close()
+        self.displays_page.close()
         self.collector.stop()
         return False
 
@@ -1327,23 +1528,49 @@ LEGACY_PAGES = {"display": "displays", "theme_kojiro": "kojiro", "theme_big_medi
 
 
 class ConfigApp(Adw.Application):
-    def __init__(self, screenshot=None, page=None, add_android=False):
-        super().__init__(application_id=APPLICATION_ID,
-                         flags=Gio.ApplicationFlags.NON_UNIQUE if screenshot else Gio.ApplicationFlags.DEFAULT_FLAGS)
+    def __init__(self):
+        super().__init__(application_id=APPLICATION_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         # Window identity (docs/windowmaker/icon-windowmaker.md): Wayland app_id = APPLICATION_ID
         # = name of the .desktop file; X11 WM_CLASS = prgname = StartupWMClass; and the icon by
         # name for every window (GTK publishes it as _NET_WM_ICON on X11, which Window Maker uses).
         GLib.set_prgname(APP_ID)
         GLib.set_application_name(_("Big Screen Monitor Display"))
         Gtk.Window.set_default_icon_name(APP_ID)
-        self.screenshot = screenshot
-        self.page = page
-        self.add_android = add_android
+        for name, kind, text, value in (
+                ("page", GLib.OptionArg.STRING, _("Open this section: {sections}").format(
+                    sections=", ".join(SECTION_TITLES)), _("SECTION")),
+                ("add-android", GLib.OptionArg.NONE, _("Show the code that adds a phone or tablet"), None),
+                ("screenshot", GLib.OptionArg.STRING, _("Save a picture of the window and quit"), _("FILE.png"))):
+            self.add_main_option(name, 0, GLib.OptionFlags.NONE, kind, text, value)
+
+    def do_handle_local_options(self, options):
+        """Runs in the process that was started, also when the window is already open in another."""
+        page = options.lookup_value("page", GLib.VariantType("s"))
+        if page is not None and LEGACY_PAGES.get(page.get_string(), page.get_string()) not in SECTION_TITLES:
+            print(_("There is no section \"{name}\". Sections: {sections}").format(
+                name=page.get_string(), sections=", ".join(SECTION_TITLES)), file=sys.stderr)
+            return 1
+        if options.contains("screenshot"):
+            self.set_flags(self.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
+        return -1
+
+    def do_command_line(self, command_line):
+        options = command_line.get_options_dict().end().unpack()
+        self.activate()
+        window = self.window
+        if "page" in options:
+            window.show_section(LEGACY_PAGES.get(options["page"], options["page"]))
+        if "add-android" in options:
+            window.show_section("displays")
+            window.displays_page.android.open_pairing()
+        if "screenshot" in options:
+            GLib.timeout_add(2500, self._save_screenshot, window, options["screenshot"])
+        return 0
 
     def do_activate(self):
         window = self.props.active_window
         if not window:
-            window = ConfigWindow(application=self)
+            self.window = window = ConfigWindow(application=self)
             for name, callback in (("about", self._about), ("quit", lambda *_: window.close())):
                 action = Gio.SimpleAction.new(name, None)
                 action.connect("activate", callback)
@@ -1353,21 +1580,12 @@ class ConfigApp(Adw.Application):
             self.set_accels_for_action("win.search", ["<Control>f"])
             self.set_accels_for_action("win.back", ["<Alt>Left"])
             for index, (key, *_rest) in enumerate(SECTIONS, start=1):
-                self.set_accels_for_action(f"win.section::{key}", [f"<Control>{index}"])
-            if self.page:
-                window.show_section(LEGACY_PAGES.get(self.page, self.page))
+                self.set_accels_for_action(f"win.section::{key}", [f"<Control>{index % 10}"])
         window.present()
-        if self.add_android:
-            # --add-android: opens on My Displays with the pairing QR code shown.
-            self.add_android = False
-            window.show_section("displays")
-            GLib.idle_add(lambda: window.displays_page.android.open_pairing() and False)
         # Tray apps switched on in Preferences run whenever the window opens (and are offered once).
         GLib.timeout_add(1500, tray_settings.ensure_running, window, load_gui_settings, save_gui_settings)
-        if self.screenshot:
-            GLib.timeout_add(2500, self._save_screenshot, window)
 
-    def _save_screenshot(self, window):
+    def _save_screenshot(self, window, path):
         """Development helper (--screenshot): render the window to a PNG."""
         paintable = Gtk.WidgetPaintable.new(window)
         width, height = window.get_width(), window.get_height()
@@ -1376,14 +1594,14 @@ class ConfigApp(Adw.Application):
         node = snapshot.to_node()
         if node is not None:
             texture = window.get_native().get_renderer().render_texture(node, None)
-            texture.save_to_png(self.screenshot)
+            texture.save_to_png(path)
         self.quit()
         return False
 
     def _about(self, *_args):
         about = Adw.AboutDialog(
             application_name=_("Big Screen Monitor Display"), application_icon=APP_ID, version=__version__,
-            developers=["Rafael Ruscher", "BigLinux Team"], copyright="© 2026 BigLinux Team",
+            developers=["Rafael Ruscher <rruscher@gmail.com>", "BigLinux Team"], copyright="© 2026 BigLinux Team",
             license_type=Gtk.License.GPL_3_0, website=PROJECT_URL,
             issue_url=ISSUES_NEW_URL,
             comments=_("Free hardware monitor for small USB displays, with themes, the Brother Away island, "
@@ -1391,25 +1609,13 @@ class ConfigApp(Adw.Application):
         about.add_acknowledgement_section(_("Testing"), [
             "Cristian Philipe <cristianphilipe1234@hotmail.com>",
             "Reinaldo Nunes Rodrigues Junior <reinaldodeuseamor8@gmail.com>",
+            "Leandro Silva <leandroruizbrabo@ig.com>",
         ])
         about.present(self.props.active_window)
 
 
 def main(argv):
-    screenshot = page = None
-    args = list(argv[1:])
-    if "--screenshot" in args:
-        index = args.index("--screenshot")
-        screenshot = args[index + 1]
-        del args[index:index + 2]
-    if "--page" in args:
-        index = args.index("--page")
-        page = args[index + 1]
-        del args[index:index + 2]
-    add_android = "--add-android" in args
-    if add_android:
-        args.remove("--add-android")
-    return ConfigApp(screenshot, page, add_android).run([argv[0], *args])
+    return ConfigApp().run(argv)
 
 
 if __name__ == "__main__":

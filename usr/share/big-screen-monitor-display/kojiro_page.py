@@ -22,9 +22,10 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 from bsmd import settings, telemetry  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 from bsmd.kojiro import data as kdata  # noqa: E402
-from bsmd.kojiro import model, presets, store, wallpaper  # noqa: E402
+from bsmd.kojiro import model, presets, store, wallpaper, widgets  # noqa: E402
 from bsmd.kojiro.engine import KojiroTheme  # noqa: E402
 from bsmd.themes import REGISTRY  # noqa: E402
+from gui import components as ui  # noqa: E402
 from kojiro_editor import DesignCanvas, EditorState, PreviewWorker  # noqa: E402
 
 PREVIEW_SIZES = (("800x480", (800, 480)), ("480x320", (480, 320)), ("1024x600", (1024, 600)),
@@ -47,6 +48,7 @@ ANCHOR_LABELS = (("auto", N_("Automatic")), ("tl", N_("Top left")), ("tc", N_("T
                  ("br", N_("Bottom right")))
 TEXT_STYLES = (("normal", N_("Normal")), ("mono", N_("Monospaced")), ("digital", N_("Digital")),
                ("pixel", N_("Pixel")))
+STATUS_LINE = 24            # pixels of the line below the canvas
 PALETTES = (
     (N_("Cyberpunk"), ("#42E8FF", "#F044DB", "#FF475C", "#83EF4C", "#FFD94A")),
     (N_("Matrix"), ("#33FF77", "#1EDB5A", "#7CFFA8")),
@@ -96,11 +98,69 @@ def _store_writable():
     return bool(os.environ.get("BSM_CONFIG")) or (os.path.isdir(directory) and os.access(directory, os.W_OK))
 
 
+def import_image(run_helper, read):
+    """Keep the PNG that ``read`` returns with the wallpapers: (image id, error)."""
+    try:
+        png = read()
+        if _store_writable():
+            return store.save_wallpaper(png), None
+        ok, message = run_helper(["import-wallpaper"], png)
+    except (store.StoreError, OSError) as error:
+        return None, str(error)
+    return (message, None) if ok else (None, message)
+
+
+def chosen_path(window, finish, result):
+    """Path of the file picked in a dialog; None when there is none, which is said unless it was closed."""
+    try:
+        path = finish(result).get_path()
+    except GLib.Error:
+        return None
+    if path is None:
+        window._error(_("This file is not on this computer"), _("Copy it to a folder of this computer and try again."))
+    return path
+
+
+class LayerRow(Adw.ActionRow):
+    """One widget in the Layers list."""
+
+    def __init__(self, state, widget):
+        super().__init__(title=_(model.type_label(widget["type"])), subtitle=widget["id"] + (
+            f" · {_('group')} {widget['group']}" if widget.get("group") else ""), activatable=True)
+        self.mark = Gtk.Image.new_from_icon_name("object-select-symbolic")
+        self.add_prefix(self.mark)
+        wid = widget["id"]
+        self.eye = self._toggle(_("Visible"), lambda on: state.set_prop(wid, "visible", on))
+        self.lock = self._toggle(_("Lock position"), lambda on: state.set_prop(wid, "locked", on))
+        self.connect("activated", lambda _r: state.select(wid))
+
+    def _toggle(self, label, changed):
+        button = Gtk.ToggleButton(valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text=label)
+        button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        button.connect("toggled", lambda b: changed(b.get_active()))
+        self.add_suffix(button)
+        return button
+
+    def show_state(self, widget, selected):
+        self.mark.set_visible(selected)
+        (self.add_css_class if selected else self.remove_css_class)("accent")
+        visible, locked = widget.get("visible", True), widget.get("locked", False)
+        self.eye.set_active(visible)
+        self.eye.set_icon_name("view-reveal-symbolic" if visible else "view-conceal-symbolic")
+        self.lock.set_active(locked)
+        self.lock.set_icon_name("changes-prevent-symbolic" if locked else "changes-allow-symbolic")
+
+
 class KojiroPage:
     def __init__(self, window, run_helper):
         self.window = window
         self.run_helper = run_helper
-        self.target_id = None
+        self.target_id = None                   # a display with a layout of its own; None: all the others
+        self.element = None                     # the widget shown in the Element tab
+        self._element_built = ()
+        self._layer_rows, self._layer_order = {}, None
+        self._targets = self._sizes = None
+        self._filling = False
         self._syncing = False
         self._live_source = None
         self.state = EditorState(self._config_from_values(), self._on_state_change)
@@ -127,15 +187,23 @@ class KojiroPage:
         paned.set_end_child(self._inspector())
         paned.set_resize_end_child(False)
         paned.set_shrink_end_child(False)
-        paned.set_position(640)
         self.widget.append(paned)
         self.paned = paned
-        from gui import components as ui
+        paned.connect("notify::orientation", lambda *_: GLib.idle_add(self._divide))
         ui.ADAPTIVE.add(paned)
+        self._divide()
         shortcuts = Gtk.ShortcutController(scope=Gtk.ShortcutScope.GLOBAL)
         shortcuts.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("<Control>s"),
                                                 Gtk.CallbackAction.new(self._save_shortcut)))
         self.widget.add_controller(shortcuts)
+        history = Gtk.ShortcutController()          # wherever the focus is; a text entry undoes its own typing first
+        for keys, step in (("<Control>z", self._undo), ("<Control><Shift>z|<Control>y", self._redo)):
+            history.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string(keys),
+                                                  Gtk.CallbackAction.new(lambda *_, s=step: s())))
+        self.widget.add_controller(history)
+        self._refresh_background()
+        self._refresh_appearance()
+        self._refresh_general()
         self.refresh_all()
         threading.Thread(target=self._build_thumbnails, daemon=True).start()
 
@@ -151,47 +219,88 @@ class KojiroPage:
     def _write_values(self):
         config = copy.deepcopy(self.state.config)
         if self.target_id:
-            displays = copy.deepcopy(self.window.values.get("displays") or {})
-            displays.setdefault(self.target_id, {})["kojiro"] = config
-            self.window.values["displays"] = displays
+            self._set_own_layout(self.target_id, config)
         else:
             self.window.values["kojiro"] = config
+            self.window._refresh_dirty()
+
+    def _set_own_layout(self, display_id, config):
+        """Give a display its own layout; None gives it back the common one."""
+        displays = copy.deepcopy(self.window.values.get("displays") or {})
+        entry = displays.setdefault(display_id, {})
+        entry.pop("kojiro", None)
+        if config is not None:
+            entry["kojiro"] = config
+        elif not entry:
+            del displays[display_id]
+        self.window.values["displays"] = displays
         self.window._refresh_dirty()
 
     def reload(self):
         """Window values were replaced (discard, restore, applied)."""
+        self._fill_targets()
         self.state.config = copy.deepcopy(self._config_from_values())
         self.state.selection = []
         self.state.undo_stack.clear()
         self.state.redo_stack.clear()
         self.refresh_all()
 
+    def _panels(self):
+        """[(id, name, (width, height))] of the connected displays that show pictures."""
+        names = self.window.values.get("displays") or {}
+        panels = []
+        for display in (self.window.status or {}).get("displays") or []:
+            device = display.get("device") or {}
+            if device.get("width") and device.get("height"):        # coolers report no pixel size
+                name = (names.get(display["id"]) or {}).get("name") or display.get("name") or device["model"]
+                panels.append((display["id"], name, (device["width"], device["height"])))
+        return panels
+
     def _initial_size(self):
-        status = self.window.status or {}
-        for display in status.get("displays") or []:
-            device = display.get("device")
-            if device:
-                return (device["width"], device["height"])
-        return tuple(self.state.config["ref"])
+        panels = self._panels()
+        return panels[0][2] if panels else tuple(self.state.config["ref"])
+
+    def status_changed(self):
+        """A display was plugged in, removed or renamed."""
+        self._fill_targets()
+        self._fill_sizes()
 
     # ---------------------------------------------------------- change flow
     def _on_state_change(self, kind):
-        if self._syncing:
-            return
-        self._write_values()
-        self.request_render()
+        if kind == "edit":
+            self._write_values()
+            self.request_render()
+            self._schedule_live()
         self.canvas.queue_draw()
-        if kind in ("all", "selection"):
-            self._rebuild_element()
-            self._refresh_layers()
-        elif kind == "layout":
-            self._sync_geometry()
-        elif kind == "style":
-            self._refresh_layers()
-        self._update_status()
-        self._schedule_live()
+        self._show_state()
+        if kind == "selection":
+            self._commit()
 
     def _commit(self):
+        """Says what the canvas shows only as a drawing."""
+        if self.state.primary():
+            self.canvas.announce(self._selection_text(), Gtk.AccessibleAnnouncementPriority.MEDIUM)
+
+    def _show_state(self):
+        """Bring every tab to the layout, whatever changed it: the canvas, a tab or undo."""
+        widget = self.state.primary()
+        built = widget and (widget["id"], widget["type"], len(self.state.selection), self.preview_size)
+        self.element = widget
+        if built != self._element_built:
+            self._element_built = built
+            self._rebuild_element()
+        self._show_layers()
+        self._syncing = True
+        try:
+            for _page, _groups, shown in self._tabs.values():
+                for entry in shown:
+                    show, get, last = entry
+                    value = get()
+                    if value != last:
+                        entry[2] = value
+                        show(value)
+        finally:
+            self._syncing = False
         self._update_status()
 
     def request_render(self):
@@ -210,16 +319,28 @@ class KojiroPage:
         return False
 
     def refresh_all(self):
-        self.state.target = self.preview_size
+        resized, self.state.target = self.state.target != self.preview_size, self.preview_size
         self.state.portrait = self.preview_size[1] > self.preview_size[0]
+        self._fill_sizes()
         self.request_render()
         self.canvas.queue_draw()
-        self._rebuild_element()
-        self._refresh_layers()
-        self._refresh_background()
-        self._refresh_appearance()
-        self._refresh_general()
-        self._update_status()
+        if resized and self.paned.get_orientation() == Gtk.Orientation.VERTICAL:
+            self._divide()
+        self._show_state()
+
+    def _divide(self):
+        """Side by side the canvas is wide; stacked it takes the height of the preview, the inspector the rest."""
+        stacked = self.paned.get_orientation() == Gtk.Orientation.VERTICAL
+        self.paned.set_resize_start_child(not stacked)
+        self.paned.set_resize_end_child(stacked)
+        if stacked:
+            width, height = self.preview_size
+            preview = round(max(0, self.paned.get_width() - 24) * height / width) + 24
+            lowest = self.canvas.get_size_request().height
+            self.paned.set_position(max(lowest, min(preview, self.paned.get_height() // 2)) + STATUS_LINE)
+        else:
+            self.paned.set_position(640)
+        return GLib.SOURCE_REMOVE
 
     def set_active(self, active):
         self.worker.active = active
@@ -227,19 +348,24 @@ class KojiroPage:
             self.request_render()
 
     def _update_status(self):
-        widget = self.state.primary()
         orientation = _("portrait") if self.state.portrait else _("landscape")
         auto = _(" (automatic layout)") if self.state.portrait and self.state.portrait_is_auto() else ""
         text = f"{self.preview_size[0]}×{self.preview_size[1]} · {orientation}{auto}"
-        if widget:
-            x, y, w, h = self.state.box(widget)
-            text += f" · {widget['id']}: X {x:.0f}  Y {y:.0f}  W {w:.0f}  H {h:.0f}"
-            text += f" ({x / self.preview_size[0] * 100:.1f}%, {y / self.preview_size[1] * 100:.1f}%)"
-        else:
-            text += " · " + _("click a widget to edit it; drag on empty space to select several")
+        text += " · " + (self._selection_text() if self.state.primary() else
+                         _("click a widget to edit it; drag on empty space to select several"))
         self.status.set_label(text)
         self.undo_button.set_sensitive(bool(self.state.undo_stack))
         self.redo_button.set_sensitive(bool(self.state.redo_stack))
+
+    def _selection_text(self):
+        widget = self.state.primary()
+        x, y, w, h = self.state.box(widget)
+        return (f"{widget['id']}{self._others_text()}: X {x:.0f}  Y {y:.0f}  W {w:.0f}  H {h:.0f} "
+                f"({x / self.preview_size[0] * 100:.1f}%, {y / self.preview_size[1] * 100:.1f}%)")
+
+    def _others_text(self):
+        others = len(self.state.selection) - 1
+        return ngettext(" (+{n} selected)", " (+{n} selected)", others).format(n=others) if others > 0 else ""
 
     def _schedule_live(self):
         if not self.live_switch.get_active():
@@ -250,7 +376,9 @@ class KojiroPage:
 
     def _live_apply(self):
         self._live_source = None
-        if self.window.apply_button.get_sensitive():
+        if self.window.apply_spinner.get_visible():         # an earlier change is still being saved
+            self._schedule_live()
+        elif self.window.apply_button.get_sensitive():
             self.window._apply()
         return False
 
@@ -359,7 +487,6 @@ class KojiroPage:
             self.actions.add_action(action)
         self.window.insert_action_group("kojiro", self.actions)
         self._fill_targets()
-        self._fill_sizes()
         return bar
 
     def _canvas_actions(self):
@@ -381,9 +508,11 @@ class KojiroPage:
 
     def _act(self, name, arg=None):
         method = getattr(self.state, name)
-        method(arg) if arg is not None else method()
+        done = method(arg) if arg is not None else method()
         if name == "copy_style":
             self.window.toast(_("Style copied."))
+        elif name == "duplicate" and not done:
+            self.window.toast(_("Widget limit reached."))
 
     def _add(self, widget_type):
         if self.state.add(widget_type) is None:
@@ -391,10 +520,10 @@ class KojiroPage:
         self.canvas.grab_focus()
 
     def _undo(self):
-        self.state.undo()
+        return self.state.undo()
 
     def _redo(self):
-        self.state.redo()
+        return self.state.redo()
 
     def _toggle_lock(self):
         primary = self.state.primary()
@@ -405,74 +534,85 @@ class KojiroPage:
         self.state.set_props_selected(key, value)
 
     def _fill_targets(self):
-        self._targets = [(None, _("All displays"))]
         displays = self.window.values.get("displays") or {}
-        names = {d.get("id"): d.get("name") for d in (self.window.status or {}).get("displays") or []}
-        for display_id in sorted(set(displays) | set(names)):
-            if display_id in names or isinstance((displays.get(display_id) or {}).get("kojiro"), dict):
-                label = (displays.get(display_id) or {}).get("name") or names.get(display_id) or display_id
-                own = isinstance((displays.get(display_id) or {}).get("kojiro"), dict)
-                self._targets.append((display_id, label + ("" if own else _(" (uses the common layout)"))))
-        self.target_combo.set_model(Gtk.StringList.new([label for _id, label in self._targets]))
-        index = next((i for i, (tid, _l) in enumerate(self._targets) if tid == self.target_id), 0)
-        self.target_combo.set_selected(index)
+        own = {display_id for display_id, entry in displays.items() if isinstance(entry.get("kojiro"), dict)}
+        names = {display_id: name for display_id, name, _size in self._panels()}
+        targets = [(None, _("All displays"))]
+        for display_id in sorted(own | set(names)):
+            name = names.get(display_id) or displays[display_id].get("name") or display_id
+            targets.append((display_id, name if display_id in own else name + _(" (uses the common layout)")))
+        if self.target_id not in own:
+            self.target_id = None
+        self._targets = self._fill(self.target_combo, self._targets, targets,
+                                   [target for target, _label in targets].index(self.target_id))
+
+    def _fill(self, combo, old, new, selected):
+        """Show the choices ``new`` ((value, label) pairs) with one selected, which chooses nothing."""
+        self._filling = True
+        if new != old:
+            combo.set_model(Gtk.StringList.new([label for _value, label in new]))
+        combo.set_selected(selected)
+        self._filling = False
+        return new
 
     def _target_changed(self, combo, _pspec):
-        if not hasattr(self, "_targets"):
+        if self._filling:
             return
-        index = combo.get_selected()
-        if index >= len(self._targets):
-            return
-        target = self._targets[index][0]
+        target = self._targets[combo.get_selected()][0]
         if target == self.target_id:
             return
-        self.target_id = target
         displays = self.window.values.get("displays") or {}
-        if target and not isinstance((displays.get(target) or {}).get("kojiro"), dict):
-            dialog = Adw.AlertDialog(heading=_("Create a layout for this display?"),
-                                     body=_("This display uses the common Kojiro layout. A copy will be made that "
-                                            "you can change without affecting the other displays."))
-            dialog.add_response("cancel", _("Cancel"))
-            dialog.add_response("copy", _("Create own layout"))
-            dialog.set_response_appearance("copy", Adw.ResponseAppearance.SUGGESTED)
-
-            def done(_d, response):
-                if response == "copy":
-                    self.state.config = copy.deepcopy(self.window.values.get("kojiro") or model.defaults())
-                    self._write_values()
-                    self._fill_targets()
-                    for display in (self.window.status or {}).get("displays") or []:
-                        if display.get("id") == target and display.get("device"):
-                            self.preview_size = (display["device"]["width"], display["device"]["height"])
-                    self.reload()
-                else:
-                    self.target_id = None
-                    self.target_combo.set_selected(0)
-            dialog.connect("response", done)
-            dialog.present(self.window)
+        if target is None or isinstance((displays.get(target) or {}).get("kojiro"), dict):
+            self._show_target(target)
             return
+        dialog = Adw.AlertDialog(heading=_("Create a layout for this display?"),
+                                 body=_("This display uses the common Kojiro layout. A copy will be made that "
+                                        "you can change without affecting the other displays."))
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("copy", _("Create own layout"))
+        dialog.set_response_appearance("copy", Adw.ResponseAppearance.SUGGESTED)
+
+        def done(_d, response):
+            if response == "copy":
+                self._create_layout(target, copy.deepcopy(self.window.values.get("kojiro") or model.defaults()))
+            else:
+                self._fill_targets()            # back to the layout on the canvas
+        dialog.connect("response", done)
+        dialog.present(self.window)
+
+    def _create_layout(self, display_id, config):
+        self._set_own_layout(display_id, config)
+        self._show_target(display_id)
+        self._schedule_live()
+
+    def _use_common_layout(self):
+        display_id, config = self.target_id, self.window.values["displays"][self.target_id]["kojiro"]
+        self._set_own_layout(display_id, None)
+        self._show_target(None)
+        self._schedule_live()
+        self.window.toast(_("This display uses the common layout again."),
+                          (_("Undo"), lambda: self._create_layout(display_id, config)))
+
+    def _show_target(self, target):
+        self.target_id = target
+        self.preview_size = next((size for display_id, _name, size in self._panels() if display_id == target),
+                                 self.preview_size)
         self.reload()
 
     def _fill_sizes(self):
-        sizes = []
-        for display in (self.window.status or {}).get("displays") or []:
-            device = display.get("device")
-            if device:
-                sizes.append((f"{display.get('name') or device['model']} — {device['width']}x{device['height']}",
-                              (device["width"], device["height"])))
-        sizes += [(label, size) for label, size in PREVIEW_SIZES if size not in [s for _l, s in sizes]]
-        self._sizes = sizes
-        self._syncing_size = True
-        self.size_combo.set_model(Gtk.StringList.new([label for label, _s in sizes]))
-        landscape = tuple(sorted(self.preview_size, reverse=True))
-        index = next((i for i, (_l, s) in enumerate(sizes) if tuple(sorted(s, reverse=True)) == landscape), 0)
-        self.size_combo.set_selected(index)
-        self._syncing_size = False
+        sizes = [(size, f"{name} — {size[0]}x{size[1]}") for _id, name, size in self._panels()]
+        known = {size for size, _label in sizes}
+        sizes += [(size, label) for label, size in PREVIEW_SIZES if size not in known]
+        shapes = [sorted(size) for size, _label in sizes]
+        if sorted(self.preview_size) not in shapes:         # its display was unplugged
+            sizes.append((self.preview_size, "{}x{}".format(*self.preview_size)))
+            shapes.append(sorted(self.preview_size))
+        self._sizes = self._fill(self.size_combo, self._sizes, sizes, shapes.index(sorted(self.preview_size)))
 
     def _size_changed(self, combo, _pspec):
-        if getattr(self, "_syncing_size", False) or not hasattr(self, "_sizes"):
+        if self._filling:
             return
-        size = self._sizes[combo.get_selected()][1]
+        size = self._sizes[combo.get_selected()][0]
         if self.preview_size[1] > self.preview_size[0] and size[0] > size[1]:
             size = (size[1], size[0])
         self.preview_size = size
@@ -501,78 +641,80 @@ class KojiroPage:
             switcher = Adw.ViewSwitcher(stack=self.inspector, policy=Adw.ViewSwitcherPolicy.NARROW, **margins)
         box.append(switcher)
         box.append(self.inspector)
-        self.element_page = Adw.PreferencesPage()
-        self.layers_page = Adw.PreferencesPage()
-        self.background_page = Adw.PreferencesPage()
-        self.appearance_page = Adw.PreferencesPage()
-        self.general_page = Adw.PreferencesPage()
-        self.advanced_page = Adw.PreferencesPage()
-        for page, name, title, icon in ((self.element_page, "element", _("Element"), "document-edit-symbolic"),
-                                        (self.layers_page, "layers", _("Layers"), "view-list-symbolic"),
-                                        (self.background_page, "background", _("Background"),
-                                         "image-x-generic-symbolic"),
-                                        (self.appearance_page, "appearance", _("Appearance"),
-                                         "applications-graphics-symbolic"),
-                                        (self.general_page, "general", _("General"), "emblem-system-symbolic"),
-                                        (self.advanced_page, "advanced", _("Advanced"),
-                                         "utilities-system-monitor-symbolic")):
+        self._tabs = {}             # name -> (page, its groups, [show, get, value shown] of what follows the layout)
+        for name, title, icon in (("element", _("Element"), "document-edit-symbolic"),
+                                  ("layers", _("Layers"), "view-list-symbolic"),
+                                  ("background", _("Background"), "image-x-generic-symbolic"),
+                                  ("appearance", _("Appearance"), "applications-graphics-symbolic"),
+                                  ("general", _("General"), "emblem-system-symbolic"),
+                                  ("advanced", _("Advanced"), "applications-engineering-symbolic")):
+            page = Adw.PreferencesPage()
+            self._tabs[name] = (page, [], [])
             self.inspector.add_titled_with_icon(page, name, title, icon)
-        self._element_groups = []
-        self._layer_groups = []
-        self._background_groups = []
-        self._appearance_groups = []
-        self._general_groups = []
-        self._advanced_groups = []
+        self._layers_list()
         self.inspector.connect("notify::visible-child-name", lambda *_: self._refresh_advanced())
         return box
 
-    @staticmethod
-    def _clear(page, groups):
+    def _start(self, tab):
+        """Empty a tab; the groups that follow are added to it."""
+        page, groups, shown = self._tabs[tab]
         for group in groups:
             page.remove(group)
         groups.clear()
+        shown.clear()
+        self._tab = tab
 
-    def _group(self, page, groups, title, description=None):
+    def _group(self, title, description=None):
         group = Adw.PreferencesGroup(title=title)
         if description:
             group.set_description(description)
+        page, groups, _shown = self._tabs[self._tab]
         page.add(group)
         groups.append(group)
         return group
 
+    def _follow(self, show, get):
+        """``show`` what ``get`` returns, now and after each change of the layout."""
+        value = get()
+        show(value)
+        self._tabs[self._tab][2].append([show, get, value])
+
+    def _highlight(self, button, get):
+        self._follow(lambda on: (button.add_css_class if on else button.remove_css_class)("suggested-action"), get)
+
     # -- generic rows
-    def _switch_row(self, title, value, callback, subtitle=None):
-        row = Adw.SwitchRow(title=title, active=bool(value))
+    def _switch_row(self, title, get, callback, subtitle=None):
+        row = Adw.SwitchRow(title=title)
+        self._follow(row.set_active, get)
         if subtitle:
             row.set_subtitle(subtitle)
         row.connect("notify::active", lambda r, _p: None if self._syncing else callback(r.get_active()))
         return row
 
-    def _combo_row(self, title, options, current, callback, subtitle=None):
+    def _combo_row(self, title, options, get, callback, subtitle=None):
         row = Adw.ComboRow(title=title, model=Gtk.StringList.new([label for _v, label in options]))
         if subtitle:
             row.set_subtitle(subtitle)
         values = [v for v, _l in options]
-        row.set_selected(values.index(current) if current in values else 0)
+        self._follow(lambda value: row.set_selected(values.index(value) if value in values else 0), get)
         row.connect("notify::selected", lambda r, _p: None if self._syncing else callback(values[r.get_selected()]))
         return row
 
-    def _spin_row(self, title, low, high, step, value, callback, digits=0, subtitle=None):
+    def _spin_row(self, title, low, high, step, get, callback, digits=0, subtitle=None):
         row = Adw.SpinRow.new_with_range(low, high, step)
         row.set_title(title)
         row.set_digits(digits)
-        row.set_value(value)
+        self._follow(row.set_value, get)
         if subtitle:
             row.set_subtitle(subtitle)
         row.connect("notify::value", lambda r, _p: None if self._syncing else callback(
             r.get_value() if digits else int(r.get_value())))
         return row
 
-    def _scale_row(self, title, low, high, value, callback, step=1):
+    def _scale_row(self, title, low, high, get, callback, step=1):
         row = Adw.ActionRow(title=title)
-        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
-        scale.set_value(value)
-        scale.set_hexpand(True)
+        scale = ui.slider(low, high, step)
+        self._follow(scale.set_value, get)
         scale.set_size_request(150, -1)
         scale.set_draw_value(True)
         scale.set_value_pos(Gtk.PositionType.RIGHT)
@@ -581,23 +723,25 @@ class KojiroPage:
         row.add_suffix(scale)
         return row
 
-    def _color_row(self, title, value, callback):
+    def _color_row(self, title, get, callback):
         row = Adw.ActionRow(title=title)
         button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER)
-        button.set_rgba(_rgba(value))
+        self._follow(lambda value: button.set_rgba(_rgba(value)), get)
         button.update_property([Gtk.AccessibleProperty.LABEL], [title])
         button.connect("notify::rgba", lambda b, _p: None if self._syncing else callback(_hex(b.get_rgba())))
         row.add_suffix(button)
         row.set_activatable_widget(button)
         return row
 
-    def _entry_row(self, title, value, callback, limit=80):
-        row = Adw.EntryRow(title=title, text=value or "", show_apply_button=True)
+    def _entry_row(self, title, get, callback, limit=80):
+        row = Adw.EntryRow(title=title, show_apply_button=True)
+        self._follow(row.set_text, get)
         row.connect("apply", lambda r: callback(r.get_text()[:limit]))
         return row
 
-    def _font_row(self, title, value, callback):
-        row = Adw.ActionRow(title=title, subtitle=_("Default") if value == "default" else value)
+    def _font_row(self, title, get, callback):
+        row = ui.plain_row(title)
+        self._follow(lambda value: row.set_subtitle(_("Default") if value == "default" else value), get)
         button = Gtk.FontDialogButton(dialog=Gtk.FontDialog(), level=Gtk.FontLevel.FAMILY, valign=Gtk.Align.CENTER)
         button.update_property([Gtk.AccessibleProperty.LABEL], [title])
 
@@ -608,13 +752,12 @@ class KojiroPage:
             if family != "default" and not model.FONT_FAMILY.match(family):
                 self.window.toast(_("This font name cannot be used; choose another font."))
                 return
-            row.set_subtitle(family)
             callback(family)
         button.connect("notify::font-desc", chosen)
         reset = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
                            tooltip_text=_("Use the default font"))
         reset.update_property([Gtk.AccessibleProperty.LABEL], [_("Use the default font")])
-        reset.connect("clicked", lambda *_: (row.set_subtitle(_("Default")), callback("default")))
+        reset.connect("clicked", lambda _b: callback("default"))
         row.add_suffix(button)
         row.add_suffix(reset)
         return row
@@ -623,17 +766,16 @@ class KojiroPage:
     def _rebuild_element(self):
         self._syncing = True
         try:
-            self._clear(self.element_page, self._element_groups)
-            widget = self.state.primary()
-            if widget is None:
+            self._start("element")
+            if self.element is None:
                 self._element_empty()
-                return
-            self._element_for(widget)
+            else:
+                self._element_for(self.element)
         finally:
             self._syncing = False
 
     def _element_empty(self):
-        group = self._group(self.element_page, self._element_groups, _("No widget selected"),
+        group = self._group(_("No widget selected"),
                             _("Click a widget in the editor, or add one below. Drag to move, use the handles to "
                               "resize. Shift-click selects several."))
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3, row_spacing=6,
@@ -649,15 +791,14 @@ class KojiroPage:
         widget_type = w["type"]
         set_prop = lambda key: (lambda value: self.state.set_prop(wid, key, value))  # noqa: E731
         set_opt = lambda key: (lambda value: self.state.set_opt(wid, key, value))   # noqa: E731
-        count = len(self.state.selection)
-        selected = ngettext(" (+{n} selected)", " (+{n} selected)", count - 1).format(n=count - 1) if count > 1 else ""
-        title = _(model.type_label(widget_type)) + selected
-        head = self._group(self.element_page, self._element_groups, title, wid)
-        head.add(self._switch_row(_("Visible"), w.get("visible", True), set_prop("visible")))
-        head.add(self._switch_row(_("Lock position"), w.get("locked"), set_prop("locked")))
+        prop = lambda key: (lambda: self.element[key])                              # noqa: E731
+        title = _(model.type_label(widget_type)) + self._others_text()
+        head = self._group(title, wid)
+        head.add(self._switch_row(_("Visible"), prop("visible"), set_prop("visible")))
+        head.add(self._switch_row(_("Lock position"), prop("locked"), set_prop("locked")))
         styles = model.WIDGET_TYPES[widget_type][1]
         if len(styles) > 1:
-            head.add(self._combo_row(_("Style"), [(s, _(STYLE_LABELS.get(s, s))) for s in styles], w["style"],
+            head.add(self._combo_row(_("Style"), [(s, _(STYLE_LABELS.get(s, s))) for s in styles], prop("style"),
                                      set_prop("style")))
         actions = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)
         for label, handler in ((_("Duplicate"), lambda: self._act("duplicate")),
@@ -670,89 +811,91 @@ class KojiroPage:
             actions.append(button)
         head.add(actions)
 
-        geometry = self._group(self.element_page, self._element_groups, _("Position and size"),
+        geometry = self._group(_("Position and size"),
                                _("In pixels of the preview resolution."))
-        x, y, bw, bh = self.state.box(w)
         tw, th = self.preview_size
-        self.geo_rows = {}
-        for key, label, value, high in (("x", _("X"), x, tw), ("y", _("Y"), y, th), ("w", _("Width"), bw, tw),
-                                        ("h", _("Height"), bh, th)):
-            row = self._spin_row(label, -high, high * 2, 1, round(value), lambda v, k=key: self._geometry_edit(k, v))
-            self.geo_rows[key] = row
+        unlocked = lambda: not self.element["locked"]                               # noqa: E731
+        for index, (label, high) in enumerate(((_("X"), tw), (_("Y"), th), (_("Width"), tw), (_("Height"), th))):
+            row = self._spin_row(label, -high, high * 2, 1, lambda i=index: round(self.state.box(self.element)[i]),
+                                 lambda value, i=index: self._geometry_edit(i, value))
+            self._follow(row.set_sensitive, unlocked)
             geometry.add(row)
-        geometry.add(self._combo_row(_("Anchor"), [(k, _(v)) for k, v in ANCHOR_LABELS], w.get("anchor", "auto"),
+        geometry.add(self._combo_row(_("Anchor"), [(k, _(v)) for k, v in ANCHOR_LABELS], prop("anchor"),
                                      set_prop("anchor"),
                                      _("Corner or edge the widget stays attached to on other screen sizes.")))
-        geometry.add(self._spin_row(_("Rotation"), -180, 180, 5, w.get("rotation", 0), set_prop("rotation")))
+        geometry.add(self._spin_row(_("Rotation"), -180, 180, 5, prop("rotation"), set_prop("rotation")))
         center = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)
         for label, mode in ((_("Centre H"), "hcenter"), (_("Centre V"), "vcenter")):
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda _b, m=mode: self._act("align", m))
             center.append(button)
+        self._follow(center.set_sensitive, unlocked)
         geometry.add(center)
 
-        colors = self._group(self.element_page, self._element_groups, _("Colours and effects"))
-        colors.add(self._color_row(_("Main colour"), w["color"], set_prop("color")))
-        colors.add(self._color_row(_("Secondary colour"), w["color2"], set_prop("color2")))
-        colors.add(self._color_row(_("Text colour"), w["text_color"], set_prop("text_color")))
-        colors.add(self._scale_row(_("Glow"), 0, 100, w["glow"], set_prop("glow")))
-        colors.add(self._scale_row(_("Opacity"), 10, 100, w["opacity"], set_prop("opacity")))
-        colors.add(self._switch_row(_("Shadow"), w["shadow"], set_prop("shadow")))
+        colors = self._group(_("Colours and effects"))
+        colors.add(self._color_row(_("Main colour"), prop("color"), set_prop("color")))
+        colors.add(self._color_row(_("Secondary colour"), prop("color2"), set_prop("color2")))
+        colors.add(self._color_row(_("Text colour"), prop("text_color"), set_prop("text_color")))
+        colors.add(self._scale_row(_("Glow"), 0, 100, prop("glow"), set_prop("glow")))
+        colors.add(self._scale_row(_("Opacity"), 10, 100, prop("opacity"), set_prop("opacity")))
+        colors.add(self._switch_row(_("Shadow"), prop("shadow"), set_prop("shadow")))
 
-        text = self._group(self.element_page, self._element_groups, _("Text"))
-        text.add(self._font_row(_("Font"), w.get("font", "default"), set_prop("font")))
-        text.add(self._switch_row(_("Bold"), w.get("bold", True), set_prop("bold")))
-        text.add(self._spin_row(_("Text size (%)"), 50, 200, 5, w.get("font_scale", 100), set_prop("font_scale")))
-        text.add(self._combo_row(_("Text style"), [(k, _(v)) for k, v in TEXT_STYLES], w.get("text_style", "normal"),
+        text = self._group(_("Text"))
+        text.add(self._font_row(_("Font"), prop("font"), set_prop("font")))
+        text.add(self._switch_row(_("Bold"), prop("bold"), set_prop("bold")))
+        text.add(self._spin_row(_("Text size (%)"), 50, 200, 5, prop("font_scale"), set_prop("font_scale")))
+        text.add(self._combo_row(_("Text style"), [(k, _(v)) for k, v in TEXT_STYLES], prop("text_style"),
                                  set_prop("text_style")))
-        text.add(self._combo_row(_("Alignment"), [("left", _("Left")), ("center", _("Centre")), ("right", _("Right"))],
-                                 w.get("align", "left"), set_prop("align")))
-        text.add(self._entry_row(_("Label (empty = automatic)"), w.get("label", ""), set_prop("label"), 24))
-        text.add(self._switch_row(_("Show label"), w.get("show_label", True), set_prop("show_label")))
-        text.add(self._switch_row(_("Show icon"), w.get("show_icon", True), set_prop("show_icon")))
+        align = self._combo_row(_("Alignment"), [("left", _("Left")), ("center", _("Centre")), ("right", _("Right"))],
+                                prop("align"), set_prop("align"))
+        self._follow(align.set_visible, lambda: widgets.uses_align(self.element))
+        text.add(align)
+        text.add(self._entry_row(_("Label (empty = automatic)"), prop("label"), set_prop("label"), 24))
+        text.add(self._switch_row(_("Show label"), prop("show_label"), set_prop("show_label")))
+        text.add(self._switch_row(_("Show icon"), prop("show_icon"), set_prop("show_icon")))
         if widget_type in ("cpu", "gpu", "ram", "swap", "vram"):
-            text.add(self._spin_row(_("Decimals"), 0, 2, 1, w.get("decimals", 0), set_prop("decimals")))
+            text.add(self._spin_row(_("Decimals"), 0, 2, 1, prop("decimals"), set_prop("decimals")))
         if widget_type in model.UNITS:
             units = model.UNITS[widget_type]
             labels = {"auto_bytes": _("Automatic (KB/s, MB/s)"), "c": _("Celsius"), "f": _("Fahrenheit")}
-            text.add(self._combo_row(_("Unit"), [(u, labels.get(u, u)) for u in units], w.get("unit") or units[0],
-                                     set_prop("unit")))
+            text.add(self._combo_row(_("Unit"), [(u, labels.get(u, u)) for u in units],
+                                     lambda: self.element["unit"] or units[0], set_prop("unit")))
 
-        panel = self._group(self.element_page, self._element_groups, _("Background panel"))
-        panel.add(self._color_row(_("Panel colour"), w["bg"], set_prop("bg")))
-        panel.add(self._scale_row(_("Panel opacity"), 0, 100, w["bg_opacity"], set_prop("bg_opacity")))
-        panel.add(self._scale_row(_("Frosted glass (blur behind)"), 0, 20, w.get("frost", 0), set_prop("frost")))
-        panel.add(self._spin_row(_("Border"), 0, 8, 1, w["border"], set_prop("border")))
-        panel.add(self._color_row(_("Border colour"), w["border_color"], set_prop("border_color")))
-        panel.add(self._scale_row(_("Corner radius (%)"), 0, 50, w["radius"], set_prop("radius")))
+        panel = self._group(_("Background panel"))
+        panel.add(self._color_row(_("Panel colour"), prop("bg"), set_prop("bg")))
+        panel.add(self._scale_row(_("Panel opacity"), 0, 100, prop("bg_opacity"), set_prop("bg_opacity")))
+        panel.add(self._scale_row(_("Frosted glass (blur behind)"), 0, 20, prop("frost"), set_prop("frost")))
+        panel.add(self._spin_row(_("Border"), 0, 8, 1, prop("border"), set_prop("border")))
+        panel.add(self._color_row(_("Border colour"), prop("border_color"), set_prop("border_color")))
+        panel.add(self._scale_row(_("Corner radius (%)"), 0, 50, prop("radius"), set_prop("radius")))
 
         opts = model.OPTIONS.get(widget_type, {})
         if opts or widget_type not in model.STATIC_TYPES:
-            data_group = self._group(self.element_page, self._element_groups, _("Data"))
+            data_group = self._group(_("Data"))
             for key, spec in opts.items():
-                data_group.add(self._option_row(widget_type, key, spec, w["opts"].get(key, spec[2]), set_opt(key)))
+                data_group.add(self._option_row(key, spec, lambda k=key: self.element["opts"][k], set_opt(key)))
             if widget_type not in model.STATIC_TYPES:
-                data_group.add(self._spin_row(_("Update interval (s)"), 0, 60, 0.5, w.get("refresh", 0),
+                data_group.add(self._spin_row(_("Update interval (s)"), 0, 60, 0.5, prop("refresh"),
                                               set_prop("refresh"), digits=1,
                                               subtitle=_("0 = automatic ({s} s)").format(
                                                   s=model.default_refresh(widget_type))))
-                data_group.add(self._switch_row(_("Hide when unavailable"), w.get("hide_unavailable"),
+                data_group.add(self._switch_row(_("Hide when unavailable"), prop("hide_unavailable"),
                                                 set_prop("hide_unavailable")))
-                data_group.add(self._switch_row(_("Smooth transitions"), w.get("smooth", True), set_prop("smooth")))
+                data_group.add(self._switch_row(_("Smooth transitions"), prop("smooth"), set_prop("smooth")))
         if model.WIDGET_TYPES[widget_type][5]:
-            alerts = self._group(self.element_page, self._element_groups, _("Alerts"),
+            alerts = self._group(_("Alerts"),
                                  _("Colour changes gradually towards yellow and red. 0 = automatic: the hardware "
                                    "limit when the chip reports one."))
-            alerts.add(self._switch_row(_("Alerts"), w.get("alerts", True), set_prop("alerts")))
+            alerts.add(self._switch_row(_("Alerts"), prop("alerts"), set_prop("alerts")))
             unit = "°C" if model.WIDGET_TYPES[widget_type][5] == "temp" else "%"
-            alerts.add(self._spin_row(_("Warning from ({u})").format(u=unit), 0, 200, 1, w.get("warn", 0),
+            alerts.add(self._spin_row(_("Warning from ({u})").format(u=unit), 0, 200, 1, prop("warn"),
                                       set_prop("warn"), digits=0))
-            alerts.add(self._spin_row(_("Critical from ({u})").format(u=unit), 0, 200, 1, w.get("crit", 0),
+            alerts.add(self._spin_row(_("Critical from ({u})").format(u=unit), 0, 200, 1, prop("crit"),
                                       set_prop("crit"), digits=0))
-            alerts.add(self._switch_row(_("Blink when critical"), w.get("blink_critical", True),
+            alerts.add(self._switch_row(_("Blink when critical"), prop("blink_critical"),
                                         set_prop("blink_critical")))
 
-    def _option_row(self, widget_type, key, spec, value, callback):
+    def _option_row(self, key, spec, get, callback):
         kind, constraint, _default = spec
         label = _(OPTION_LABELS.get(key, key))
         stats = telemetry.snapshot()
@@ -760,24 +903,24 @@ class KojiroPage:
             options = [(-1, _("Automatic (dedicated card)"))]
             options += [(i, f"{i}: {g.get('name', 'GPU')}") for i, g in enumerate(stats.get("gpus") or [])
                         if g.get("path")]
-            return self._combo_row(label, options, value, callback)
+            return self._combo_row(label, options, get, callback)
         if key == "mount":
             mounts = sorted({p.mountpoint for p in psutil.disk_partitions(all=False)
                              if not p.mountpoint.startswith(("/boot", "/snap", "/run", "/var/lib/docker"))})
             mounts = mounts or ["/"]
-            if value not in mounts:
-                mounts.append(value)
-            return self._combo_row(label, [(m, m) for m in mounts], value, callback)
+            if get() not in mounts:
+                mounts.append(get())
+            return self._combo_row(label, [(m, m) for m in mounts], get, callback)
         if key == "iface":
             names = sorted(psutil.net_if_addrs())
             options = [("auto", _("All interfaces"))] + [(n, n) for n in names if n != "lo"]
-            return self._combo_row(label, options, value, callback)
+            return self._combo_row(label, options, get, callback)
         if key == "fan":
             fans = telemetry.find_fans()
             options = [("auto", _("First spinning fan"))] + [(f["id"], f["id"]) for f in fans]
-            if value not in [o[0] for o in options]:
-                options.append((value, value))
-            return self._combo_row(label, options, value, callback)
+            if get() not in [o[0] for o in options]:
+                options.append((get(), get()))
+            return self._combo_row(label, options, get, callback)
         if key == "temp_sensor":
             options = [("auto", _("Automatic (CPU package)"))]
             try:
@@ -788,66 +931,25 @@ class KojiroPage:
                             options.append((sensor, f"{sensor} — {entry.current:.0f}°C"))
             except Exception:  # noqa: BLE001
                 pass
-            return self._combo_row(label, options, value, callback)
+            return self._combo_row(label, options, get, callback)
         if kind == "bool":
-            return self._switch_row(label, value, callback)
+            return self._switch_row(label, get, callback)
         if kind == "int":
-            return self._spin_row(label, constraint[0], constraint[1], 1, value, callback)
+            return self._spin_row(label, constraint[0], constraint[1], 1, get, callback)
         if kind == "choice":
-            return self._combo_row(label, [(c, _(CHOICE_LABELS.get(c, c))) for c in constraint], value, callback)
-        return self._entry_row(label, value, callback, constraint)
+            return self._combo_row(label, [(c, _(CHOICE_LABELS.get(c, c))) for c in constraint], get, callback)
+        return self._entry_row(label, get, callback, constraint)
 
-    def _geometry_edit(self, key, value):
-        widget = self.state.primary()
-        if widget is None:
-            return
-        x, y, w, h = self.state.box(widget)
-        box = {"x": x, "y": y, "w": w, "h": h}
-        box[key] = max(4, value) if key in ("w", "h") else value
-        self.state.snapshot((widget["id"], "geometry"))
-        self.state.set_boxes({widget["id"]: (box["x"], box["y"], box["w"], box["h"])}, snapshot=False)
-
-    def _sync_geometry(self):
-        widget = self.state.primary()
-        rows = getattr(self, "geo_rows", {})
-        if widget is None or not rows:
-            return
-        x, y, w, h = self.state.box(widget)
-        self._syncing = True
-        try:
-            for key, value in (("x", x), ("y", y), ("w", w), ("h", h)):
-                if key in rows and abs(rows[key].get_value() - value) >= 0.5:
-                    rows[key].set_value(round(value))
-        finally:
-            self._syncing = False
+    def _geometry_edit(self, index, value):
+        box = list(self.state.box(self.element))
+        box[index] = max(4, value) if index >= 2 else value
+        self.state.snapshot((self.element["id"], "geometry"))
+        self.state.set_boxes({self.element["id"]: tuple(box)}, snapshot=False)
 
     # -- layers tab
-    def _refresh_layers(self):
-        self._clear(self.layers_page, self._layer_groups)
-        group = self._group(self.layers_page, self._layer_groups, _("Layers"),
-                            _("Top of the list is drawn on top. Click to select."))
-        selected = set(self.state.selection)
-        for widget in reversed(self.state.widgets()):
-            wid = widget["id"]
-            row = Adw.ActionRow(title=_(model.type_label(widget["type"])), subtitle=wid + (
-                f" · {_('group')} {widget['group']}" if widget.get("group") else ""), activatable=True)
-            if wid in selected:
-                row.add_css_class("accent")
-                row.add_prefix(Gtk.Image.new_from_icon_name("object-select-symbolic"))
-            eye = Gtk.ToggleButton(icon_name="view-reveal-symbolic" if widget.get("visible", True)
-                                   else "view-conceal-symbolic", active=widget.get("visible", True),
-                                   valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text=_("Visible"))
-            eye.update_property([Gtk.AccessibleProperty.LABEL], [_("Visible")])
-            eye.connect("toggled", lambda b, i=wid: self.state.set_prop(i, "visible", b.get_active()))
-            lock = Gtk.ToggleButton(icon_name="changes-prevent-symbolic" if widget.get("locked")
-                                    else "changes-allow-symbolic", active=widget.get("locked", False),
-                                    valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text=_("Lock position"))
-            lock.update_property([Gtk.AccessibleProperty.LABEL], [_("Lock position")])
-            lock.connect("toggled", lambda b, i=wid: self.state.set_prop(i, "locked", b.get_active()))
-            row.add_suffix(eye)
-            row.add_suffix(lock)
-            row.connect("activated", lambda _r, i=wid: self.state.select(i))
-            group.add(row)
+    def _layers_list(self):
+        self._start("layers")
+        self.layers = self._group(_("Layers"), _("Top of the list is drawn on top. Click to select."))
         buttons = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)
         for icon, tip, how in (("go-top-symbolic", _("Bring to front"), "top"),
                                ("go-up-symbolic", _("Bring forward"), "up"),
@@ -857,72 +959,91 @@ class KojiroPage:
             button.update_property([Gtk.AccessibleProperty.LABEL], [tip])
             button.connect("clicked", lambda _b, h=how: self._act("restack", h))
             buttons.append(button)
-        group.add(buttons)
+        self.layers.add(buttons)
+
+    def _show_layers(self):
+        layers = self.state.widgets()
+        order = [(w["id"], w["type"], w.get("group")) for w in reversed(layers)]
+        if order != self._layer_order:
+            for row in self._layer_rows.values():
+                self.layers.remove(row)
+            self._layer_rows = {w["id"]: LayerRow(self.state, w) for w in reversed(layers)}
+            for row in self._layer_rows.values():
+                self.layers.add(row)
+            self._layer_order = order
+        for widget in layers:
+            self._layer_rows[widget["id"]].show_state(widget, widget["id"] in self.state.selection)
 
     # -- background tab
     def _refresh_background(self):
         self._syncing = True
         try:
-            self._clear(self.background_page, self._background_groups)
-            wp = self.state.config["wallpaper"]
-            setw = lambda key: (lambda value: self.state.set_section("wallpaper", key, value))  # noqa: E731
-            gallery = self._group(self.background_page, self._background_groups, _("Wallpaper"),
+            self._start("background")
+            def wp(key):
+                return lambda: self.state.config["wallpaper"][key]
+
+            def setw(key):
+                return lambda value: self.state.set_section("wallpaper", key, value)
+
+            gallery = self._group(_("Wallpaper"),
                                   _("Built-in art, your own images, a colour or a gradient."))
             self.gallery = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
                                        min_children_per_line=2, row_spacing=6, column_spacing=6, homogeneous=True)
             for name in model.BUILTIN_WALLPAPERS:
-                self.gallery.append(self._wallpaper_tile(f"builtin:{name}", _(WALLPAPER_LABELS.get(name, name)),
-                                                         wp["source"]))
+                self.gallery.append(self._wallpaper_tile(f"builtin:{name}", _(WALLPAPER_LABELS.get(name, name))))
             for image_id, _path, _mtime in store.list_wallpapers():
-                self.gallery.append(self._wallpaper_tile(f"user:{image_id}", _("Imported"), wp["source"],
-                                                         deletable=True))
+                self.gallery.append(self._wallpaper_tile(f"user:{image_id}", _("Imported"), deletable=True))
             gallery.add(self.gallery)
             buttons = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)
             importer = Gtk.Button(label=_("Import image…"), css_classes=["suggested-action"])
             importer.connect("clicked", lambda *_: self._import_wallpaper())
             buttons.append(importer)
             gallery.add(buttons)
-            solid = self._group(self.background_page, self._background_groups, _("Colour or gradient"))
+            solid = self._group(_("Colour or gradient"))
             solid.add(self._combo_row(_("Use"), [("image", _("The image above")), ("color", _("Solid colour")),
                                                  ("gradient", _("Gradient"))],
-                                      wp["source"] if wp["source"] in ("color", "gradient") else "image",
+                                      self._wallpaper_kind,
                                       self._solid_mode))
-            solid.add(self._color_row(_("Colour"), wp["color"], setw("color")))
-            solid.add(self._color_row(_("Second colour"), wp["color2"], setw("color2")))
-            solid.add(self._spin_row(_("Gradient angle"), 0, 359, 15, wp["angle"], setw("angle")))
-            fit = self._group(self.background_page, self._background_groups, _("Fit and position"))
+            solid.add(self._color_row(_("Colour"), wp("color"), setw("color")))
+            solid.add(self._color_row(_("Second colour"), wp("color2"), setw("color2")))
+            solid.add(self._spin_row(_("Gradient angle"), 0, 359, 15, wp("angle"), setw("angle")))
+            fit = self._group(_("Fit and position"))
             fit.add(self._combo_row(_("Fit"), [("cover", _("Fill the screen (crop)")),
                                                ("contain", _("Fit whole image")),
                                                ("stretch", _("Stretch")), ("center", _("Centre")),
                                                ("tile", _("Tile")), ("original", _("Original size"))],
-                                    wp["fit"], setw("fit")))
-            fit.add(self._scale_row(_("Zoom (%)"), 100, 400, wp["zoom"], setw("zoom")))
-            fit.add(self._scale_row(_("Horizontal offset"), -100, 100, wp["offset_x"], setw("offset_x")))
-            fit.add(self._scale_row(_("Vertical offset"), -100, 100, wp["offset_y"], setw("offset_y")))
+                                    wp("fit"), setw("fit")))
+            fit.add(self._scale_row(_("Zoom (%)"), 100, 400, wp("zoom"), setw("zoom")))
+            fit.add(self._scale_row(_("Horizontal offset"), -100, 100, wp("offset_x"), setw("offset_x")))
+            fit.add(self._scale_row(_("Vertical offset"), -100, 100, wp("offset_y"), setw("offset_y")))
             fit.add(self._combo_row(_("Rotation"), [(0, "0°"), (90, "90°"), (180, "180°"), (270, "270°")],
-                                    wp["rotation"], setw("rotation")))
-            fit.add(self._switch_row(_("Mirror"), wp["mirror"], setw("mirror")))
-            fit.add(self._switch_row(_("Flip vertically"), wp["flip"], setw("flip")))
-            adjust = self._group(self.background_page, self._background_groups, _("Adjustments"))
+                                    wp("rotation"), setw("rotation")))
+            fit.add(self._switch_row(_("Mirror"), wp("mirror"), setw("mirror")))
+            fit.add(self._switch_row(_("Flip vertically"), wp("flip"), setw("flip")))
+            adjust = self._group(_("Adjustments"))
             for key, label, low, high in (("brightness", _("Brightness"), 0, 200), ("contrast", _("Contrast"), 0, 200),
                                           ("saturation", _("Saturation"), 0, 200), ("gamma", _("Gamma"), 50, 200),
                                           ("blur", _("Blur"), 0, 20), ("darken", _("Darken"), 0, 90),
                                           ("vignette", _("Vignette"), 0, 100)):
-                adjust.add(self._scale_row(label, low, high, wp[key], setw(key)))
-            adjust.add(self._color_row(_("Tint colour"), wp["tint"], setw("tint")))
-            adjust.add(self._scale_row(_("Tint strength"), 0, 100, wp["tint_strength"], setw("tint_strength")))
-            adjust.add(self._scale_row(_("Text protection gradient"), 0, 100, wp["protect"], setw("protect")))
+                adjust.add(self._scale_row(label, low, high, wp(key), setw(key)))
+            adjust.add(self._color_row(_("Tint colour"), wp("tint"), setw("tint")))
+            adjust.add(self._scale_row(_("Tint strength"), 0, 100, wp("tint_strength"), setw("tint_strength")))
+            adjust.add(self._scale_row(_("Text protection gradient"), 0, 100, wp("protect"), setw("protect")))
             adjust.add(self._combo_row(_("Gradient side"), [("bottom", _("Bottom")), ("top", _("Top")),
                                                             ("left", _("Left")), ("right", _("Right")),
                                                             ("both", _("Top and bottom"))],
-                                       wp["protect_side"], setw("protect_side")))
+                                       wp("protect_side"), setw("protect_side")))
             reset = Gtk.Button(label=_("Reset adjustments"), halign=Gtk.Align.END, margin_top=6)
             reset.connect("clicked", lambda *_: self._reset_adjustments())
             adjust.add(reset)
         finally:
             self._syncing = False
 
-    def _wallpaper_tile(self, source, label, current, deletable=False):
+    def _wallpaper_kind(self):
+        source = self.state.config["wallpaper"]["source"]
+        return source if source in ("color", "gradient") else "image"
+
+    def _wallpaper_tile(self, source, label, deletable=False):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, height_request=64)
         picture.add_css_class("card")
@@ -935,10 +1056,8 @@ class KojiroPage:
         else:
             threading.Thread(target=self._tile_thumbnail, args=(source,), daemon=True).start()
         button = Gtk.Button(child=picture, css_classes=["flat"], tooltip_text=label)
-        if source == current:
-            button.add_css_class("suggested-action")
-        button.connect("clicked", lambda *_: self.state.set_section("wallpaper", "source", source) or
-                       self._refresh_background())
+        self._highlight(button, lambda: self.state.config["wallpaper"]["source"] == source)
+        button.connect("clicked", lambda *_: self.state.set_section("wallpaper", "source", source))
         box.append(button)
         row = Gtk.Box(spacing=2)
         row.append(Gtk.Label(label=label, css_classes=["caption"], hexpand=True, xalign=0, ellipsize=3))
@@ -946,7 +1065,7 @@ class KojiroPage:
             delete = Gtk.Button(icon_name="user-trash-symbolic", css_classes=["flat"],
                                 tooltip_text=_("Remove this wallpaper"))
             delete.update_property([Gtk.AccessibleProperty.LABEL], [_("Remove this wallpaper")])
-            delete.connect("clicked", lambda *_: self._delete_wallpaper(source[5:]))
+            delete.connect("clicked", lambda *_: self._confirm_delete_wallpaper(source[5:]))
             row.append(delete)
         box.append(row)
         return box
@@ -973,15 +1092,13 @@ class KojiroPage:
         else:
             source = mode
         self.state.set_section("wallpaper", "source", source)
-        self._refresh_background()
 
     def _reset_adjustments(self):
         self.state.snapshot()
         for key, spec in model.WALLPAPER.items():
             if key not in ("source", "color", "color2", "angle"):
                 self.state.config["wallpaper"][key] = spec[2]
-        self.state.on_change("style")
-        self._refresh_background()
+        self.state.on_change("edit")
 
     def _import_wallpaper(self):
         dialog = Gtk.FileDialog(title=_("Choose a wallpaper"))
@@ -994,66 +1111,87 @@ class KojiroPage:
         dialog.open(self.window, None, self._import_chosen)
 
     def _import_chosen(self, dialog, result):
-        try:
-            path = dialog.open_finish(result).get_path()
-        except GLib.Error:
+        path = chosen_path(self.window, dialog.open_finish, result)
+        if path is None:
             return
         self.window.toast(_("Importing the image…"))
-
-        def worker():
-            try:
-                png = store.normalize_image(path)
-                if _store_writable():
-                    image_id, error = store.save_wallpaper(png), None
-                else:
-                    ok, message = self.run_helper(["import-wallpaper"], png)
-                    image_id, error = (message, None) if ok else (None, message)
-            except store.StoreError as exc:
-                image_id, error = None, str(exc)
-            GLib.idle_add(self._imported, image_id, error)
-        threading.Thread(target=worker, daemon=True).start()
+        self.window.run_busy(lambda: import_image(self.run_helper, lambda: store.normalize_image(path)), self._imported)
 
     def _imported(self, image_id, error):
         if error or not image_id or not model.WALLPAPER_ID.match(image_id):
             self.window._error(_("The image could not be imported"), error or _("Unknown error"))
-            return False
+            return
         wallpaper.clear_cache()
         self.state.set_section("wallpaper", "source", f"user:{image_id}")
         self._refresh_background()
         self.window.toast(_("Wallpaper imported. Your original file was not changed."))
-        return False
+
+    def _image_users(self, image_id):
+        """Names of the layouts and logos that use an image, as edited here or as saved."""
+        labels = {display_id: name for display_id, name, _size in self._panels()}
+        users = []
+        for values in (self.window.values, self.window.saved):
+            for display_id, entry in [(None, values), *(values.get("displays") or {}).items()]:
+                label = _("All displays") if display_id is None else \
+                    labels.get(display_id) or entry.get("name") or display_id
+                layout = entry.get("kojiro") if isinstance(entry.get("kojiro"), dict) else {}
+                if label not in users and (layout.get("wallpaper", {}).get("source") == f"user:{image_id}" or
+                                           entry.get("bmp_logo_custom") == image_id):
+                    users.append(label)
+        return users
+
+    def _confirm_delete_wallpaper(self, image_id):
+        body = _("Only the copy kept by this program is deleted; this cannot be undone.")
+        users = self._image_users(image_id)
+        if users:
+            body += "\n\n" + _("In use by: {names}. An image that came with the program takes its place.").format(
+                names=", ".join(users))
+        dialog = Adw.AlertDialog(heading=_("Remove this wallpaper?"), body=body)
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("remove", _("Remove"))
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.connect("response", lambda _d, response: response == "remove" and self._delete_wallpaper(image_id))
+        dialog.present(self.window)
 
     def _delete_wallpaper(self, image_id):
-        def worker():
+        def work():
+            if not _store_writable():
+                return self.run_helper(["remove-wallpaper", image_id])
             try:
-                if _store_writable():
-                    store.delete_wallpaper(image_id)
-                    ok, message = True, ""
-                else:
-                    ok, message = self.run_helper(["remove-wallpaper", image_id])
+                store.delete_wallpaper(image_id)
             except (store.StoreError, OSError) as error:
-                ok, message = False, str(error)
+                return False, str(error)
+            return True, ""
 
-            def done():
-                if not ok:
-                    self.window._error(_("The wallpaper could not be removed"), message)
-                    return False
-                if self.state.config["wallpaper"]["source"] == f"user:{image_id}":
-                    self.state.set_section("wallpaper", "source", "builtin:cyberpunk")
-                wallpaper.clear_cache()
-                self._refresh_background()
-                return False
-            GLib.idle_add(done)
-        threading.Thread(target=worker, daemon=True).start()
+        def done(ok, message):
+            if not ok:
+                self.window._error(_("The wallpaper could not be removed"), message)
+                return
+            source = f"user:{image_id}"
+            displays = self.window.values.get("displays") or {}
+            for entry in (self.window.values, *displays.values()):
+                config = entry.get("kojiro")
+                if isinstance(config, dict) and config["wallpaper"]["source"] == source:
+                    entry["kojiro"] = copy.deepcopy(config)
+                    entry["kojiro"]["wallpaper"]["source"] = model.WALLPAPER["source"][2]
+            wallpaper.clear_cache()
+            self.state.forget_wallpaper(source)
+            self._refresh_background()
+        self.window.run_busy(work, done)
 
     # -- appearance tab
     def _refresh_appearance(self):
         self._syncing = True
         try:
-            self._clear(self.appearance_page, self._appearance_groups)
-            theme = self.state.config["theme"]
-            sett = lambda key: (lambda value: self.state.set_section("theme", key, value))  # noqa: E731
-            gallery = self._group(self.appearance_page, self._appearance_groups, _("Presets"),
+            self._start("appearance")
+            def theme(key):
+                return lambda: self.state.config["theme"][key]
+
+            def sett(key):
+                return lambda value: self.state.set_section("theme", key, value)
+
+            gallery = self._group(_("Presets"),
                                   _("Replaces the widgets with a ready-made composition (Ctrl+Z undoes it). "
                                     "An imported wallpaper is kept."))
             flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=2, min_children_per_line=2,
@@ -1070,14 +1208,13 @@ class KojiroPage:
                     picture.set_paintable(thumb)
                 self._preset_pictures[name] = picture
                 button = Gtk.Button(child=picture, css_classes=["flat"], tooltip_text=_(description))
-                if self.state.config.get("preset") == name:
-                    button.add_css_class("suggested-action")
+                self._highlight(button, lambda n=name: self.state.config.get("preset") == n)
                 button.connect("clicked", lambda _b, n=name: self._apply_preset(n))
                 box.append(button)
                 box.append(Gtk.Label(label=_(title).replace("Kojiro ", ""), css_classes=["caption"]))
                 flow.append(box)
             gallery.add(flow)
-            palette = self._group(self.appearance_page, self._appearance_groups, _("Colour palette"),
+            palette = self._group(_("Colour palette"),
                                   _("Recolours every widget with a palette."))
             pal_box = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3, row_spacing=6,
                                   column_spacing=6)
@@ -1086,38 +1223,36 @@ class KojiroPage:
                 button.connect("clicked", lambda _b, c=colors: self.state.recolor(list(c)))
                 pal_box.append(button)
             palette.add(pal_box)
-            text = self._group(self.appearance_page, self._appearance_groups, _("Text and background effect"))
-            text.add(self._font_row(_("Font for all widgets"), theme.get("font", "default"), sett("font")))
+            text = self._group(_("Text and background effect"))
+            text.add(self._font_row(_("Font for all widgets"), theme("font"), sett("font")))
             text.add(self._combo_row(_("Background effect"), [("none", _("None")), ("scanlines", _("Scanlines")),
                                                               ("grid", _("Grid")), ("dots", _("Dots"))],
-                                     theme["bg_effect"], sett("bg_effect")))
-            text.add(self._scale_row(_("Effect strength"), 0, 100, theme["bg_effect_strength"],
+                                     theme("bg_effect"), sett("bg_effect")))
+            text.add(self._scale_row(_("Effect strength"), 0, 100, theme("bg_effect_strength"),
                                      sett("bg_effect_strength")))
-            text.add(self._color_row(_("Effect colour"), theme["bg_effect_color"], sett("bg_effect_color")))
+            text.add(self._color_row(_("Effect colour"), theme("bg_effect_color"), sett("bg_effect_color")))
             text.add(self._combo_row(_("Readability panels"), [("auto", _("Automatic (bright or busy areas)")),
                                                                ("always", _("Always")), ("off", _("Never"))],
-                                     theme["contrast_assist"], sett("contrast_assist"),
+                                     theme("contrast_assist"), sett("contrast_assist"),
                                      _("Adds a dark translucent panel behind widgets that would be hard to read.")))
-            anim = self._group(self.appearance_page, self._appearance_groups, _("Animations and alerts"))
-            anim.add(self._switch_row(_("Animations"), theme["animations"], sett("animations"),
+            anim = self._group(_("Animations and alerts"))
+            anim.add(self._switch_row(_("Animations"), theme("animations"), sett("animations"),
                                       _("Fan spin, smooth values and pulses.")))
-            anim.add(self._switch_row(_("Reduce motion"), theme["reduce_motion"], sett("reduce_motion")))
-            anim.add(self._scale_row(_("Animation speed (%)"), 25, 300, theme["speed"], sett("speed")))
-            anim.add(self._switch_row(_("Pulse on critical values"), theme["pulse"], sett("pulse")))
-            anim.add(self._switch_row(_("Alerts"), theme["alerts"], sett("alerts"),
+            anim.add(self._switch_row(_("Reduce motion"), theme("reduce_motion"), sett("reduce_motion")))
+            anim.add(self._scale_row(_("Animation speed (%)"), 25, 300, theme("speed"), sett("speed")))
+            anim.add(self._switch_row(_("Pulse on critical values"), theme("pulse"), sett("pulse")))
+            anim.add(self._switch_row(_("Alerts"), theme("alerts"), sett("alerts"),
                                       _("Turns every visual alert off when disabled.")))
-            anim.add(self._spin_row(_("Hysteresis"), 0, 20, 1, theme["hysteresis"], sett("hysteresis"), digits=1,
+            anim.add(self._spin_row(_("Hysteresis"), 0, 20, 1, theme("hysteresis"), sett("hysteresis"), digits=1,
                                     subtitle=_("How far a value must drop before an alert ends.")))
-            anim.add(self._spin_row(_("Cooldown (s)"), 0, 120, 1, theme["cooldown"], sett("cooldown"), digits=0,
+            anim.add(self._spin_row(_("Cooldown (s)"), 0, 120, 1, theme("cooldown"), sett("cooldown"), digits=0,
                                     subtitle=_("Minimum time before an alert can calm down.")))
         finally:
             self._syncing = False
 
     def _apply_preset(self, name):
         self.state.apply_preset(name)
-        self._refresh_appearance()
-        self._refresh_background()
-        self.window.toast(_("Preset applied. Ctrl+Z restores the previous layout."))
+        self.window.toast(_("Preset applied. Ctrl+Z restores the previous layout."), (_("Undo"), self._undo))
 
     def _build_thumbnails(self):
         theme = KojiroTheme(REGISTRY["kojiro"])
@@ -1145,11 +1280,12 @@ class KojiroPage:
     def _refresh_general(self):
         self._syncing = True
         try:
-            self._clear(self.general_page, self._general_groups)
-            mine = self._group(self.general_page, self._general_groups, _("My presets"),
+            self._start("general")
+            mine = self._group(_("My presets"),
                                _("Saved on this computer for your user."))
-            for name, path in store.list_user_presets():
-                row = Adw.ActionRow(title=name)
+            saved, damaged = store.read_user_presets()
+            for name, path in saved:
+                row = ui.plain_row(name)
                 use = Gtk.Button(label=_("Use"), valign=Gtk.Align.CENTER)
                 use.connect("clicked", lambda _b, p=path: self._load_preset(p))
                 delete = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
@@ -1159,10 +1295,12 @@ class KojiroPage:
                 row.add_suffix(use)
                 row.add_suffix(delete)
                 mine.add(row)
+            if damaged:
+                mine.add(ui.plain_row(_("Files that could not be read"), ", ".join(damaged)))
             save = Gtk.Button(label=_("Save current layout as preset…"), halign=Gtk.Align.END, margin_top=6)
             save.connect("clicked", lambda *_: self._save_preset())
             mine.add(save)
-            share = self._group(self.general_page, self._general_groups, _("Import and export"),
+            share = self._group(_("Import and export"),
                                 _("Share layouts as a .json file, or as a package that can include the wallpaper."))
             for label, handler in ((_("Export layout (.json)…"), lambda: self._export(False)),
                                    (_("Export package (.kojiro.zip)…"), lambda: self._export(True)),
@@ -1175,31 +1313,40 @@ class KojiroPage:
             restore.add_suffix(Gtk.Image.new_from_icon_name("edit-undo-symbolic"))
             restore.connect("activated", lambda *_: self._apply_preset("cyberpunk"))
             share.add(restore)
-            lay = self._group(self.general_page, self._general_groups, _("Layout"),
+            lay = self._group(_("Layout"),
                               _("Positions are stored relative to a reference resolution; anchors keep widgets in "
                                 "place on other screens."))
-            ref = self.state.ref()
-            lay.add(Adw.ActionRow(title=_("Reference resolution"), subtitle=f"{ref[0]}×{ref[1]}"))
+            ref = Adw.ActionRow(title=_("Reference resolution"))
+            self._follow(ref.set_subtitle, lambda: "{}×{}".format(*self.state.ref()))
+            lay.add(ref)
             rebase = Adw.ActionRow(title=_("Use the preview resolution as reference"),
                                    subtitle=_("Keeps every widget where it is now"), activatable=True)
-            rebase.connect("activated", lambda *_: (self.state.rebase(), self._refresh_general()))
+            rebase.connect("activated", lambda *_: self.state.rebase())
             lay.add(rebase)
-            portrait = Adw.ActionRow(
-                title=_("Portrait layout"),
-                subtitle=_("Automatic (rearranged from the landscape layout)") if self.state.portrait_is_auto()
-                else _("Customised"))
-            if not self.state.portrait_is_auto():
-                reset = Gtk.Button(label=_("Back to automatic"), valign=Gtk.Align.CENTER)
-                reset.connect("clicked", lambda *_: (self.state.reset_portrait(), self._refresh_general()))
-                portrait.add_suffix(reset)
+            portrait = Adw.ActionRow(title=_("Portrait layout"))
+            reset = Gtk.Button(label=_("Back to automatic"), valign=Gtk.Align.CENTER)
+            reset.connect("clicked", lambda *_: self.state.reset_portrait())
+            portrait.add_suffix(reset)
+
+            def show_portrait(automatic):
+                portrait.set_subtitle(_("Automatic (rearranged from the landscape layout)") if automatic
+                                      else _("Customised"))
+                reset.set_visible(not automatic)
+            self._follow(show_portrait, self.state.portrait_is_auto)
             lay.add(portrait)
-            lay.add(self._spin_row(_("Grid size (px)"), 4, 64, 2, self.canvas.grid,
+            common = Adw.ActionRow(title=_("Use the common layout"),
+                                   subtitle=_("Removes the layout this display has of its own"), activatable=True)
+            common.add_suffix(Gtk.Image.new_from_icon_name("edit-undo-symbolic"))
+            common.connect("activated", lambda *_: self._use_common_layout())
+            self._follow(common.set_visible, lambda: self.target_id is not None)
+            lay.add(common)
+            lay.add(self._spin_row(_("Grid size (px)"), 4, 64, 2, lambda: self.canvas.grid,
                                    lambda v: self._canvas_flag("grid", v)))
-            lay.add(self._spin_row(_("Safe margin (px)"), 0, 64, 1, self.canvas.margin,
+            lay.add(self._spin_row(_("Safe margin (px)"), 0, 64, 1, lambda: self.canvas.margin,
                                    lambda v: self._canvas_flag("margin", v)))
-            lay.add(self._switch_row(_("Show overlaps of the selection"), self.canvas.show_overlaps,
+            lay.add(self._switch_row(_("Show overlaps of the selection"), lambda: self.canvas.show_overlaps,
                                      lambda v: self._canvas_flag("show_overlaps", v)))
-            keys = self._group(self.general_page, self._general_groups, _("Keyboard"))
+            keys = self._group(_("Keyboard"))
             for combo, action in (("← ↑ → ↓", _("Move 1 px (Shift: 10 px)")), ("Del", _("Delete")),
                                   ("Ctrl+Z / Ctrl+Shift+Z", _("Undo / redo")), ("Ctrl+D", _("Duplicate")),
                                   ("Ctrl+A", _("Select all")), ("Ctrl+G", _("Group (Shift: ungroup)")),
@@ -1221,15 +1368,32 @@ class KojiroPage:
 
         def done(_d, response):
             name = entry.get_text().strip()
-            if response == "save" and name:
-                try:
-                    store.save_user_preset(name, self.state.config)
-                    self.window.toast(_("Preset saved."))
-                except OSError as error:
-                    self.window._error(_("Could not save the preset"), str(error))
-                self._refresh_general()
+            if response != "save" or not name:
+                return
+            if store.find_user_preset(name):
+                self._confirm_replace_preset(name)
+            else:
+                self._write_preset(name)
         dialog.connect("response", done)
         dialog.present(self.window)
+
+    def _confirm_replace_preset(self, name):
+        dialog = Adw.AlertDialog(heading=_("Replace this preset?"),
+                                 body=_("There is already a preset called “{name}”.").format(name=name))
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("replace", _("Replace"))
+        dialog.set_response_appearance("replace", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.connect("response", lambda _d, response: response == "replace" and self._write_preset(name))
+        dialog.present(self.window)
+
+    def _write_preset(self, name):
+        try:
+            store.save_user_preset(name, self.state.config)
+            self.window.toast(_("Preset saved."))
+        except OSError as error:
+            self.window._error(_("Could not save the preset"), str(error))
+        self._refresh_general()
 
     def _load_preset(self, path):
         try:
@@ -1242,15 +1406,23 @@ class KojiroPage:
 
     def _delete_preset(self, path):
         try:
+            with open(path, "rb") as handle:
+                content = handle.read()
             store.delete_user_preset(path)
         except (store.StoreError, OSError) as error:
             self.window._error(_("Could not delete the preset"), str(error))
+        else:
+            self.window.toast(_("Preset deleted."), (_("Undo"), lambda: self._restore_preset(path, content)))
+        self._refresh_general()
+
+    def _restore_preset(self, path, content):
+        try:
+            settings.atomic_write(path, content, 0o600)
+        except OSError as error:
+            self.window._error(_("Could not save the preset"), str(error))
         self._refresh_general()
 
     def _after_replace(self, problems):
-        self._refresh_background()
-        self._refresh_appearance()
-        self._refresh_general()
         if problems:
             self.window.toast(ngettext("Loaded; {n} invalid value was replaced by its default.",
                                        "Loaded; {n} invalid values were replaced by defaults.", len(problems)).format(
@@ -1264,14 +1436,17 @@ class KojiroPage:
         dialog.save(self.window, None, lambda d, r: self._export_to(d, r, package))
 
     def _export_to(self, dialog, result, package):
-        try:
-            path = dialog.save_finish(result).get_path()
-        except GLib.Error:
+        path = chosen_path(self.window, dialog.save_finish, result)
+        if path is None:
             return
         name = self.state.config.get("preset") or "Kojiro"
         if not package:
-            store.export_json(self.state.config, path, name)
-            self.window.toast(_("Layout exported."))
+            try:
+                store.export_json(self.state.config, path, name)
+            except OSError as error:
+                self.window._error(_("Could not export"), str(error))
+            else:
+                self.window.toast(_("Layout exported."))
             return
         wallpaper_id = model.uses_user_wallpaper(self.state.config)
 
@@ -1314,9 +1489,8 @@ class KojiroPage:
         dialog.open(self.window, None, self._import_chosen_layout)
 
     def _import_chosen_layout(self, dialog, result):
-        try:
-            path = dialog.open_finish(result).get_path()
-        except GLib.Error:
+        path = chosen_path(self.window, dialog.open_finish, result)
+        if path is None:
             return
 
         def worker():
@@ -1325,13 +1499,9 @@ class KojiroPage:
                     package = store.read_package(path)
                     config, problems = package["config"], package["problems"]
                     if package["wallpaper"]:
-                        if _store_writable():
-                            image_id = store.save_wallpaper(package["wallpaper"])
-                        else:
-                            ok, message = self.run_helper(["import-wallpaper"], package["wallpaper"])
-                            if not ok:
-                                raise store.StoreError(message)
-                            image_id = message
+                        image_id, error = import_image(self.run_helper, lambda: package["wallpaper"])
+                        if error:
+                            raise store.StoreError(error)
                         config["wallpaper"]["source"] = f"user:{image_id}"
                 else:
                     _name, config, problems = store.load_preset_file(path)
@@ -1346,6 +1516,7 @@ class KojiroPage:
             return False
         wallpaper.clear_cache()
         self.state.replace(config)
+        self._refresh_background()          # the package may have brought an image
         self._after_replace(problems)
         return False
 
@@ -1353,17 +1524,17 @@ class KojiroPage:
     def _refresh_advanced(self):
         if self.inspector.get_visible_child_name() != "advanced":
             return
-        self._clear(self.advanced_page, self._advanced_groups)
+        self._start("advanced")
         stats = telemetry.snapshot()
-        sensors = self._group(self.advanced_page, self._advanced_groups, _("Sensors on this computer"),
+        sensors = self._group(_("Sensors on this computer"),
                               _("What the widgets can show. Optional sensors are read only while a visible widget "
                                 "uses them."))
         cpu_temp = stats.get("cpu_temp_value")
         crit = stats.get("cpu_temp_crit")
-        sensors.add(Adw.ActionRow(title=_("CPU"), subtitle=f"{stats.get('cpu_model') or '?'} · "
-                                  f"{kdata.temperature_text(cpu_temp)}"
-                                  + (f" · {_('limit')} {crit:.0f}°C" if crit
-                                     else f" · {_('no hardware limit reported')}")))
+        sensors.add(ui.plain_row(_("CPU"), f"{stats.get('cpu_model') or '?'} · "
+                                 f"{kdata.temperature_text(cpu_temp)}"
+                                 + (f" · {_('limit')} {crit:.0f}°C" if crit
+                                    else f" · {_('no hardware limit reported')}")))
         for index, gpu in enumerate(stats.get("gpus") or []):
             if not gpu.get("path"):
                 continue
@@ -1371,17 +1542,17 @@ class KojiroPage:
             if gpu.get("mem_total_mb"):
                 parts.append(f"VRAM {kdata.size_text(gpu['mem_total_mb'])}")
             parts.append(_("video encode/decode: {v}").format(v=gpu.get("video_engine") or _("not reported")))
-            sensors.add(Adw.ActionRow(title=f"GPU {index}: {gpu.get('name')}", subtitle=" · ".join(parts)))
+            sensors.add(ui.plain_row(f"GPU {index}: {gpu.get('name')}", " · ".join(parts)))
         fans = telemetry.find_fans()
-        sensors.add(Adw.ActionRow(title=_("Fans"), subtitle=", ".join(f["id"] for f in fans) or _("none reported")))
+        sensors.add(ui.plain_row(_("Fans"), ", ".join(f["id"] for f in fans) or _("none reported")))
         disks = stats.get("disks") or {}
         for mount, entry in disks.items():
             if entry.get("available"):
-                sensors.add(Adw.ActionRow(title=_("Disk {m}").format(m=mount), subtitle=(
+                sensors.add(ui.plain_row(_("Disk {m}").format(m=mount), (
                     f"{entry.get('device') or '?'} · {entry['percent']:.0f}% · "
                     + (kdata.temperature_text(entry.get("temp")) if entry.get("temp") is not None
                        else _("no temperature sensor")))))
-        perf = self._group(self.advanced_page, self._advanced_groups, _("Rendering"))
+        perf = self._group(_("Rendering"))
         perf.add(Adw.ActionRow(title=_("Last preview frame"), subtitle=f"{self.worker.render_ms:.1f} ms"))
         perf.add(Adw.ActionRow(title=_("Cached widget layers"), subtitle=str(len(self.worker.theme.layers))))
         needs = kdata.needs(self.state.widgets())

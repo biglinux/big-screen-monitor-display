@@ -17,6 +17,7 @@ Presets and packages
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import struct
@@ -24,10 +25,13 @@ import zipfile
 import zlib
 
 from .. import settings as settings_mod
+from ..i18n import _
 from . import model
 
+log = logging.getLogger("bsmd.kojiro")
+
 MAX_SOURCE_BYTES = 64 * 1024 * 1024        # file chosen by the user
-MAX_SOURCE_PIXELS = 50_000_000
+MAX_SOURCE_PIXELS = 100_000_000
 MAX_LONG_SIDE = 2560
 MAX_WALLPAPER_BYTES = 8 * 1024 * 1024       # normalised PNG
 MAX_WALLPAPERS = 64
@@ -36,6 +40,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PACKAGE_ENTRIES = {"config.json": MAX_PRESET_BYTES, "metadata.json": 16 * 1024, "thumbnail.png": 1024 * 1024,
                    "wallpaper.png": MAX_WALLPAPER_BYTES}
 PACKAGE_FORMAT = "kojiro-package"
+MAX_PACKAGE_BYTES = 12 * 1024 * 1024
 
 
 class StoreError(Exception):
@@ -85,8 +90,6 @@ def check_png(data):
     seen_end = False
     while offset + 12 <= len(data):
         length, kind = struct.unpack(">I4s", data[offset:offset + 8])
-        if length > len(data):
-            raise StoreError("broken PNG chunk")
         chunk = data[offset + 8:offset + 8 + length]
         crc = data[offset + 8 + length:offset + 12 + length]
         if (len(chunk) != length or len(crc) != 4
@@ -124,21 +127,7 @@ def save_wallpaper(data, directory=None):
         return image_id
     if len(list_wallpapers(directory)) >= MAX_WALLPAPERS:
         raise StoreError(f"too many wallpapers (limit {MAX_WALLPAPERS}); remove some first")
-    tmp = os.path.join(directory, f".{image_id}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, target)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    settings_mod.atomic_write(target, data, durable=True)
     return image_id
 
 
@@ -149,34 +138,51 @@ def delete_wallpaper(image_id, directory=None):
     os.unlink(path)
 
 
+def _too_large():
+    return StoreError(_("The image is too large."))
+
+
+def _unreadable(reason):
+    log.warning("image refused: %s", reason)
+    return StoreError(_("The file is not an image that can be read."))
+
+
 def normalize_image(path):
     """Decode a user image (as the user) and return clean PNG bytes."""
-    from PIL import Image, ImageOps
     try:
-        size = os.path.getsize(path)
+        with open(path, "rb") as handle:
+            if os.fstat(handle.fileno()).st_size > MAX_SOURCE_BYTES:
+                raise _too_large()
+            head = handle.read(512)
+            if head.lstrip().startswith((b"<?xml", b"<svg")) or b"<svg" in head:
+                return _rasterize_svg(path)
+            return _encode(_decode(handle))
     except OSError as error:
         raise StoreError(str(error)) from error
-    if size > MAX_SOURCE_BYTES:
-        raise StoreError("file too large")
-    with open(path, "rb") as handle:
-        head = handle.read(512)
-    if head.lstrip().startswith((b"<?xml", b"<svg")) or b"<svg" in head:
-        return _rasterize_svg(path)
-    Image.MAX_IMAGE_PIXELS = MAX_SOURCE_PIXELS
+
+
+def _decode(handle):
+    from PIL import Image, ImageOps
     try:
-        with Image.open(path) as image:
+        handle.seek(0)
+        with Image.open(handle) as image:
             if image.format not in ("PNG", "JPEG", "WEBP", "BMP", "GIF", "TIFF"):
-                raise StoreError(f"unsupported format {image.format}")
+                raise _unreadable(f"format {image.format}")
+            if image.width * image.height > MAX_SOURCE_PIXELS:
+                raise _too_large()
             image.verify()
-        with Image.open(path) as image:
+        handle.seek(0)
+        with Image.open(handle) as image:
             image.seek(0)                       # animated GIF/WebP: first frame
             image = ImageOps.exif_transpose(image)
             image.load()
+            return image
     except StoreError:
         raise
-    except Exception as error:  # noqa: BLE001 - every decoder error is just "invalid image"
-        raise StoreError(f"invalid image: {error}") from error
-    return _encode(image)
+    except Image.DecompressionBombError as error:
+        raise _too_large() from error
+    except Exception as error:  # noqa: BLE001 - every decoder error is just "not an image"
+        raise _unreadable(error) from error
 
 
 def _rasterize_svg(path):
@@ -230,30 +236,46 @@ def _slug(name):
     return slug or "preset"
 
 
+def find_user_preset(name, directory=None):
+    """File of the user preset with this name, or None."""
+    return next((path for stored, path in read_user_presets(directory)[0] if stored == name[:40]), None)
+
+
+def _free_preset_path(name, directory):
+    path, number = os.path.join(directory, f"{_slug(name)}.json"), 1
+    while os.path.lexists(path):
+        number += 1
+        path = os.path.join(directory, f"{_slug(name)}-{number}.json")
+    return path
+
+
 def save_user_preset(name, config, directory=None):
+    """Write the preset over the one with the same name, or in a file of its own."""
     directory = directory or presets_dir()
     os.makedirs(directory, exist_ok=True)
     clean, _problems = model.validate(config)
     clean["preset"] = name[:40]
-    path = os.path.join(directory, f"{_slug(name)}.json")
+    path = find_user_preset(name, directory) or _free_preset_path(name, directory)
     settings_mod.atomic_write_json(path, {"format": "kojiro-preset", "name": name[:40], "config": clean}, 0o600)
     return path
 
 
-def list_user_presets(directory=None):
+def read_user_presets(directory=None):
+    """([(name, path)] of the presets, file names of those that cannot be read)."""
     directory = directory or presets_dir()
-    result = []
+    presets, damaged = [], []
     try:
         names = sorted(os.listdir(directory))
     except OSError:
-        return []
+        return presets, damaged
     for name in names:
         if name.endswith(".json"):
+            path = os.path.join(directory, name)
             try:
-                result.append((load_preset_file(os.path.join(directory, name))[0], os.path.join(directory, name)))
+                presets.append((load_preset_file(path)[0], path))
             except StoreError:
-                continue
-    return result
+                damaged.append(name)
+    return presets, damaged
 
 
 def delete_user_preset(path, directory=None):
@@ -269,7 +291,7 @@ def load_preset_file(path):
         if os.path.getsize(path) > MAX_PRESET_BYTES:
             raise StoreError("file too large")
         with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
+            data = settings_mod.parse_json(handle.read())
     except (OSError, ValueError) as error:
         raise StoreError(f"cannot read {os.path.basename(path)}: {error}") from error
     return parse_preset(data)
@@ -301,7 +323,8 @@ def export_package(config, path, name="Kojiro", thumbnail_png=None, include_wall
     """Zip with config, metadata, thumbnail and (optionally) the imported wallpaper."""
     clean, _problems = model.validate(config)
     wallpaper = model.uses_user_wallpaper(clean)
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         if wallpaper and include_wallpaper:
             source = wallpaper_path(wallpaper, store_dir)
             if source:
@@ -316,13 +339,14 @@ def export_package(config, path, name="Kojiro", thumbnail_png=None, include_wall
                                                      ensure_ascii=False))
         if thumbnail_png:
             archive.writestr("thumbnail.png", thumbnail_png)
+    settings_mod.atomic_write(path, content.getvalue())
 
 
 def read_package(path):
     """Validated contents: {"name", "config", "problems", "wallpaper": bytes|None, "thumbnail": bytes|None}."""
     try:
         archive = zipfile.ZipFile(path)
-    except (OSError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as error:
         raise StoreError(f"not a Kojiro package: {error}") from error
     with archive:
         entries = {}
@@ -330,17 +354,24 @@ def read_package(path):
         for info in archive.infolist():
             if info.filename not in PACKAGE_ENTRIES or info.is_dir():
                 raise StoreError(f"unexpected entry {info.filename!r}")
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise StoreError(f"{info.filename}: unknown compression")
             if info.file_size > PACKAGE_ENTRIES[info.filename]:
                 raise StoreError(f"{info.filename} too large")
             if info.compress_size and info.file_size / info.compress_size > 200:
                 raise StoreError(f"{info.filename}: suspicious compression ratio")
             total += info.file_size
-            if total > 12 * 1024 * 1024:
+            if total > MAX_PACKAGE_BYTES:
                 raise StoreError("package too large")
-            entries[info.filename] = archive.read(info)
+            try:
+                with archive.open(info) as entry:
+                    # Bounded: the declared size is the sender's word, ZipFile.read inflates everything first.
+                    entries[info.filename] = entry.read(info.file_size)
+            except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+                raise StoreError(f"cannot read {info.filename}: {error}") from error
     try:
-        metadata = json.loads(entries.get("metadata.json", b"{}").decode("utf-8"))
-        config = json.loads(entries["config.json"].decode("utf-8"))
+        metadata = settings_mod.parse_json(entries.get("metadata.json", b"{}").decode("utf-8"))
+        config = settings_mod.parse_json(entries["config.json"].decode("utf-8"))
     except (KeyError, UnicodeDecodeError, ValueError) as error:
         raise StoreError(f"invalid package: {error}") from error
     if not isinstance(metadata, dict) or metadata.get("format", PACKAGE_FORMAT) != PACKAGE_FORMAT:
@@ -348,6 +379,7 @@ def read_package(path):
     wallpaper = entries.get("wallpaper.png")
     if wallpaper is not None:
         check_png(wallpaper)
+        wallpaper = _encode(_decode(io.BytesIO(wallpaper)))
     if isinstance(config, dict) and isinstance(config.get("wallpaper"), dict) and \
             config["wallpaper"].get("source") == "package:wallpaper":
         config["wallpaper"]["source"] = "builtin:cyberpunk"      # replaced after the import

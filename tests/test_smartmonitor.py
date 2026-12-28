@@ -2,17 +2,30 @@
 dashboard layout and the driver's flash + live-values flow against a fake panel
 that answers YMODEM like the firmware."""
 
+import contextlib
+import copy
 import datetime
+import itertools
 import json
 import os
+import random
+import re
+import subprocess
+import sys
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
+import smartmonitor_readouts
+from PIL import ImageChops
 from bsmd import runtime, settings, telemetry
 from bsmd.displays import discovery, registry
-from bsmd.displays.base import TELEMETRY, DisplayError
+from bsmd.displays.base import DISCONNECTED, TELEMETRY, DisplayError
 from bsmd.displays.smartmonitor import driver as sm_driver
-from bsmd.displays.smartmonitor import imgdat, layout, protocol
+from bsmd.displays.smartmonitor import capture, fields, imgdat, layout, protocol, settled
+from bsmd.kojiro import data as kojiro_data
+from bsmd.kojiro import model as kojiro_model
 
 # ---------------------------------------------------------------- protocol
 
@@ -35,6 +48,8 @@ def test_sensor_reports_split_at_20_pairs_and_clamp():
     pairs = {first[2 + 3 * i]: int.from_bytes(first[3 + 3 * i:5 + 3 * i], "big") for i in range(20)}
     assert pairs[5] == 0 and pairs[6] == 0xFFFF
     assert reports[1][1:3] == bytes([protocol.SENSOR, 2])
+    # Channels are one byte, and 0 is not one.
+    assert protocol.sensor_reports({0: 1, 256: 1, 257: 1}) == []
 
 
 def test_datetime_report_carries_the_backlight():
@@ -65,7 +80,7 @@ def stats():
     collector = telemetry.Collector()
     collector.prime()
     collector.sample_once()
-    return telemetry.snapshot()
+    return dict(telemetry.snapshot(), cpu_power_status="ok")          # one sample: power still warms up
 
 
 def test_dashboard_fits_the_firmware_budget_and_round_trips(stats):
@@ -106,6 +121,12 @@ def test_theme_check_refuses_what_the_panel_cannot_serve():
     assert any("number widgets" in p for p in theme.check())
     with pytest.raises(ValueError):
         imgdat.compile_theme(theme)
+
+
+@pytest.mark.parametrize("widths,height,size", [((1,) * 11, 2, 22), ((1,) * 12, 2, 23)])
+def test_atlas_that_would_read_past_its_cells_is_refused(widths, height, size):
+    with pytest.raises(ValueError):
+        imgdat.Atlas(widths, height, bytes(size))
 
 
 def test_layout_key_follows_the_look_not_the_values(stats):
@@ -211,6 +232,7 @@ class FakePanel:
                 name, _, rest = body.partition(b"\x00")
                 if name:
                     self.size = int(rest.split(b"\x00")[0])
+                    self.received.clear()
                     self._ack(protocol.ACK_MORE)
                 else:
                     self.state = "theme"
@@ -221,17 +243,35 @@ class FakePanel:
             self._ack(protocol.ACK_DONE if done else protocol.ACK_MORE)
 
 
+class DyingPanel(FakePanel):
+    """Takes every block and drops off USB before the last acknowledgement."""
+
+    def __init__(self):
+        super().__init__()
+        self.uploads = 0
+
+    def _handle(self, payload):
+        super()._handle(payload)
+        if self.state == "ymodem" and self.received and len(self.received) >= self.size and self.inbox:
+            self.inbox.clear()
+            self.state, self.fd = "theme", None
+            self.received.clear()
+            self.uploads += 1
+
+
 @pytest.fixture
 def make_driver(tmp_path, monkeypatch):
+    monkeypatch.setattr(sm_driver, "_FAILED_UPLOADS", {})
+    monkeypatch.setattr(sm_driver, "_SHOWN", {})
     monkeypatch.setattr(sm_driver, "find_hidraw", lambda _path, sysfs=None: "/dev/hidraw-fake")
     monkeypatch.setattr(sm_driver.time, "sleep", lambda _s: None)
     monkeypatch.setattr(sm_driver, "RESTART_VANISH", 0.0)
     monkeypatch.setattr(sm_driver.os.path, "exists", lambda _p: True)
 
     def dashboard(theme_spec, settings_, stats_, progress=None):
-        dash = layout.dashboard_spec(settings_, stats_)
-        key, data = layout.dashboard_compiled(dash)
-        return layout.Compiled(key, data, None, dash)
+        dash = layout.dashboard_spec(settings_, stats_, theme_spec["missing"])
+        _key, data = layout.dashboard_compiled(dash)
+        return layout.Compiled(layout.key(theme_spec), data, None, dash)
     monkeypatch.setattr(layout, "compiled", dashboard)
 
     def make(panel):
@@ -241,6 +281,23 @@ def make_driver(tmp_path, monkeypatch):
         drv.background_capture = False
         return drv
     return make
+
+
+def test_a_block_always_refused_ends_the_upload(make_driver, stats):
+    class Refusing(FakePanel):
+        refused = 0
+
+        def _handle(self, payload):
+            super()._handle(payload)
+            if self.received:
+                self.received.clear()
+                self.refused += 1
+                self.inbox[:] = [bytes([protocol.NAK]) + bytes(63)]
+    panel = Refusing()
+    drv = make_driver(panel)
+    with pytest.raises(DisplayError, match="refused 5 times"):
+        drv._upload(layout.dashboard_compiled(layout.dashboard_spec(settings.defaults(), stats))[1])
+    assert panel.refused == sm_driver.BLOCK_RETRIES
 
 
 def test_driver_flashes_once_then_pushes_values(make_driver, stats):
@@ -256,7 +313,7 @@ def test_driver_flashes_once_then_pushes_values(make_driver, stats):
     assert any(s.startswith("block ") for s in steps)
     with open(drv.state_path, encoding="utf-8") as handle:
         saved = json.load(handle)
-    assert saved["layout"] == drv.picture.key and saved["bytes"] == len(data)
+    assert saved["layout"] == drv.picture.look
     sensors = [w for w in panel.writes if w[0] == protocol.SENSOR]
     stamp = [w for w in panel.writes if w[0] == protocol.DATETIME][-1]
     assert sensors and stamp[10] == 40
@@ -267,7 +324,43 @@ def test_driver_flashes_once_then_pushes_values(make_driver, stats):
     assert all(w[0] in (protocol.SENSOR, protocol.DATETIME) for w in new)
     # A new driver (service restart) trusts the remembered layout.
     again = make_driver(FakePanel())
-    assert again.flashed == drv.picture.key
+    assert again.flashed == drv.picture.look
+
+
+@pytest.mark.parametrize("size", [protocol.THEME_MIN - 1, protocol.THEME_MAX + 1])
+def test_picture_of_an_impossible_size_never_reaches_the_panel(make_driver, size):
+    panel = FakePanel()
+    drv = make_driver(panel)
+    writes = len(panel.writes)
+    with pytest.raises(DisplayError, match="out of range"):
+        drv.flash(layout.Compiled("k", bytes(size), None, {}))
+    assert len(panel.writes) == writes
+
+
+class OddAnswers(FakePanel):
+    """Answers the last block, or the end of the file, with something else."""
+
+    def __init__(self, at_end):
+        super().__init__()
+        self.at_end = at_end
+
+    def _handle(self, payload):
+        end = self.state == "ymodem" and not self.buffer and payload[0] == protocol.EOT
+        super()._handle(payload)
+        if end and self.at_end:
+            self.inbox[:] = [bytes([protocol.NAK]) + bytes(63)]
+
+    def _ack(self, value):
+        super()._ack(0x55 if value == protocol.ACK_DONE and not self.at_end else value)
+
+
+@pytest.mark.parametrize("at_end,what", [(False, "acknowledgement 85"), (True, "end of file refused")])
+def test_upload_with_an_unexpected_answer_is_not_taken_as_done(make_driver, stats, monkeypatch, at_end, what):
+    monkeypatch.setattr(sm_driver, "UPLOAD_ATTEMPTS", 1)
+    drv = make_driver(OddAnswers(at_end))
+    with pytest.raises(DisplayError, match=what):
+        drv.present(drv.build_frame(dict(settings.defaults()), stats))
+    assert drv.flashed is None
 
 
 def test_driver_follows_a_panel_that_restarts_on_reset(make_driver, stats):
@@ -322,6 +415,156 @@ def test_driver_flash_stops_when_the_service_stops(make_driver, stats):
     assert drv.flashed is None                                        # nothing remembered: flash again later
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    """The driver's clock, [seconds]: each reading moves it, so waits for an answer end."""
+    now = [1000.0]
+
+    def monotonic():
+        now[0] += 0.01
+        return now[0]
+    monkeypatch.setattr(sm_driver.time, "monotonic", monotonic)
+    return now
+
+
+def test_an_upload_cut_short_forgets_the_picture_it_erased(make_driver, stats):
+    base = dict(settings.defaults())
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    shown = drv.flashed
+    drv.on_progress = lambda what: what.startswith("block 2")
+    with pytest.raises(DisplayError, match="interrupted"):
+        drv.present(drv.build_frame(dict(base, name="Second"), stats))
+    assert drv.flashed is None
+    again = make_driver(FakePanel())                                  # service restart, back on the old look
+    again.present(again.build_frame(base, stats))
+    assert again.uploads == 1 and again.flashed == shown
+
+
+def test_a_refused_upload_keeps_the_picture_on_the_panel(make_driver, stats, clock):
+    base = dict(settings.defaults())
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    shown = drv.flashed
+    drv.hid = SilentPanel()
+    drv.hid.open()
+    with pytest.raises(DisplayError):
+        drv.present(drv.build_frame(dict(base, name="Second"), stats))
+    assert drv.flashed == shown                                       # nothing was erased
+
+
+def test_failed_uploads_wait_longer_each_time(make_driver, stats, clock):
+    base = dict(settings.defaults(), brightness=40)
+    panel = DyingPanel()
+
+    def frame():
+        """One frame of a driver made anew after every error, as the runtime does."""
+        drv = make_driver(panel)
+        drv.present(drv.build_frame(base, stats))
+        return drv
+    uploads = []
+    for wait in (60, 120, 240):
+        with pytest.raises(DisplayError, match="waits"):
+            frame()
+        uploads.append(panel.uploads)
+        until = sm_driver._FAILED_UPLOADS["1-1"].until
+        assert wait - 1 < until - clock[0] <= wait
+        clock[0] = until - 5
+        panel.writes.clear()
+        frame()                                                       # waiting: no error, the clock goes on
+        assert panel.uploads == uploads[-1]
+        assert {w[0] for w in panel.writes} == {protocol.DATETIME}
+        clock[0] = until + 1
+    assert uploads == sorted(set(uploads))                            # each wait ended in another try
+    sm_driver._FAILED_UPLOADS["1-1"].failures = 30
+    with pytest.raises(DisplayError, match="waits 60 min"):           # never more than an hour
+        frame()
+    clock[0] += 3601
+    panel = FakePanel()
+    assert frame().uploads == 1 and "1-1" not in sm_driver._FAILED_UPLOADS
+
+
+def test_the_old_picture_stays_live_while_the_next_waits(make_driver, stats, clock, monkeypatch):
+    base = dict(settings.defaults())
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+
+    def gone(_data):
+        raise DisplayError(DISCONNECTED, "vanished before the first block")
+    monkeypatch.setattr(drv, "upload", gone)
+    second = dict(base, name="Second")
+    with pytest.raises(DisplayError, match="waits 1 min"):
+        drv.present(drv.build_frame(second, stats))
+    again = make_driver(FakePanel())
+    again.present(again.build_frame(second, stats))
+    assert again.uploads == 0 and again.retry_in() > 0
+    assert protocol.SENSOR in {w[0] for w in again.hid.writes}
+
+
+@pytest.mark.parametrize("change", ["theme", "replug"])
+def test_a_failed_upload_does_not_hold_back(change, make_driver, stats, clock, monkeypatch):
+    address = ["1:7"]
+    monkeypatch.setattr(sm_driver, "usb_address", lambda _path: address[0])
+    base = dict(settings.defaults())
+    drv = make_driver(DyingPanel())
+    with pytest.raises(DisplayError, match="waits"):
+        drv.present(drv.build_frame(base, stats))
+    address[0] = "1:8"                                                # the panel restarted by itself
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    assert drv.uploads == 0 and drv.retry_in() > 0
+    clock[0] += sm_driver.REENUMERATE_WAIT + 1
+    drv.present(drv.build_frame(base, stats))
+    assert drv.uploads == 0
+    if change == "theme":
+        base["theme"] = "gkrellm"
+    else:
+        address[0] = "1:9"
+        drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    assert drv.uploads == 1 and drv.retry_in() is None
+
+
+def test_a_panel_that_keeps_dropping_off_usb_is_not_flashed_each_time(make_driver, stats, clock, monkeypatch):
+    address = [0]
+    monkeypatch.setattr(sm_driver, "usb_address", lambda _path: f"1:{address[0]}")
+    base, panel = dict(settings.defaults()), DyingPanel()
+    end = clock[0] + 3 * 3600
+    while clock[0] < end:
+        address[0] += 1
+        drv = make_driver(panel)
+        for _ in range(2):                                            # seen again before it goes
+            with contextlib.suppress(DisplayError):
+                drv.present(drv.build_frame(base, stats))
+            clock[0] += 10
+    failures = sm_driver._FAILED_UPLOADS["1-1"].failures              # no replug forgives them
+    assert 3 <= failures <= 4 + 3 * 6 and panel.uploads == failures * sm_driver.UPLOAD_ATTEMPTS
+    drv.forget_picture()                                              # Reconnect
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(base, stats))
+    assert drv.uploads == 1
+
+
+def test_forgetting_the_picture_sends_it_again(make_driver, stats):
+    drv = make_driver(FakePanel())
+    drv.present(drv.build_frame(dict(settings.defaults()), stats))
+    drv.forget_picture()
+    again = make_driver(FakePanel())
+    again.present(again.build_frame(dict(settings.defaults()), stats))
+    assert again.uploads == 1
+
+
+def test_state_written_by_an_older_version_is_understood(make_driver, stats, tmp_path):
+    state = tmp_path / "state.json"
+    state.write_text('{"layout": "0123456789abcdef", "bytes": 400000, "flashed": "2026-01-01T10:00:00-0300"}')
+    drv = make_driver(FakePanel())
+    assert drv.flashed == "0123456789abcdef" and drv.settled.held is None
+    drv.present(drv.build_frame(dict(settings.defaults()), stats))
+    assert drv.uploads == 1
+    state.write_text("[1]")
+    assert make_driver(FakePanel()).flashed is None
+
+
 # ---------------------------------------------------------------- identification
 
 def test_registry_and_discovery_pick_the_panel():
@@ -344,30 +587,25 @@ def test_runtime_feeds_the_driver_its_own_frames(tmp_path, stats):
         def present(self, frame):
             self.frames.append(frame)
 
-    session = runtime.DisplaySession.__new__(runtime.DisplaySession)
+    since = []
+    host = SimpleNamespace(clock=time.monotonic, backoff=runtime.health.Backoff(), playing=lambda: False,
+                           idle_since=lambda: since[-1] if since else None)
+    session = runtime.DisplaySession(host, "usb-1-1", None)
     session.driver = Drv()
-    session.id = "usb-1-1"
-    session.clock = time.monotonic
-    session.hb = {"render": runtime.health.Heartbeat("render"), "transport": runtime.health.Heartbeat("transport")}
-
-    class Box:
-        def __init__(self):
-            self.items = []
-
-        def put(self, item):
-            self.items.append(item)
-
-        def wait_consumed(self, timeout):
-            return True
-    session.mailbox = Box()
-    import threading
-    session.wake_render = threading.Event()
+    session.mailbox.wait_consumed = lambda timeout: True
     session.wake_render.set()
-    session.stop_event = threading.Event()
-    session._telemetry_step(dict(settings.defaults()), session.hb["render"])
-    frame = session.mailbox.items[0]
-    assert isinstance(frame, sm_driver.Frame) and frame.spec["theme"] == "standard"
+    chosen = dict(settings.defaults(), rest_enabled=True, brightness=70, rest_dim="instant")
+    session._telemetry_step(chosen, session.hb["render"])
+    frame = session.mailbox.take(0)
+    assert isinstance(frame, sm_driver.Frame) and frame.spec["theme"] == "standard" and frame.brightness == 70
     assert session.last_metrics["layout"] == frame.key
+    # Resting only turns the backlight down: another picture would have to be flashed.
+    since.append(time.monotonic() - 301)
+    session.wake_render.set()
+    session._telemetry_step(chosen, session.hb["render"])
+    resting = session.mailbox.take(0)
+    assert resting.brightness == 10 and resting.key == frame.key
+    assert session._rest_status(chosen)["clock"] is False
     # Progress during a flash keeps the transport heartbeat fresh and honours stop.
     beat = session.hb["transport"]
     beat.begin("present")
@@ -375,6 +613,13 @@ def test_runtime_feeds_the_driver_its_own_frames(tmp_path, stats):
     assert session._driver_progress("block 1/2") is False and beat.stalled(30, 30) is None
     session.stop_event.set()
     assert session._driver_progress("block 2/2") is True
+
+
+def test_a_value_in_two_places_shows_what_the_narrow_one_can():
+    atlas = layout.digit_atlas(12)
+    kept = [(0, imgdat.Number(0, (0, 0, 40, 12), (255, 255, 255), atlas),
+             {"cand": "cpu_freq", "part": "whole", "max": top}, index) for index, top in enumerate((999, 99))]
+    assert [binding["max"] for binding in capture.Capture._channels(kept).values()] == [99]
 
 
 # ---------------------------------------------------------------- theme capture (worker process, as in production)
@@ -395,11 +640,139 @@ def test_themes_are_captured_into_live_widgets(theme_id, stats, tmp_path, monkey
     live = layout.values(picture, dict(stats, cpu_percent=42.0))
     cpu = [int(c) for c, b in picture.bindings.items() if b["cand"] == "cpu_percent" and b.get("part") != "pct"]
     assert cpu and all(live[c] == 42 for c in cpu)
+    for record in numbers:                                          # never more digits than the place has
+        binding = picture.bindings[str(record["channel"])]
+        if binding.get("part") in ("whole", "int", "rate"):
+            assert 10 ** (record["box"][2] // record["widths"][0]) > binding["max"], binding
     # The disk cache serves the next service start without a capture.
     layout._MEMORY.clear()
     again = layout.compiled(theme_spec, values, stats)
     assert again.data == picture.data and again.bindings == picture.bindings
     assert imgdat.render(picture.data, live).size == (480, 320)
+
+
+@pytest.mark.parametrize("theme_id", ["standard", "kojiro"])
+def test_the_twelve_hour_clock_is_live_on_both_sides_of_noon(theme_id, stats, tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    values = dict(copy.deepcopy(settings.defaults()), theme=theme_id, std_clock_24h=False)
+    for widget in values["kojiro"]["layouts"]["landscape"]:
+        if widget["type"] == "clock":
+            widget["opts"]["h24"] = False
+    picture = layout.compiled(layout.spec(values, stats), values, stats)
+    parts = {b["cand"]: (channel, b) for channel, b in picture.bindings.items()}
+    assert parts["ampm"][1]["words"] == ["AM", "PM"]
+    shown = []
+    for hour in (0, 9, 12, 21):
+        live = layout.values(picture, stats, datetime.datetime(2026, 5, 4, hour, 5).timestamp())
+        shown.append((live[int(parts["hour12"][0])], live[int(parts["ampm"][0])]))
+    assert shown == [(12, 0), (9, 0), (12, 1), (9, 1)]
+
+
+def test_a_scene_of_brother_away_is_drawn_alike_by_every_process(tmp_path):
+    worker = os.path.join(os.path.dirname(layout.__file__), "worker.py")
+    request = {"theme": "brother_away", "settings": dict(settings.defaults(), theme="brother_away"), "rotation": 0,
+               "stats": smartmonitor_readouts.telemetry(0), "date": "2026-05-04", "hour": 23,
+               "scene": {"story": "night_fire", "part": 1}}
+    runs = []
+    for name in ("one", "two"):
+        runs.append(subprocess.Popen([sys.executable, "-I", worker], stdin=subprocess.PIPE, text=True,
+                                     env=dict(os.environ, STATE_DIRECTORY=str(tmp_path))))
+        runs[-1].stdin.write(json.dumps(dict(request, out=str(tmp_path / name))))
+        runs[-1].stdin.close()
+    assert [run.wait(timeout=120) for run in runs] == [0, 0]
+    assert (tmp_path / "one.dat").read_bytes() == (tmp_path / "two.dat").read_bytes()
+    live = {b["cand"] for b in json.loads((tmp_path / "one.json").read_text())["bindings"].values()}
+    assert set(LIVE["brother_away"].split()) <= live                 # no sample stays in the picture
+
+
+def _amounts(text):
+    """The readings of a printed number ("1.2M": thousands of 1000 or 1024) as (value, rounding)."""
+    number, letter = re.fullmatch(r"([\d.]*)([kKMG]?)", text).groups()
+    if not number:
+        return []
+    step = 0.5 * 10 ** -len(number.partition(".")[2])
+    return [(float(number) * unit, step * unit) for unit in
+            ({"": 1, "k": 1, "K": 1, "M": thousand, "G": thousand ** 2}[letter] for thousand in (1000, 1024))]
+
+
+def _same_number(theme, panel):
+    return theme == panel or any(abs(a - b) <= (round_a + round_b) * 1.001 for (a, round_a), (b, round_b) in
+                                 zip(_amounts(theme), _amounts(panel), strict=False))
+
+
+# What each theme keeps live with its default settings, one network interface and one card.
+LIVE = {
+    "standard": "hour minute cpu_percent cpu_temp ram_percent ram_used_mb swap_percent swap_used_mb disk_percent "
+                "disk_used_gb gpu_percent gpu_temp gpu_mem_percent gpu_mem_used_mb gpu_enc net_rx_mbps net_tx_mbps",
+    "kojiro": "hour minute cpu_percent ram_percent ram_used_mb swap_percent swap_used_mb disk_percent gpu_percent "
+              "gpu_enc net_rx_mbps net_tx_mbps fan_pct:chip/fan2",
+    "gkrellm": "hour minute second cpu_user cpu_system cpu_temp ram_percent ram_used_mb swap_percent swap_used_mb "
+               "disk_percent disk_used_gb disk_io_kbs gpu_percent gpu_temp gpu_mem_used_mb iface_rx:eth0 iface_tx:eth0",
+    "planet": "hour minute second uptime_days uptime_hours_mod uptime_minutes cpu_percent cpu_temp cpu_mhz cpu_power "
+              "ram_percent ram_used_mb disk_percent gpu_percent gpu_temp gpu_clock gpu_power gpu_mem_used_mb "
+              "net_rx_mbps net_tx_mbps",
+    "old_computer": "hour minute uptime_days uptime_hours_mod uptime_minutes cpu_percent ram_percent gpu_percent "
+                    "gpu_mem_percent procs",
+    "brother_away": "hour minute second cpu_percent cpu_temp ram_used_mb disk_percent gpu_percent gpu_temp",
+    "big_media_player": "hour minute cpu_percent cpu_temp ram_used_mb gpu_percent gpu_temp media_min media_sec "
+                        "media_volume"}
+
+
+def _readouts(tmp_path, *args):
+    """What the helper reports, once the panel is found to print what the theme prints."""
+    helper = os.path.join(os.path.dirname(__file__), "smartmonitor_readouts.py")
+    done = subprocess.run([sys.executable, helper, *args], capture_output=True, text=True, timeout=120,
+                          check=False, env=dict(os.environ, TMPDIR=str(tmp_path)))
+    assert done.returncode == 0, done.stderr
+    assert os.listdir(tmp_path) == []                                # the capture's copies are gone
+    report = json.loads(done.stdout)
+    assert report["crossed"] == []                                   # each channel carries its widgets' own value
+    assert [r for r in report["numbers"] if not _same_number(r["theme"], r["panel"])] == []
+    return report
+
+
+@pytest.mark.parametrize(("theme_id", "track"), [
+    ("standard", 0), ("kojiro", 0), ("gkrellm", 0), ("planet", 0), ("old_computer", 0), ("brother_away", 0),
+    ("big_media_player", 236), ("big_media_player", 3 * 3600 + 754)])
+def test_panel_prints_what_the_theme_prints(theme_id, track, tmp_path):
+    report = _readouts(tmp_path, theme_id, str(track))
+    assert set(LIVE[theme_id].split()) <= set(report["live"])
+    assert "/mnt/data" not in report["texts"]                        # GKrellM: only the disk the telemetry follows
+    seen = {(r["cand"], r["theme"]) for r in report["numbers"]}
+    assert {("gpu_percent", "100"), ("gpu_percent", "0"), ("hour", "09"), ("hour", "23")} <= seen
+    assert not track or ("media_volume", "100") in seen
+
+
+# Computers where the values do not all fit, or fit only with fewer decimals or a shorter clock.
+@pytest.mark.parametrize("theme_id, hardware", [
+    ("standard", ["performance"]), ("standard", ["power-saver"]), ("standard", ["performance", "12 h"]),
+    ("standard", ["power-saver", "12 h"]), ("kojiro", ["two networks", "no swap"]), ("gkrellm", ["no swap"]),
+    ("gkrellm", ["two networks", "no swap"]), ("planet", ["bare card"]), ("planet", ["two networks", "no cpu power"]),
+    ("old_computer", ["bare card"]), ("brother_away", ["bare card"]), ("big_media_player", ["bare card"])])
+def test_channels_stay_with_their_values(theme_id, hardware, tmp_path):
+    assert _readouts(tmp_path, theme_id, "0", *hardware)["numbers"]
+
+
+@pytest.mark.parametrize("hardware, live", [
+    ("still fan", "fan_pct:chip/fan2"), ("fan without PWM", "fan_rpm:chip/fan2")])
+def test_the_fan_kojiro_shows_is_live(hardware, live, tmp_path):
+    assert live in _readouts(tmp_path, "kojiro", "0", hardware)["live"]
+
+
+def test_a_chosen_fan_has_its_own_bar_and_turns_in_the_picture():
+    fans = [{"id": f"nct/fan{n}", "label": f"fan{n}", "chip": "nct", "rpm": rpm, "percent": 30.0}
+            for n, rpm in ((1, 0), (2, 900))]
+    fan = kojiro_model.new_widget("fan", "fan-1")
+    fan["opts"]["fan"] = "nct/fan1"
+    values = {"theme": "kojiro", "kojiro": {"layouts": {"landscape": [fan]}}}
+    try:
+        base = fields.base_stats({"fans": fans}, fans=fields.chosen_fans(values))
+        assert [kojiro_data.metric(fan, dict(base, **change(base))).lines for change in fields.FIELDS["fan"][1]] == \
+            [[("rpm", "9603 RPM")], [("rpm", "2351 RPM")]]
+        setter, candidate = fields.PERCENT["fan"]
+        assert candidate == "fan_pct:nct/fan1" and [f["percent"] for f in setter(base, 0)["fans"]] == [0.0, 114.0]
+    finally:
+        fields.set_fans([])
 
 
 def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatch):
@@ -410,6 +783,71 @@ def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatc
     picture = layout.compiled(theme_spec, values, stats)
     assert picture.bindings is None and "fallback" in picture.report
     assert imgdat.parse(picture.data)[0]["type"] == imgdat.BACKGROUND
+
+
+@pytest.mark.parametrize(("skin", "number"), [("bigamp", True), ("bigmediaplayer", True), ("bigx", True),
+                                              ("big_ember", True), ("big_ember", False), ("big_groove", True),
+                                              ("big_wave", True)])
+def test_song_and_volume_move_in_every_skin(skin, number, stats, tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    values = dict(settings.defaults(), theme="big_media_player", bmp_skin=skin, bmp_volume_percent=number)
+    media = {"present": True, "status": "Playing", "title": "Song", "artist": "Band", "album": "Record", "volume": 35,
+             "muted": False, "length_us": 200_000_000, "position_us": 70_000_000}
+    snap = dict(stats, media=media)
+    picture = layout.compiled(layout.spec(values, snap), values, snap)
+    assert picture.bindings, picture.report
+    records = {}
+    for record in imgdat.parse(picture.data):
+        if "channel" in record:
+            binding = picture.bindings[str(record["channel"])]
+            records.setdefault((binding["cand"], binding.get("part")), []).append((record, binding))
+
+    def lit(changes, box):
+        """Columns of ``box`` that differ from the empty player's."""
+        shots = [imgdat.render(picture.data, layout.values(picture, dict(snap, media=dict(media, **change))))
+                 .crop((box[0], box[1], box[0] + box[2], box[1] + box[3])) for change in ({}, changes)]
+        difference = ImageChops.difference(*shots).getbbox()
+        return (difference[0], difference[2]) if difference else None
+    (song, binding), = records["media_pct", "pct"]
+    assert song["box"][2] > 200 and "curve" not in binding
+    third, half = round(0.35 * song["box"][2]), round(0.5 * song["box"][2])
+    left, right = lit({"position_us": 100_000_000}, song["box"])       # 35 % -> 50 %: only what is between
+    assert abs(left - third) <= 3 and abs(right - half) <= 3
+    if skin != "big_ember" or not number:             # its bar gives way to a number that leaves no room
+        volume = records["media_volume", "pct"][0][0]["box"]
+        assert lit({"volume": 100}, volume) and not lit({"muted": True}, volume)
+    assert (("media_volume", "whole") in records) == number            # "35%", live
+    button = max((record["box"] for record, _binding in records["media_paused", "state"]), key=lambda box: box[2])
+    assert lit({"status": "Paused"}, button)
+    speaker = max((record["box"] for record, _binding in records["media_muted", "state"]), key=lambda box: box[2])
+    assert lit({"muted": True}, speaker)
+
+
+def test_a_ready_picture_does_not_wait_for_a_capture(stats):
+    values = dict(settings.defaults(), theme="standard")
+    dash = layout.dashboard_spec(values, stats)
+    ready = []
+    with layout._LOCK:                                               # another panel is being adapted
+        thread = threading.Thread(target=lambda: ready.append(layout.compiled(dash, values, stats)), daemon=True)
+        thread.start()
+        thread.join(10)
+        assert ready and ready[0].key == layout.key(dash)
+        # One that needs its own capture reports progress, and stops when the service does.
+        with pytest.raises(DisplayError, match="interrupted"):
+            layout.compiled(dict(layout.spec(values, stats), date="2001-01-01"), values, stats, lambda: True)
+
+
+def test_a_capture_stopped_halfway_leaves_nothing(stats, tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path / "state"))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    monkeypatch.setattr(layout.tempfile, "tempdir", str(scratch))
+    values = dict(settings.defaults(), theme="planet")
+    planet = dict(layout.spec(values, stats), date="2001-01-02")
+    with pytest.raises(DisplayError, match="interrupted"):
+        layout.compiled(planet, values, stats, lambda: any(scratch.rglob("bsmd-capture-*")))
+    assert layout._cached(planet) is None and not list(scratch.iterdir())
 
 
 def test_bindings_turn_telemetry_into_panel_integers():
@@ -428,6 +866,468 @@ def test_bindings_turn_telemetry_into_panel_integers():
 
 # ---------------------------------------------------------------- Big Media Player on the panel
 
+def test_a_number_is_rounded_once():
+    for value in (0.95, 1.95, 8.95, 17.95, 9.999, 0.04, 64.09):
+        for decimals in (1, 2):
+            printed = f"{value:.{decimals}f}".split(".")
+            binding = {"cand": "load1", "decimals": decimals}
+            integer = fields.binding_value(dict(binding, part="int"), {"load_avg": (value,)})
+            digits = [fields.binding_value(dict(binding, part="frac_digit", digit=d), {"load_avg": (value,)})
+                      for d in range(decimals)]
+            assert [str(integer), "".join(map(str, digits))] == printed
+
+
+UNMEASURED = {"cpu_temp", "cpu_temp_f", "cpu_power", "cpu_mhz", "gpu_percent", "gpu_temp", "gpu_temp_f", "gpu_clock",
+              "gpu_power", "gpu_enc", "gpu_mem_used_mb", "gpu_mem_percent", "swap_percent", "swap_used_mb",
+              "swap_used_pct"}
+
+
+@pytest.fixture
+def bare(stats):
+    """A computer without sensors, swap or a video driver that reports anything."""
+    return dict(stats, cpu_temp_value=None, cpu_temp="?°C", cpu_power_w=None, cpu_freq_mhz=None, swap_total_mb=0,
+                swap_used_mb=0, swap_percent=0.0,
+                gpus=[dict(telemetry._empty_gpu("/x", "GPU"), clock_mhz=None, power_w=None, enc_percent=None)])
+
+
+@pytest.mark.parametrize("theme_id", ["standard", "gkrellm"])
+def test_unmeasured_values_are_not_shown_as_zero(theme_id, stats, bare, tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    layout._MEMORY.clear()
+    values = dict(settings.defaults(), theme=theme_id)
+    theme_spec = layout.spec(values, bare)
+    picture = layout.compiled(theme_spec, values, bare)
+    shown = {b["cand"] for b in picture.bindings.values()}
+    assert shown & {"cpu_percent", "cpu_user"} and not shown & UNMEASURED
+    # A sensor that appears is another picture, not a live zero.
+    assert layout.key(layout.spec(values, dict(bare, cpu_temp_value=50.0))) != layout.key(theme_spec)
+
+
+def test_dashboard_leaves_out_what_is_not_measured(bare):
+    spec = layout.dashboard_spec(settings.defaults(), bare)
+    _key, data = layout.dashboard_compiled(spec)
+    channels = {r["channel"] for r in imgdat.parse(data) if r["type"] in (imgdat.NUMBER, imgdat.PROGRESS)}
+    absent = {layout.CPU_TEMP, layout.CPU_MHZ, layout.GPU, layout.GPU_TEMP, layout.GPU_MEM, layout.SWAP}
+    assert not channels & absent and set(layout.dashboard_values(spec, bare)) == channels
+
+
+def test_dashboard_memory_of_a_thousand_gigabytes(stats):
+    snap = dict(stats, ram_total_mb=1024 * 1024, ram_used_mb=1007 * 1024)
+    spec = layout.dashboard_spec(settings.defaults(), snap)
+    _key, data = layout.dashboard_compiled(spec)
+    box = next(r for r in imgdat.parse(data) if r.get("channel") == layout.RAM_GB)
+    assert layout.dashboard_values(spec, snap)[layout.RAM_GB] == 1007
+    assert box["widths"][0] * 4 <= box["box"][2]
+
+
+CAPTURED = layout.compiled
+
+
+def _card(path, awake, **values):
+    card = dict(telemetry._empty_gpu(path, "GPU " + path[-1]), clock_mhz=None, power_w=None, enc_percent=None)
+    if awake:
+        card.update(usage_known=True, percent=30.0, temp_value=50.0, temp="50°C", mem_used_mb=1024,
+                    mem_total_mb=8192, clock_mhz=1500, power_w=60.0, enc_percent=0.0)
+    return dict(card, **values)
+
+
+def _asleep(t):
+    return {"gpus": [_card("/a", False)]}
+
+
+def _awake(t):
+    return {"gpus": [_card("/a", True)]}
+
+
+def _two(first, second):
+    """Two cards, the telemetry showing each for three samples."""
+    return lambda t: {"gpus": [_card("/a", first), _card("/b", second)], "active_gpu_idx": int(t // 3) % 2}
+
+
+def _wakes(length, every):
+    return lambda t: {"gpus": [_card("/a", t % every < length)]}
+
+
+def _warming(then):
+    """The first sample of a service: power is a difference between two."""
+    return lambda t: dict(then(t), **({"cpu_power_w": None, "cpu_power_status": "warming"} if t < 1 else {}))
+
+
+@pytest.fixture
+def day(monkeypatch):
+    """The driver's two clocks, [seconds], moved together by hand."""
+    now = [1_000_000.0]
+    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sm_driver.time, "time", lambda: now[0])
+    return now
+
+
+def _watch(drv, stats, day, pattern, hours=2.0):
+    """Runs ``drv`` for ``hours`` of ``pattern``. Returns (pictures sent, seconds the card's
+    temperature was a dash while the panel's card had it)."""
+    dash = 0
+    for t in range(int(hours * 3600)):
+        day[0] += 1.0
+        frame = drv.build_frame(dict(settings.defaults()), {**stats, "cpu_power_w": 20.0, **pattern(t)})
+        drv.present(frame)
+        if drv.picture is not None:
+            dash += "gpu_temp" in drv.picture.source_spec["missing"] and \
+                fields._gpu(frame.stats).get("temp_value") is not None
+    return drv.uploads, dash
+
+
+def _drops(share):
+    """A card whose readings are lost in ``share`` of the samples."""
+    return lambda t: {"gpus": [_card("/a", (t * 7919 + 500) % 1000 >= share * 1000)]}
+
+
+@pytest.mark.parametrize("pattern, uploads, dash", [
+    (_asleep, 1, 0),
+    (_warming(_awake), 1, 0),
+    (_two(True, False), 1, 0),
+    (_two(False, True), 1, 0),
+    (_wakes(5, 540), 1, 0),                           # awake at the start: its values stay, as zeros
+    (_drops(0.05), 1, 0),
+    (lambda t: {"gpus": [_card("/a", True, clock_mhz=1500 * (t // 700 % 2))]}, 1, 0),
+    (lambda t: {"gpus": [_card("/a", True)], "ram_total_mb": 65536 - t * 4}, 2, 0),
+    (lambda t: {"gpus": [_card("/a", t < 1800)]}, 1, 0),
+    (lambda t: {"gpus": [_card("/a", t >= 1800)]}, 2, 299),
+    (lambda t: {"gpus": [_card("/a", 1800 <= t < 3000)]}, 2, 299),
+], ids=["asleep", "service start", "first of two", "second of two", "wakes", "dropouts", "idle clock", "moving total",
+        "gone", "woken", "woken for a while"])
+def test_the_picture_settles(make_driver, stats, day, pattern, uploads, dash):
+    assert _watch(make_driver(FakePanel()), stats, day, pattern) == (uploads, dash)
+
+
+def test_a_restart_with_the_card_asleep_keeps_the_picture(make_driver, stats, day):
+    assert _watch(make_driver(FakePanel()), stats, day, _awake, 0.1)[0] == 1
+    # The service starts again and the card only wakes after a while.
+    again = make_driver(FakePanel())
+    assert _watch(again, stats, day, _warming(lambda t: {"gpus": [_card("/a", t > 500)]}), 0.5) == (0, 0)
+
+
+def test_the_next_change_of_the_day_waits_through_a_restart(make_driver, stats, day):
+    assert _watch(make_driver(FakePanel()), stats, day, lambda t: {"gpus": [_card("/a", t > 60)]}, 0.2)[0] == 2
+    larger = {"gpus": [_card("/a", True)], "ram_total_mb": 2 * stats["ram_total_mb"]}
+    drv = make_driver(FakePanel())
+    assert _watch(drv, stats, day, lambda t: larger)[0] == 0
+    day[0] += 22 * 3600
+    assert _watch(drv, stats, day, lambda t: larger, 0.5)[0] == 1
+    with open(drv.state_path, "rb") as handle:
+        assert _watch(drv, stats, day, lambda t: larger, 0.1)[0] == 1 and b'"changed"' in handle.read()
+
+
+@pytest.mark.parametrize("asks", ["reconnect", "theme"])
+def test_only_the_person_makes_a_value_missing_again(asks, make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _awake, 0.1)
+    _watch(drv, stats, day, _asleep, 1.0)
+    assert "gpu_temp" not in drv.settled.held["missing"] and drv.uploads == 1
+    values, now = dict(settings.defaults()), {**stats, **_asleep(0)}
+    if asks == "reconnect":
+        drv.forget_picture()
+    else:
+        values["theme"] = "gkrellm"
+        # A theme only looked at leaves what the panel's picture is drawn for as it was.
+        drv.build_frame(values, now)
+        assert "gpu_temp" not in drv.build_frame(dict(settings.defaults()), now).spec["missing"]
+    drv.present(drv.build_frame(values, now))
+    assert "gpu_temp" in drv.settled.held["missing"] and drv.uploads == 2
+    assert "gpu_temp" in make_driver(FakePanel())._saved["held"]["missing"]
+
+
+def test_the_card_of_the_picture_changes_only_for_a_measured_one(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _two(True, False), 0.1)
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU a"
+    _watch(drv, stats, day, _two(False, True), 0.07)
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU a"
+    _watch(drv, stats, day, _two(False, True), 0.1)
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU b" and "gpu_temp" not in drv.settled.held["missing"]
+    day[0] += settled.EVERY
+    _watch(drv, stats, day, _two(True, False), 0.3)                    # never back to the one that slept
+    assert fields._gpu(drv.last_frame.stats)["name"] == "GPU b"
+
+
+def test_a_card_left_behind_returns_when_the_shown_one_is_removed(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _two(True, False), 0.1)
+    day[0] += settled.EVERY
+    _watch(drv, stats, day, _two(False, True), 0.1)
+    assert drv.settled.held["left"] == ["/a"] and drv.settled.held["card"]["id"] == "/b"
+    alone = _awake(0)
+    _watch(drv, stats, day, lambda t: alone, 0.2)
+    assert drv.settled.held["card"]["id"] == "/b"                      # one picture a day all the same
+    day[0] += settled.EVERY
+    _watch(drv, stats, day, lambda t: alone, 0.1)
+    assert fields._gpu(drv.last_frame.stats)["temp_value"] == 50.0
+    assert drv.settled.held["card"]["id"] == "/a" and drv.settled.held["left"] == []
+    day[0] += settled.EVERY
+    changed = drv.settled.changed
+    _watch(drv, stats, day, _two(True, True), 0.1)                     # the other is plugged in again
+    assert drv.settled.held["card"]["id"] == "/a" and drv.settled.changed == changed
+
+
+def test_a_measured_card_is_drawn_the_same_asleep(stats):
+    """Whatever a theme prints for a value of the card that is not in the missing list."""
+    held = settled.Settled({}, "kojiro")
+    drawn = []
+    for awake in (True, False):
+        card = _card("/a", awake, **({"ppt": "60.0W", "video_engine": "VCN"} if awake else {}))
+        shown = held.view(dict(stats, gpus=[card]), None, 0.0)
+        drawn.append(fields.base_stats(shown, held.held["missing"]))
+        assert kojiro_data.metric({"type": "encdec"}, drawn[-1]).big == "111%"
+    assert fields._gpu(drawn[0]) == fields._gpu(drawn[1])
+
+
+def _settle(held, stats, day, seconds):
+    for _step in range(0, seconds, 10):
+        day[0] += 10
+        shown = held.view(stats, None, day[0])
+    return shown
+
+
+def test_names_and_sizes_the_telemetry_lost_stay_drawn(stats, day):
+    held = settled.Settled({}, "kojiro")
+    full = dict(stats, hostname="pc", ram_total_mb=16384, disk_total_gb=500.0,
+                gpus=[_card("/a", True, video_engine="VCN")])
+    held.view(full, None, day[0])
+    poor = dict(full, hostname="", ram_total_mb=None, disk_total_gb=900.0, gpus=[_card("/a", False, video_engine=None)])
+    shown = _settle(held, poor, day, 400)
+    assert shown["disk_total_gb"] == 900.0                             # a new picture, without what was lost
+    assert (shown["hostname"], shown["ram_total_mb"]) == ("pc", 16384)
+    assert (fields._gpu(shown)["mem_total_mb"], fields._gpu(shown)["video_engine"]) == (8192, "VCN")
+
+
+def test_a_change_that_comes_and_goes_is_not_drawn(stats, day):
+    held = settled.Settled({}, "standard")
+    small, large = dict(stats, disk_total_gb=500.0), dict(stats, disk_total_gb=900.0)
+    held.view(small, None, day[0])
+    for _turn in range(4):
+        _settle(held, large, day, 200)
+        assert _settle(held, small, day, 200)["disk_total_gb"] == 500.0
+    assert held.changed == 0.0
+    assert _settle(held, large, day, 400)["disk_total_gb"] == 900.0
+
+
+def test_a_value_the_new_card_had_is_not_drawn_missing(stats, day):
+    held = settled.Settled({}, "standard")
+    held.view(dict(stats, gpus=[_card("/a", True)]), None, day[0])
+    _settle(held, dict(stats, gpus=[_card("/b", True)]), day, 100)
+    _settle(held, dict(stats, gpus=[_card("/b", True, temp_value=None)]), day, 300)
+    assert held.held["card"]["id"] == "/b" and "gpu_temp" not in held.held["missing"]
+
+
+def test_the_card_kojiro_names_is_the_one_of_the_layout_drawn():
+    def widgets(index):
+        gpu = kojiro_model.new_widget("gpu", "gpu-1")
+        gpu["opts"]["index"] = index
+        return [kojiro_model.new_widget("clock", "clock-1"), gpu]
+    values = {"theme": "kojiro", "kojiro": {"layouts": {"landscape": widgets(1), "portrait": widgets(0)}}}
+    assert fields.chosen_card(values) == 1
+    values["kojiro"]["layouts"]["landscape"] = widgets(-1)
+    assert fields.chosen_card(values) is None
+    held = settled.Settled({}, "kojiro")
+    cards = {"gpus": [_card("/a", True), _card("/b", False)]}
+    assert fields._gpu(held.view(cards, 0, 0.0))["name"] == "GPU a"
+    drawn = held.view(cards, 1, 1.0)
+    assert drawn["gpus"][1]["name"] == "GPU b" and not drawn["gpus"][0]["path"]
+
+
+class Computer:
+    """Telemetry that changes at random: values that drop out, cards that sleep, wake, leave
+    and trade places, totals that move. ``steady``: nothing changes any more."""
+
+    OFTEN = {"value": 0.05, "card": 0.02, "present": 0.002, "order": 0.001, "total": 0.05}
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.steady = False
+        self.total, self.order = 900.0, ["/a", "/b"]
+        self.awake, self.present = {"/a": True, "/b": False}, {"/a": True, "/b": True}
+
+    def sample(self, stats):
+        rng, often = self.rng, dict.fromkeys(self.OFTEN, 0.0) if self.steady else self.OFTEN
+        for path in self.awake:
+            self.awake[path] ^= rng.random() < often["card"]
+            self.present[path] ^= rng.random() < often["present"]
+        if rng.random() < often["order"]:
+            self.order.reverse()
+        if rng.random() < often["total"]:
+            self.total += rng.choice((-3, 0.1, 2))
+        cards = [_card(path, self.awake[path]) for path in self.order if self.present[path]]
+        for card in cards:
+            for name in ("temp_value", "power_w", "clock_mhz"):
+                if rng.random() < often["value"]:
+                    card[name] = None
+        changes = {"gpus": cards or [telemetry._empty_gpu()], "disk_total_gb": self.total, "cpu_power_w": 0.0}
+        changes.update((name, None) for name in ("cpu_temp_value", "cpu_power_w", "cpu_freq_mhz", "swap_total_mb")
+                       if rng.random() < often["value"])
+        return {**stats, "cpu_temp_value": 50.0, "cpu_freq_mhz": 0.0, "swap_total_mb": 4096, **changes}
+
+
+@pytest.mark.parametrize("seed, named", [(1, None), (2, None), (3, 0), (4, 1)])
+def test_no_telemetry_sends_two_pictures_in_a_day(stats, day, seed, named):
+    """Guards: flash wear: whatever the computer does, a picture nobody asked for a day at most."""
+    rng, step, changes = random.Random(seed), 60, []
+    computer = Computer(rng)
+    values, now = dict(settings.defaults()), datetime.datetime(2026, 5, 4, 12)
+
+    def key():
+        shown = held.view(sample, named, day[0])
+        return layout.key(layout.spec(values, shown, now, held.held["missing"]))
+    held = settled.Settled({}, "standard")
+    sample = computer.sample(stats)
+    last = key()
+    for minute in range(16 * 1440):
+        day[0] += step
+        computer.steady = minute > 14 * 1440
+        if rng.random() < 0.003:                                       # the service starts again
+            held = settled.Settled(json.loads(json.dumps(held.state())), "standard")
+        sample = computer.sample(stats)
+        if key() != last:
+            last = key()
+            changes.append(day[0])
+    assert len(changes) > 5
+    assert min(b - a for a, b in itertools.pairwise(changes)) >= settled.EVERY
+    # At rest the picture has everything that is measured.
+    shown = held.view(sample, named, day[0])
+    assert not set(held.held["missing"]) - set(fields.missing(shown))
+    assert fields.hardware(shown)["disk"] == round(computer.total)
+    left = held.held["left"] if fields._gpu(shown)["path"] in [gpu["path"] for gpu in sample["gpus"]] else ()
+    others = [gpu for gpu in sample["gpus"] if gpu["usage_known"] and gpu["path"] not in left]
+    assert fields._gpu(shown).get("usage_known") or not others or named is not None
+
+
+def test_a_clock_set_back_does_not_hold_the_picture(stats, day):
+    held = settled.Settled({"changed": day[0] + 400 * settled.EVERY}, "standard")
+    asleep, awake = ({**stats, **pattern(0)} for pattern in (_asleep, _awake))
+    held.view(asleep, None, day[0])
+    for _hour in range(26):
+        day[0] += 3600
+        held.view(awake, None, day[0])
+    assert "gpu_temp" not in held.held["missing"]
+
+
+def test_a_clock_once_ahead_holds_no_picture_of_a_computer_off_at_night(stats, day):
+    asleep, awake = ({**stats, **pattern(0)} for pattern in (_asleep, _awake))
+    held = settled.Settled({"changed": day[0] + 400 * settled.EVERY}, "standard")
+    held.view(asleep, None, day[0])
+    for _day in range(4):
+        held = settled.Settled(json.loads(json.dumps(held.state())), "standard")
+        for _minute in range(10 * 60):
+            day[0] += 60
+            held.view(awake, None, day[0])
+        day[0] += 14 * 3600
+    assert "gpu_temp" not in held.held["missing"]
+
+
+def _ram(gigabytes):
+    return lambda t: {**_awake(t), "ram_total_mb": 1024 * gigabytes}
+
+
+def test_a_reconnection_gives_no_other_picture_that_day(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _ram(32), 0.01)
+    assert _watch(drv, stats, day, _ram(64), 0.1)[0] == 2
+    drv.forget_picture()
+    assert _watch(drv, stats, day, _ram(64), 0.01)[0] == 3            # asked for
+    assert _watch(drv, stats, day, _ram(128), 1.0)[0] == 3
+    day[0] += settled.EVERY
+    assert _watch(drv, stats, day, _ram(128), 0.1)[0] == 4
+
+
+def test_a_change_the_theme_does_not_draw_takes_an_hour_not_the_day(make_driver, stats, day, monkeypatch):
+    captures, compiled = [], layout.compiled
+
+    def count(*args):
+        captures.append(day[0])
+        return compiled(*args)
+    monkeypatch.setattr(layout, "compiled", count)
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _ram(32), 0.01)
+    assert _watch(drv, stats, day, lambda t: {**_ram(32)(t), "kernel": f"6.{t // 60}"}, 4.0)[0] == 1
+    assert 4 <= len(captures) <= 6
+    assert _watch(drv, stats, day, _ram(64), 1.1)[0] == 2
+    again = make_driver(FakePanel())                                   # what was sent has the day, all the same
+    assert _watch(again, stats, day, _ram(128), 20.0)[0] == 0
+
+
+def test_an_upload_stopped_before_it_began_counts_for_the_day(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _ram(32), 0.01)
+    drv.on_progress = lambda _what: True                               # the service stops
+    with pytest.raises(DisplayError, match="interrupted"):
+        _watch(drv, stats, day, _ram(64), 0.1)
+    again = make_driver(FakePanel())
+    assert _watch(again, stats, day, _ram(128), 1.0)[0] == 1
+    assert again.last_frame.stats["ram_total_mb"] == 64 * 1024
+
+
+def test_a_state_file_without_a_key_is_a_new_start(make_driver, stats, day):
+    drv = make_driver(FakePanel())
+    _watch(drv, stats, day, _awake, 0.01)
+    with open(drv.state_path, encoding="utf-8") as handle:
+        state = json.load(handle)
+    del state["held"]["card"]["name"], state["held"]["left"]
+    for held in (state["held"], {**state["held"], "left": [], "card": "/a"}, {"theme": "standard"}):
+        with open(drv.state_path, "w", encoding="utf-8") as handle:
+            json.dump({**state, "held": held}, handle)
+        again = make_driver(FakePanel())
+        again.build_frame(dict(settings.defaults()), {**stats, **_awake(0)})
+        assert again.settled.held["card"]["name"] == "GPU a"
+
+
+def test_a_clock_that_starts_in_the_past_sends_no_picture_per_boot(stats, day, monkeypatch):
+    """No battery clock: each boot is in 1970 until the network has told the time."""
+    today, state, pictures = day[0], {"changed": day[0]}, 0
+    clock = [today]
+    monkeypatch.setattr(settled.time, "time", lambda: clock[0])
+    for boot in range(4):
+        held, before = settled.Settled(state, "standard"), state.get("held")
+        for minute in range(45):
+            day[0], today = 60.0 * minute, today + 60
+            clock[0] = today if minute > 2 else day[0]
+            held.view(dict(stats, ram_total_mb=8192 * (boot + 1)), None, day[0])
+        state = json.loads(json.dumps(held.state()))
+        pictures += before is not None and state["held"] != before
+    assert pictures == 0
+
+
+@pytest.mark.parametrize("theme_id", ["gkrellm", "brother_away"])
+def test_only_values_the_theme_draws_send_a_picture(theme_id, make_driver, stats, day, tmp_path, monkeypatch):
+    drv = make_driver(FakePanel())
+    monkeypatch.setattr(layout, "compiled", CAPTURED)
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    keys, uploads = [], []
+    for power, temperature in ((None, None), (20.0, None), (20.0, 50.0)):
+        for _settled in range(2):
+            frame = drv.build_frame(dict(settings.defaults(), theme=theme_id),
+                                    dict(stats, cpu_power_w=power, cpu_temp_value=temperature))
+            day[0] += settled.EVERY + 1
+        drv.present(frame)
+        keys.append(drv.picture.key)
+        uploads.append(drv.uploads)
+    assert len(set(keys)) == 3 and uploads == [1, 1, 2]
+
+
+@pytest.mark.parametrize("celsius, fahrenheit", [(None, 0), (0.0, 32), (50.0, 122), (-20.0, 0)])
+def test_temperatures_in_fahrenheit(celsius, fahrenheit):
+    stats = {"cpu_temp_value": celsius, "gpus": [{"temp_value": celsius}]}
+    for name in ("cpu_temp_f", "gpu_temp_f"):
+        assert round(fields.binding_value({"cand": name, "part": "whole"}, stats)) == fahrenheit
+
+
+def test_a_negative_temperature_is_zero_not_its_opposite():
+    stats = {"cpu_temp_value": -12.0}
+    for part in ("whole", "int", "tens", "ones"):
+        assert fields.binding_value({"cand": "cpu_temp", "part": part}, stats) == 0
+
+
+def test_values_stay_inside_what_the_picture_holds():
+    assert fields.binding_value({"cand": "cpu_temp", "part": "whole", "max": 99}, {"cpu_temp_value": 105.0}) == 99
+
+
 def test_media_values_follow_the_playing_track():
     from bsmd.displays.smartmonitor import fields
     now = time.monotonic()
@@ -439,6 +1339,8 @@ def test_media_values_follow_the_playing_track():
     assert fields.binding_value({"cand": "media_volume", "part": "pct"}, stats) == 65
     paused = {"media": dict(media, status="Paused")}
     assert fields.binding_value({"cand": "media_sec", "part": "ones"}, paused) == 5          # 1:35, not moving
+    held = {"media": dict(media, rate=0.0)}
+    assert fields.binding_value({"cand": "media_sec", "part": "tens"}, held) == 3
     assert fields.binding_value({"cand": "media_pct", "part": "pct"}, {"media": {"present": False}}) == 0
 
 
@@ -539,13 +1441,69 @@ def test_new_pictures_are_captured_while_the_current_one_stays_live(make_driver,
     assert drv.picture.source_key == other.key
 
 
+def test_one_capture_runs_at_a_time_and_waits_for_its_data(make_driver, stats, monkeypatch):
+    monkeypatch.setattr(sm_driver, "FLASH_SETTLE", 0.0)
+    drv = make_driver(FakePanel())
+    base = dict(settings.defaults(), brightness=40)
+    drv.present(drv.build_frame(base, stats))
+    drv.background_capture = True
+    release, started, dashboard = threading.Event(), [], layout.compiled
+
+    def slow(theme_spec, settings_, stats_, progress=None):
+        started.append(settings_["theme"])
+        release.wait(10)
+        return dashboard(theme_spec, settings_, stats_, progress)
+    monkeypatch.setattr(layout, "compiled", slow)
+    monkeypatch.setattr(sm_driver, "_lacks_data", lambda _settings, _stats: True)
+    drv.present(drv.build_frame(dict(base, theme="kojiro"), stats))
+    assert drv._job is None
+    monkeypatch.setattr(sm_driver, "_lacks_data", lambda _settings, _stats: False)
+    for theme_id in ("gkrellm", "planet", "old_computer"):
+        drv.present(drv.build_frame(dict(base, theme=theme_id), stats))
+    release.set()
+    assert drv._job["done"].wait(10) and started == ["gkrellm"]
+
+
+def test_a_computer_without_fans_gets_the_themes_that_have_one(make_driver, stats, monkeypatch):
+    clock, asked = [1000.0], []
+    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
+    drv = make_driver(FakePanel())
+    drv.precapture = False
+    base, stats = settings.defaults(), dict(stats, fans=[])
+    drv.present(drv.build_frame(base, stats))
+    drv.background_capture = True
+    dashboard = layout.compiled
+    monkeypatch.setattr(layout, "compiled", lambda spec, *rest: asked.append(spec["theme"]) or dashboard(spec, *rest))
+    clock[0] += 60.0
+    for _second in range(int(sm_driver.DATA_WAIT) - 1):
+        drv.present(drv.build_frame(dict(base, theme="kojiro"), stats))
+        clock[0] += 1.0
+    assert asked == []                                                 # the fans may still be on their way
+    clock[0] += 2.0
+    drv.present(drv.build_frame(dict(base, theme="kojiro"), stats))
+    assert drv._job["done"].wait(30) and asked == ["kojiro"]
+
+
+def test_a_theme_left_before_its_data_came_waits_again(make_driver, stats, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
+    drv = make_driver(FakePanel())
+    drv.precapture = False
+    base, stats = settings.defaults(), dict(stats, fans=[])
+    for theme in (base["theme"], "kojiro", base["theme"], "kojiro"):
+        drv.present(drv.build_frame(dict(base, theme=theme), stats))
+        drv.background_capture = True
+        clock[0] += 60.0
+    assert drv._job is None
+
+
 def test_media_hub_starts_once_when_sessions_ask_together(tmp_path, monkeypatch):
     import threading as th
     from bsmd.media import hub as hub_mod
     created = []
 
     class SlowHub:
-        def __init__(self, path, on_change=None):
+        def __init__(self, path, on_change=None, clock=None, on_presence=None):
             created.append(self)
             self.server = type("S", (), {"error": None})()
 
@@ -593,7 +1551,7 @@ def test_a_new_picture_waits_until_the_settings_stop_changing(make_driver, stats
     drv._job["done"].wait(30)
 
 
-def test_other_themes_are_adapted_ahead_when_quiet(make_driver, stats, monkeypatch):
+def test_other_themes_are_adapted_ahead_after_a_switch(make_driver, stats, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(sm_driver.time, "monotonic", lambda: clock[0])
     drv = make_driver(FakePanel())
@@ -604,22 +1562,23 @@ def test_other_themes_are_adapted_ahead_when_quiet(make_driver, stats, monkeypat
     monkeypatch.setattr(layout, "compiled", lambda spec, s, st, progress=None:
                         adapted.append(spec["theme"]) or original(spec, s, st, progress))
     base = dict(settings.defaults(), brightness=40)
-    frame = drv.build_frame(base, stats)
-    drv.present(frame)
-    assert drv._pre is None                          # just flashed: not yet
-    adapted.clear()
-    clock[0] += sm_driver.PRECAPTURE_IDLE + 1
-    drv.present(drv.build_frame(base, stats))
-    drv._pre.join(60)
+
+    def quiet(values):
+        drv.present(drv.build_frame(values, stats))
+        adapted.clear()
+        clock[0] += sm_driver.PRECAPTURE_IDLE + 1
+        drv.present(drv.build_frame(values, stats))
+        if drv._pre is not None:
+            drv._pre.join(60)
+        return set(adapted)
+    assert quiet(base) == set() and quiet(dict(base, std_scheme="nord")) == set()    # no switch in this run
     from bsmd.displays.smartmonitor import capture
-    expected = set(capture.THEME_OPTIONS) - {base["theme"], "planet"}
+    switched = dict(base, theme="gkrellm")
+    expected = set(capture.THEME_OPTIONS) - {"gkrellm", "planet"}
     if sm_driver._lacks_data(dict(base, theme="kojiro"), stats):
         expected.discard("kojiro")                   # its fans are not sampled yet
-    assert set(adapted) == expected
-    adapted.clear()
-    clock[0] += 1
-    drv.present(drv.build_frame(base, stats))        # same settings: done once
-    assert drv._pre.is_alive() is False and adapted == []
+    assert quiet(switched) == expected
+    assert quiet(dict(switched, brightness=50)) == set()                             # once per switch
 
 
 class SilentPanel(FakePanel):
@@ -629,7 +1588,7 @@ class SilentPanel(FakePanel):
         return
 
 
-def test_a_panel_silent_after_an_interrupted_upload_asks_to_be_replugged(make_driver, stats, monkeypatch):
+def test_a_panel_silent_after_an_interrupted_upload_asks_to_be_replugged(make_driver, stats, monkeypatch, clock):
     from bsmd.displays.base import NEEDS_REPLUG
     monkeypatch.setattr(sm_driver, "ACK_TIMEOUT", 0.05)
     monkeypatch.setattr(sm_driver, "REENUMERATE_WAIT", 0.05)
@@ -861,11 +1820,32 @@ def test_values_not_on_screen_beat_repeats_and_large_decimals():
               (34, number("net"), {"cand": "net_rx_mbps", "part": "int"}, 3),
               (34, number("net"), {"cand": "net_rx_mbps", "part": "frac", "decimals": 1}, 3),
               (20, number("gpu"), {"cand": "cpu_percent", "part": "whole"}, 4)]
-    kept, _bindings, dropped = sel._select_once(items)
+    kept, dropped = sel._select_once(items)
     kept_parts = {(k[2]["cand"], k[2]["part"], k[3]) for k in kept}
     assert ("net_rx_mbps", "frac", 3) in kept_parts                  # 0.3 keeps its decimal
     assert ("gpu_clock", "int", 2) in kept_parts and ("cpu_percent", "whole", 4) in kept_parts
     assert ("gpu_clock", "frac", 2) not in kept_parts and ("hour", "whole", 1) not in kept_parts
+
+
+def test_an_hour_keeps_its_zero_unless_that_brings_another_value():
+    from bsmd.displays.smartmonitor import capture
+
+    def digit(cand, part, compact, text):
+        number = imgdat.Number(0, (0, 0, 10, 9), (255, 255, 255), imgdat.Atlas((1,) * 12, 1, bytes(12)))
+        number.compact = compact
+        return (text, number, {"cand": cand, "part": part}, text)
+    clock = [digit("hour", "tens", (0, 0, 20, 9), 0), digit("hour", "ones", None, 0)]
+    sel = capture.Capture.__new__(capture.Capture)
+    sel.scene = type("S", (), {"base": {}})()
+
+    def parts(room, *others):
+        full = [digit(f"cpu_{k}", "whole", False, k + 1) for k in range(capture.MAX_CHANNELS - room)]
+        kept, _dropped = sel._select(clock + full + list(others))
+        return {(item[2]["cand"], item[2]["part"]) for item in kept}
+    footer = [digit("uptime_hours_mod", "tens", (0, 0, 20, 9), 90), digit("uptime_hours_mod", "ones", None, 90),
+              *(digit(f"load{k}", "whole", False, 90) for k in range(3))]
+    assert ("hour", "tens") in parts(3, *footer)                       # no room for the line either way: 04:20
+    assert {("hour", "whole"), ("procs", "whole")} <= parts(2, digit("procs", "whole", False, 90))
 
 
 def test_two_decimals_keep_their_leading_zero():

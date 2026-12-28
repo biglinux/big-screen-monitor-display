@@ -13,8 +13,10 @@ SYSTEM_STATUS = "/run/big-screen-monitor-display/status.json"
 def runtime_dir():
     base = os.environ.get("RUNTIME_DIRECTORY", "").split(":")[0]
     if not base:
-        base = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/bsmd-{os.getuid()}",
-                            "big-screen-monitor-display")
+        session = os.environ.get("XDG_RUNTIME_DIR")
+        # Without a session directory, one inside the home: a name in /tmp could be
+        # created first by another user, who would then feed commands to the service.
+        base = os.path.join(session, "big-screen-monitor-display") if session else os.path.join(state_dir(), "run")
     return base
 
 

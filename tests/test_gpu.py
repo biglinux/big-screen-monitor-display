@@ -62,7 +62,7 @@ def test_nvml_reads_one_card():
     lambda: (_ for _ in ()).throw(OSError("libnvidia-ml.so.1: cannot open shared object file")),
     lambda: FakeNVML(init_code=9),                   # NVML_ERROR_DRIVER_NOT_LOADED
 ])
-def test_nvml_missing_is_quiet_and_tried_once(loader):
+def test_nvml_missing_is_quiet_and_retried_later(loader, monkeypatch):
     calls = []
 
     def counting():
@@ -72,6 +72,10 @@ def test_nvml_missing_is_quiet_and_tried_once(loader):
     assert session.read("0000:01:00.0") is None
     assert session.read("0000:01:00.0") is None
     assert len(calls) == 1
+    now = nvidia.time.monotonic()
+    monkeypatch.setattr(nvidia.time, "monotonic", lambda: now + nvidia.RETRY_AFTER + 1)
+    session.read("0000:01:00.0")                        # the driver may have been loaded since
+    assert len(calls) == 2
 
 
 def test_nvml_real_structures_match_the_c_layout():
@@ -126,6 +130,33 @@ def test_nvidia_uses_nvml(tmp_path, monkeypatch):
     assert gpu["usage_known"] and gpu["percent"] == 87.0
     assert gpu["temp_value"] == 71.0 and gpu["temp"] == "71°C"
     assert gpu["mem_total_mb"] == 12288 and gpu["clock_mhz"] == 2520 and gpu["ppt"] == "215.5W"
+
+
+def test_nvidia_that_stops_answering_becomes_unknown(tmp_path, monkeypatch):
+    lib = FakeNVML()
+    monkeypatch.setattr(telemetry, "_lspci_name", lambda slot: "")
+    monkeypatch.setattr(nvidia, "_shared", nvidia.NVML(loader=lambda: lib))
+    make_card(tmp_path, "card1", "10de", "0000:01:00.0")
+    gpu = sample(telemetry.find_gpus(str(tmp_path / "card[0-9]"))[0])
+    for name in ("UtilizationRates", "Temperature", "MemoryInfo", "PowerUsage", "ClockInfo"):
+        setattr(lib, f"nvmlDeviceGet{name}", lambda *args: 15)            # NVML_ERROR_GPU_IS_LOST
+    sample(gpu)
+    assert not gpu["usage_known"] and gpu["percent"] == 0.0 and gpu["temp_value"] is None
+
+
+def test_sleeping_card_is_left_asleep(tmp_path, monkeypatch):
+    monkeypatch.setattr(telemetry, "_lspci_name", lambda slot: "")
+    lib = FakeNVML()
+    monkeypatch.setattr(nvidia, "_shared", nvidia.NVML(loader=lambda: lib))
+    make_card(tmp_path, "card1", "10de", "0000:01:00.0", [("device/power/runtime_status", "suspended\n")])
+    monkeypatch.setitem(telemetry.SYSTEM_STATS, "active_gpu_idx", 0)
+    for history in ("GPU_USAGE_HISTORY", "GPU_MEM_HISTORY"):
+        monkeypatch.setattr(telemetry, history, [55.0] * 3)
+    gpu = sample(telemetry.find_gpus(str(tmp_path / "card[0-9]"))[0])
+    assert not lib.calls and not gpu["usage_known"]
+    assert telemetry.GPU_USAGE_HISTORY[-1] == telemetry.GPU_MEM_HISTORY[-1] == 0
+    (tmp_path / "card1/device/power/runtime_status").write_text("active\n")
+    assert sample(gpu)["percent"] == 87.0
 
 
 def test_nvidia_without_nvml_stays_unknown(tmp_path, monkeypatch):

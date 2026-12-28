@@ -14,7 +14,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 IMAGES = os.path.join(ROOT, "docs", "images")
 FRAMES = ["theme-standard-nord.png", "ba-noon.png", "kojiro-cyberpunk.png", "bmp-modern-flow.png",
           "theme-gkrellm-480.png", "ba-sunset.png", "theme-planet.png", "kojiro-glass.png",
-          "theme-old_computer.png", "ba-night.png", "theme-standard-neon.png", "bmp-bigamp.png"]
+          "theme-old_computer.png", "theme-segmentcrew.png", "ba-night.png", "theme-standard-neon.png",
+          "bmp-bigamp.png"]
 SIZE = (480, 320)
 SECONDS = 1.6
 

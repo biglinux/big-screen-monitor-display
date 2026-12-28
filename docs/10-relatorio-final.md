@@ -86,7 +86,7 @@ Janela → **Temas** → *Brother Away — O Náufrago Perplecto!* → **Aplicar
 
 ### Diagnóstico
 
-Janela → **Diagnóstico** → *Diagnosticar meu display*; ou
+Janela → **Diagnóstico** → *Diagnosticar*; ou
 `python3 /usr/share/big-screen-monitor-display/main.py --diagnose`.
 
 ### Reverter

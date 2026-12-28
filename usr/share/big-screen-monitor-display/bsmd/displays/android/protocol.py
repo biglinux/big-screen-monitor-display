@@ -1,6 +1,6 @@
 """BSDP (Big Screen Display Protocol) v1 - computer side.
 
-The Android app (``android/app/src/main/java/.../Protocol.kt``) is the other
+The Android app (``android/app/src/main/java/.../Bsdp.kt``) is the other
 end; ``tests/data/bsdp-vectors.json`` holds byte-exact vectors both test
 suites check, so the two implementations cannot drift apart.
 
@@ -13,14 +13,14 @@ and ends the connection instead of a resynchronisation. Control messages carry
 a UTF-8 JSON object; frames, touches and acknowledgements are binary.
 
 Session
-    app -> HELLO (who it is, screen, formats, client nonce)
-    pc  -> CHALLENGE (server id/name, server nonce, "auth" or "pair")
-    app -> AUTH (HMAC of the device token)       - known device
-           PAIR (ticket from the QR code, or "confirm" with a code shown on
-           both screens and approved on the computer)
-    pc  -> PAIR_WAIT (the code, while the computer decides)
-    pc  -> WELCOME (display id, settings for the app; the token once, on pairing)
-           or REJECT
+    app -> HELLO (who it is, screen, formats, client nonce, commitment to its code nonce)
+    pc  -> CHALLENGE (server id/name, server nonce, "auth" or "pair", commitment to its code nonce)
+    app -> AUTH (HMACs of the device token, one of them over this channel)  - known device
+           PAIR (ticket from the QR code, or "confirm" with the app's code nonce: a
+           code shown on both screens and approved on the computer)
+    pc  -> PAIR_WAIT (the computer's code nonce and the code, while the computer decides)
+    pc  -> WELCOME (display id, settings for the app, certificate fingerprint; the token
+           once, on pairing; a proof that it knows the token the app already had) or REJECT
     then frames (RECT... PRESENT -> PRESENTED), touches, commands, pings.
 """
 
@@ -29,6 +29,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import struct
 import zlib
 from dataclasses import dataclass
@@ -69,8 +70,12 @@ R_VERSION, R_UNKNOWN, R_AUTH, R_DENIED, R_EXPIRED, R_BUSY, R_RATE, R_REVOKED, R_
     "disabled", "replaced")
 
 AUTH_LABEL = b"bsmd-auth-v1"
+CHANNEL_LABEL = b"bsmd-channel-v1"
+CANCELLED = "cancelled"               # BYE reason: the person did not confirm the code on the phone
 PAIR_LABEL = b"bsmd-pair-v1"
-SAS_LABEL = b"bsmd-sas-v1"
+COMMIT_LABEL = b"bsmd-commit-v1"
+SAS_LABEL = b"bsmd-sas-v2"
+WELCOME_LABEL = b"bsmd-welcome-v1"
 
 
 class ProtocolError(Exception):
@@ -118,7 +123,7 @@ class Message:
             raise ProtocolError("control message too large")
         try:
             value = json.loads(self.payload.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as error:
+        except (ValueError, RecursionError) as error:
             raise ProtocolError("invalid JSON") from error
         if not isinstance(value, dict):
             raise ProtocolError("JSON message is not an object")
@@ -168,6 +173,8 @@ def text(value, limit=80, default=""):
 def integer(value, low, high, default=None):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
+    if isinstance(value, float) and not math.isfinite(value):
+        return default
     value = int(value)
     return value if low <= value <= high else default
 
@@ -202,6 +209,7 @@ class Hello:
     transport: str                # wifi, ethernet, vpn, usb-accessory, usb-tether, usb-adb, other
     nonce: bytes
     battery: bool
+    commit: bytes                 # commitment to the app's code nonce; empty in apps without it
 
     TRANSPORTS = ("wifi", "ethernet", "vpn", "usb-accessory", "usb-tether", "usb-adb", "other")
 
@@ -213,6 +221,9 @@ class Hello:
         nonce = b64d(obj.get("nonce"), 64)
         if len(nonce) < 16:
             raise ProtocolError("short nonce")
+        commit = b64d(obj.get("commit", ""), 64)
+        if commit and len(commit) != 32:
+            raise ProtocolError("invalid commitment")
         screen = obj.get("screen") if isinstance(obj.get("screen"), dict) else {}
         view = obj.get("view") if isinstance(obj.get("view"), dict) else {}
         sw, sh = integer(screen.get("w"), 64, 16384), integer(screen.get("h"), 64, 16384)
@@ -226,9 +237,9 @@ class Hello:
                    text(obj.get("manufacturer"), 40), text(obj.get("android"), 16),
                    integer(obj.get("sdk"), 1, 1000, 0), text(obj.get("app_version"), 24),
                    (sw, sh), (vw, vh), integer(obj.get("density"), 50, 2000, 160),
-                   tuple(known[name] for name in formats if name in known) or (FMT_FILL, FMT_RGB_ZLIB),
+                   tuple(known[name] for name in formats if isinstance(name, str) and name in known) or (FMT_FILL, FMT_RGB_ZLIB),
                    bool(obj.get("touch", True)), bool(obj.get("brightness", True)), transport, nonce,
-                   bool(obj.get("battery", True)))
+                   bool(obj.get("battery", True)), commit)
 
 
 def parse_view(obj):
@@ -288,16 +299,36 @@ def auth_proof(token, server_nonce, client_nonce, dev_id):
     return _mac(token, AUTH_LABEL, server_nonce, client_nonce, dev_id)
 
 
+def channel_proof(token, server_nonce, client_nonce, dev_id, cert_fingerprint):
+    """Sent beside :func:`auth_proof`: covers the certificate the app sees, empty on the USB
+    cable, so whoever the phone is plugged into cannot use its answer on the network."""
+    return _mac(token, CHANNEL_LABEL, server_nonce, client_nonce, dev_id, cert_fingerprint)
+
+
 def pair_proof(secret, server_nonce, client_nonce, dev_id):
     return _mac(secret, PAIR_LABEL, server_nonce, client_nonce, dev_id)
 
 
-def sas_code(cert_fingerprint, server_nonce, client_nonce, dev_id):
+def welcome_proof(token, server_nonce, client_nonce, dev_id, new_token, fingerprint):
+    """What only the computer that holds ``token`` can answer. It covers the new token and
+    the certificate fingerprint (base64url, as sent), so nobody can swap them on the way."""
+    return _mac(token, WELCOME_LABEL, server_nonce, client_nonce, dev_id, new_token, fingerprint)
+
+
+def commitment(code_nonce):
+    """Sent before the other side's code nonce is known; the nonce itself is revealed later."""
+    return hashlib.sha256(COMMIT_LABEL + bytes(code_nonce)).digest()
+
+
+def sas_code(cert_fingerprint, server_nonce, client_nonce, dev_id, app_code_nonce, server_code_nonce):
     """Six digits both screens show while pairing by confirmation. They cover
     the computer's certificate as the app saw it, so a machine in the middle
-    produces two different codes."""
-    digest = hashlib.sha256(SAS_LABEL + bytes(cert_fingerprint) + bytes(server_nonce) + bytes(client_nonce)
-                            + dev_id.encode("ascii")).digest()
+    produces two different codes; and both code nonces, each committed to before
+    the other is revealed, so it cannot try nonces until the two codes match."""
+    digest = hashlib.sha256(SAS_LABEL + b"".join(
+        struct.pack(">I", len(part)) + part for part in (
+            bytes(cert_fingerprint), bytes(server_nonce), bytes(client_nonce), dev_id.encode("ascii"),
+            bytes(app_code_nonce), bytes(server_code_nonce)))).digest()
     return f"{int.from_bytes(digest[:4], 'big') % 1_000_000:06d}"
 
 

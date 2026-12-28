@@ -10,11 +10,12 @@ DOMAIN=big-screen-monitor-display
 POT="locale/$DOMAIN.pot"
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' usr/share/big-screen-monitor-display/bsmd/__init__.py)
 
-find usr -name '*.py' | LC_ALL=C sort > "${TMPDIR:-/tmp}/$DOMAIN.files"
+files=$(mktemp)
+trap 'rm -f "$files"' EXIT
+find usr -name '*.py' | LC_ALL=C sort > "$files"
 xgettext --from-code=UTF-8 -L Python -k_ -kN_ -kngettext:1,2 \
     --package-name="$DOMAIN" --package-version="$VERSION" \
-    -f "${TMPDIR:-/tmp}/$DOMAIN.files" -o "$POT"
-rm -f "${TMPDIR:-/tmp}/$DOMAIN.files"
+    -f "$files" -o "$POT"
 sed -i 's/charset=CHARSET/charset=UTF-8/;/^"POT-Creation-Date:/d' "$POT"
 
 for po in locale/*.po; do

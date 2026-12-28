@@ -7,7 +7,7 @@
  *
  *   messages=N presents=N crc_errors=N dropped=N naks=N last_present=ID
  *
- * Usage: host_decode WIDTH HEIGHT STREAM OUT [bottom-up]
+ * Usage: host_decode WIDTH HEIGHT STREAM OUT [bottom-up|small-scratch]
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -24,7 +24,7 @@ int main(int argc, char **argv)
     uint16_t *fb;
     uint8_t *stream, *buf, *scratch;
     long size;
-    size_t offset = 0;
+    size_t offset = 0, scratch_len;
     unsigned seed = 12345;
     FILE *f;
     fsp_parser parser;
@@ -49,7 +49,8 @@ int main(int argc, char **argv)
 
     fb = calloc((size_t)width * height, 2);
     buf = malloc(FSP_HEADER + FSP_MAX_PAYLOAD);
-    scratch = malloc((size_t)width * height * 2);
+    scratch_len = argc > 5 && !strcmp(argv[5], "small-scratch") ? 2 : (size_t)width * height * 2;
+    scratch = malloc(scratch_len);
     fsp_parser_init(&parser, buf, FSP_HEADER + FSP_MAX_PAYLOAD);
     surface.width = width;
     surface.height = height;
@@ -72,9 +73,12 @@ int main(int argc, char **argv)
             }
             messages++;
             if (msg.type == FSP_RECT || msg.type == FSP_FILL) {
-                if (fsp_apply(&surface, msg.type, msg.payload, msg.len, scratch,
-                              (size_t)width * height * 2, &dirty))
+                /* a copy of its exact size: the sanitizer sees a read past the payload */
+                uint8_t *payload = malloc(msg.len ? msg.len : 1);
+                memcpy(payload, msg.payload, msg.len);
+                if (fsp_apply(&surface, msg.type, payload, msg.len, scratch, scratch_len, &dirty))
                     naks++;
+                free(payload);
             } else if (msg.type == FSP_PRESENT && msg.len >= 4) {
                 presents++;
                 last_present = fsp_get32(msg.payload);
@@ -94,6 +98,10 @@ int main(int argc, char **argv)
         return 5;
     fwrite(fb, 2, (size_t)width * height, f);   /* host is little endian like the device */
     fclose(f);
+    free(stream);
+    free(fb);
+    free(buf);
+    free(scratch);
     printf("messages=%d presents=%d crc_errors=%u dropped=%u naks=%d last_present=%u\n",
            messages, presents, parser.crc_errors, parser.dropped, naks, last_present);
     return 0;

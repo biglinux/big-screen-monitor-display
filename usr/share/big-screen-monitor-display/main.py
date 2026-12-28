@@ -16,6 +16,7 @@ import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -84,31 +85,39 @@ def setup_logging(verbose=False):
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
 
 
-def get_settings():
-    """3.x compatible helper."""
-    return settings.load()
-
-
-def render_dashboard(width, height, settings_):
-    """3.x compatible helper: render one frame of the configured theme."""
-    theme = themes.create(settings_.get("theme"), runtime.RenderContext(preview=True))
-    return theme.render(width, height, settings_, runtime.RenderContext(preview=True))
+MIN_SIDE = 80                      # the short side of the smallest panels (160x80)
 
 
 def parse_size(text):
-    width, height = (int(part) for part in text.lower().split("x"))
-    return width, height
+    match = re.fullmatch(r"([0-9]{2,4})x([0-9]{2,4})", text.strip().lower())
+    size = (int(match[1]), int(match[2])) if match else (0, 0)
+    if min(size) < MIN_SIDE:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a size like 480x320 ({MIN_SIDE} to 9999 pixels a side)")
+    return size
 
 
-def parse_simulate(text, latency_ms=0.0, throughput=None):
-    """``320x240``, ``480x320,80x160`` or ``480x480:round`` -> simulated panels."""
+def parse_panels(text):
+    """``320x240``, ``480x320,80x160`` or ``480x480:round`` -> [(size, shape), ...]"""
     panels = []
     for item in text.split(","):
         size, _, shape = item.strip().partition(":")
-        panels.append(drivers.SimulatedDisplay(parse_size(size), shape=shape or "rect", latency=latency_ms / 1000,
-                                               throughput=throughput,
-                                               model=f"Simulated panel {size}" + (f" ({shape})" if shape else "")))
+        if shape not in ("", "rect", "round"):
+            raise argparse.ArgumentTypeError(f"{shape!r} is not a panel shape (rect or round)")
+        panels.append((parse_size(size), shape or "rect"))
     return panels
+
+
+def parse_count(text):
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number from 1 up")
+    return int(text)
+
+
+def simulated_panels(panels, latency_ms=0.0, throughput=None):
+    return [drivers.SimulatedDisplay(size, shape=shape, latency=latency_ms / 1000, throughput=throughput,
+                                     model=f"Simulated panel {size[0]}x{size[1]}"
+                                           + (f" ({shape})" if shape != "rect" else ""))
+            for size, shape in panels]
 
 
 def run_tray_icon():
@@ -153,11 +162,14 @@ def cmd_render(args):
         current["orientation"] = args.orientation
     for item in args.set or []:
         key, _, value = item.partition("=")
-        current[key] = json.loads(value) if value[:1] in "0123456789tf[{\"-" else value
+        try:
+            current[key] = settings.parse_json(value)
+        except ValueError:          # plain text: --set ba_humor=family
+            current[key] = value
     current, problems = settings.validate(current)
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)
-    width, height = parse_size(args.size)
+    width, height = args.size
     if str(current["orientation"]).startswith("vertical") and width > height:
         width, height = height, width
     collector = telemetry.Collector()
@@ -172,7 +184,7 @@ def cmd_render(args):
     if args.at is not None and hasattr(theme, "debug_seek"):
         theme.debug_seek(args.at, args.scene, args.hour, args.weather, args.speech)
     image = None
-    frame_count = max(1, args.frames or 1)
+    frame_count = args.frames or 1
     for _ in range(frame_count):
         image = theme.render(width, height, current, ctx)
         if frame_count > 1:
@@ -216,7 +228,7 @@ def cmd_list_displays(args):
 
 def cmd_benchmark(args):
     from bsmd import benchmark
-    report = benchmark.run(sizes=args.bench_sizes, themes_=args.bench_themes, frames=args.frames or 6)
+    report = benchmark.run(sizes=args.bench_sizes, theme_ids=args.bench_themes, frame_count=args.frames or 6)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
@@ -240,7 +252,7 @@ def cmd_run(args):
         log.warning("settings: %s", problem)
     simulate = None
     if args.simulate:
-        simulate = parse_simulate(args.simulate, args.simulate_latency, args.simulate_throughput)
+        simulate = simulated_panels(args.simulate, args.simulate_latency, args.simulate_throughput)
     log.info("Big Screen Monitor Display %s starting (theme=%s orientation=%s model=%s config=%s)",
              __version__, current["theme"], current["orientation"], current["model"], store.path)
     notifier = Notifier()
@@ -275,7 +287,7 @@ def cmd_run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Big Screen Monitor Display")
     parser.add_argument("--service", action="store_true", help="running under systemd")
-    parser.add_argument("--simulate", metavar="WxH[,WxH...]",
+    parser.add_argument("--simulate", type=parse_panels, metavar="WxH[,WxH...]",
                         help="use in-memory panels (WxH:round for a round one)")
     parser.add_argument("--simulate-latency", type=float, default=0.0, metavar="MS",
                         help="with --simulate: latency of every transfer")
@@ -283,11 +295,12 @@ def main(argv=None):
                         help="with --simulate: link throughput (e.g. 1000000 for a serial panel)")
     parser.add_argument("--snapshot", metavar="PNG", help="with --simulate: save the last frame")
     parser.add_argument("--render", metavar="THEME", help="render one frame to --out and exit")
-    parser.add_argument("--size", default="480x320")
+    parser.add_argument("--size", type=parse_size, default="480x320", metavar="WxH")
     parser.add_argument("--orientation", choices=settings.ORIENTATIONS)
     parser.add_argument("--out", default="frame.png")
-    parser.add_argument("--frames", type=int, default=None, help="with --render/--benchmark: frames to render")
-    parser.add_argument("--at", type=float, help="with --render: seconds into the scene (Brother Away)")
+    parser.add_argument("--frames", type=parse_count, metavar="N",
+                        help="with --render/--benchmark: frames to render")
+    parser.add_argument("--at", type=float, help="with --render: seconds into the scene (SegmentCrew: into 20:59)")
     parser.add_argument("--scene", help="with --render: story id to preview (Brother Away)")
     parser.add_argument("--speech", help="with --render: advance until the character says this text")
     parser.add_argument("--hour", type=float, help="with --render: fixed hour of day (Brother Away)")
@@ -296,8 +309,10 @@ def main(argv=None):
     parser.add_argument("--diagnose", action="store_true")
     parser.add_argument("--list-displays", action="store_true", help="show detected panels (read-only)")
     parser.add_argument("--benchmark", action="store_true", help="measure rendering and encoding costs")
-    parser.add_argument("--bench-sizes", nargs="*", metavar="WxH", help="with --benchmark: resolutions")
-    parser.add_argument("--bench-themes", nargs="*", metavar="THEME", help="with --benchmark: themes")
+    parser.add_argument("--bench-sizes", nargs="*", type=parse_size, metavar="WxH",
+                        help="with --benchmark: resolutions")
+    parser.add_argument("--bench-themes", nargs="*", choices=settings.THEME_IDS, metavar="THEME",
+                        help="with --benchmark: themes")
     parser.add_argument("--json", action="store_true", help="with --list-displays/--benchmark: JSON output")
     parser.add_argument("--sound-agent", action="store_true", help="play optional sounds in the user session")
     parser.add_argument("--media-agent", action="store_true",

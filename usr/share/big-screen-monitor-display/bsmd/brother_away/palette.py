@@ -88,11 +88,6 @@ SKY_KEYS = [
     (24.0, (8, 10, 30), (24, 28, 64), (14, 24, 56), (6, 12, 32), 0.45),
 ]
 
-PERIODS = [
-    (0.0, "late_night"), (4.5, "dawn"), (6.5, "morning"), (11.0, "noon"),
-    (14.0, "afternoon"), (17.5, "sunset"), (19.0, "dusk"), (20.5, "night"), (24.0, "late_night"),
-]
-
 
 def lerp(a, b, t):
     return a + (b - a) * t
@@ -114,11 +109,3 @@ def sky_at(hour):
             t = (hour - h0) / (h1 - h0) if h1 > h0 else 0
             return tuple(mix(x, y, t) for x, y in zip(a[:4], b[:4], strict=False)) + (lerp(a[4], b[4], t),)
     return tuple(SKY_KEYS[0][1:5]) + (SKY_KEYS[0][5],)
-
-
-def period_at(hour):
-    name = PERIODS[0][1]
-    for start, label in PERIODS:
-        if hour >= start:
-            name = label
-    return name

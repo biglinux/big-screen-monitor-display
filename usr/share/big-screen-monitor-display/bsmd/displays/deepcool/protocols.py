@@ -207,7 +207,3 @@ def mystique_display(cpu_temp, cpu_usage, ram_usage, gpu_temp, cpu_mhz):
     payload[24 - 3:26 - 3] = struct.pack("<H", decimal)
     payload[27 - 3:29 - 3] = struct.pack("<H", decimal)
     return mystique_packet(CMD_UPDATE, payload)
-
-
-def is_mystique_response(data):
-    return len(data) >= 3 and data[0] == 0x55 and data[1] == 0x2E

@@ -74,7 +74,7 @@
 #define FSP_NAK_BAD_RECT 3
 #define FSP_NAK_DECODE   4
 #define FSP_NAK_UNKNOWN  5
-#define FSP_NAK_RESYNC   6     /* a partial message stalled and was discarded */
+#define FSP_NAK_RESYNC   6     /* a partial message was discarded, or no HELLO since the last silence */
 
 static inline uint16_t fsp_get16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static inline uint32_t fsp_get32(const uint8_t *p)

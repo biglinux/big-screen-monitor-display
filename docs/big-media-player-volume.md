@@ -7,7 +7,8 @@ e não o volume interno do player.
 ## Backends (`bsmd/media/volume.py`)
 
 O primeiro que funciona é usado; se ele não consegue falar com o servidor de
-áudio, o próximo é tentado.
+áudio em três tentativas, o próximo responde até ele voltar. O `wpctl` sem resposta
+(WirePlumber parado) é consultado de novo a cada 10 s.
 
 | Backend | Leitura | Mudanças | Escrita |
 | --- | --- | --- | --- |

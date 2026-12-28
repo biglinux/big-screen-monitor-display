@@ -285,7 +285,7 @@ class AndroidDisplay(RasterDriver):
                 self.cond.notify_all()
         elif kind == bsdp.VIEW:
             view = bsdp.parse_view(msg.json())
-            if view != self.view:
+            if view != (self._pending_view or self.view):
                 self._pending_view = view
                 wake = self.on_wake
                 if wake is not None:

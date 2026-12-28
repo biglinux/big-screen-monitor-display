@@ -43,9 +43,9 @@ class ThemeInfo:
 STATIC_PERIOD_FACTOR = {"economy": 2.0, "balanced": 1.0, "auto": 1.0, "fluid": 0.5}
 
 
-def static_period(settings, ctx, base=0.5):
-    """Seconds between renders of a theme that only changes with data, never
-    faster than the frame rate the runtime allows for the panel."""
+def static_period(settings, ctx, base=1.0):
+    """Seconds between renders of a theme that only changes with the data (one
+    sample a second), never faster than the frame rate the runtime allows."""
     factor = STATIC_PERIOD_FACTOR.get(settings.get("performance_profile", "auto"), 1.0)
     period = min(1.0, base * factor)
     fps = getattr(ctx, "target_fps", 0) if ctx is not None else 0
@@ -54,7 +54,7 @@ def static_period(settings, ctx, base=0.5):
     return period
 
 
-def static_interval(settings, ctx, base=0.5):
+def static_interval(settings, ctx, base=1.0):
     """Seconds until the next render, aligned to the wall clock so the clock
     never lags visibly."""
     period = static_period(settings, ctx, base)
@@ -80,7 +80,7 @@ class LegacyTheme:
     # 3.x renderers overlapped text (and Old Computer crashed at 240x320), so
     # they are drawn at that scale and reduced proportionally instead.
     MIN_SCALE = {
-        "planet": lambda w, h: 0.58 / min(w / 800, h / 480) if w >= h else 0.75 / min(w / 320, h / 480),
+        "planet": lambda w, h: 0.58 / min(w / 800, h / 480) if w >= h else 1.0 / min(w / 320, h / 480),
         "old_computer": lambda w, h: 0.55 / min(w / 1024, h / 480) if w >= h else 0.72 / min(w / 320, h / 480),
     }
 
@@ -89,7 +89,8 @@ class LegacyTheme:
         settings = dict(settings, theme=self.info.id)
         if self.info.id == "gkrellm":
             from . import gkrellm
-            return gkrellm.render(width, height, settings)
+            media = getattr(ctx, "media", None) if settings.get("gk_show_media", True) else None
+            return gkrellm.render(width, height, settings, media() if media else None)
         factor = self.MIN_SCALE[self.info.id](width, height)
         draw_w, draw_h = (width, height) if factor <= 1.0 else (math.ceil(width * factor), math.ceil(height * factor))
         if self.info.id == "planet":
@@ -140,7 +141,15 @@ BIG_MEDIA_PLAYER = ThemeInfo(
     animated=True, resolutions=N_("any (responsive: micro, portrait, landscape, ultrawide)"),
     features=("mpris", "volume", "skins", "telemetry", "visualizer"), preferences=("bmp_*",))
 
-REGISTRY = {info.id: info for info in [STANDARD] + LEGACY + [BROTHER_AWAY, KOJIRO, BIG_MEDIA_PLAYER]}
+SEGMENTCREW = ThemeInfo(
+    "segmentcrew", N_("SegmentCrew"),
+    N_("Large digital clock whose digits are taken apart and rebuilt every minute by a small crew, with the "
+       "telemetry strip of Big Media Player at the bottom."),
+    author="SegmentCrew contributors, BigLinux Team", animated=True, resolutions=N_("any"),
+    features=("animation", "clock", "telemetry"), preferences=("sc_*",))
+
+REGISTRY = {info.id: info
+            for info in [STANDARD] + LEGACY + [BROTHER_AWAY, KOJIRO, BIG_MEDIA_PLAYER, SEGMENTCREW]}
 # 3.x theme ids, now colour schemes of the Standard theme.
 LEGACY_ALIASES = ("dark", "light", "neon", "cyberpunk")
 
@@ -176,6 +185,9 @@ def create(theme_id, ctx=None):
             import logging
             logging.getLogger("bsmd").exception("Big Media Player failed to load; using %s", FALLBACK)
             return StandardTheme(REGISTRY[FALLBACK], ctx)
+    if info.id == "segmentcrew":
+        from .segmentcrew import SegmentCrewTheme
+        return SegmentCrewTheme(info, ctx)
     return LegacyTheme(info, ctx)
 
 
@@ -185,7 +197,7 @@ ROUND_SAFE = 0.70      # inscribed square of a circle is 1/sqrt(2) = 0.707 of it
 def render_for_panel(theme, width, height, settings, ctx):
     """Render ``theme`` adapted to the panel: compact layout on tiny panels,
     safe area on round ones. Used by the runtime and by the GUI preview."""
-    if getattr(ctx, "shape", "rect") == "round":
+    if getattr(ctx, "shape", "rect") == "round" and not getattr(theme, "draws_round", False):
         side = int(min(width, height) * ROUND_SAFE)
         inner = _render_rect(theme, side, side, settings, ctx)
         image = Image.new("RGB", (width, height), inner.getpixel((0, 0)))
@@ -194,10 +206,26 @@ def render_for_panel(theme, width, height, settings, ctx):
     return _render_rect(theme, width, height, settings, ctx)
 
 
+def still(theme_id, size, settings, prepare=None):
+    """One picture of ``theme_id`` for a gallery. ``prepare(theme)`` may set the theme up
+    first; without it a theme that has a telling moment (``still_at``) shows that one."""
+    from .runtime import RenderContext
+    ctx = RenderContext(preview=True)
+    theme = create(theme_id, ctx)
+    try:
+        if prepare is not None:
+            prepare(theme)
+        elif hasattr(theme, "still_at"):
+            theme.debug_seek(theme.still_at)
+        return render_for_panel(theme, size[0], size[1], dict(settings, theme=theme_id), ctx)
+    finally:
+        theme.close()
+
+
 def _render_rect(theme, width, height, settings, ctx):
     from . import compact
-    # Kojiro and Big Media Player have their own micro layouts.
-    if compact.needed(width, height) and theme.info.id not in ("kojiro", "big_media_player"):
+    # These have their own micro layouts.
+    if compact.needed(width, height) and theme.info.id not in ("kojiro", "big_media_player", "segmentcrew"):
         if theme.info.id != "brother_away":
             return compact.render(width, height, settings, theme.info.id)
         settings = dict(settings, overlay_size="compact")   # the scene scales, the overlay must shrink
@@ -208,6 +236,9 @@ def background_color(settings):
     """Main background colour of the configured theme (splash screens)."""
     if settings.get("theme") == "kojiro":
         return (8, 10, 20)
+    if settings.get("theme") == "segmentcrew":
+        from .segmentcrew import scene
+        return scene.DARK
     if settings.get("theme") == "big_media_player":
         from .bigmedia import skins
         return skins.get(settings.get("bmp_skin")).pal["body"]

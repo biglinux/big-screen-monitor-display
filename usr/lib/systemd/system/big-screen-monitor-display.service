@@ -11,7 +11,6 @@ StartLimitIntervalSec=0
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/bin/python3 -I /usr/share/big-screen-monitor-display/main.py --service
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
 # Health: the process pings the watchdog only while telemetry and the
 # rendering and transport of every display all make progress. A stuck
