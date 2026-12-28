@@ -153,6 +153,71 @@ def test_player_slow_to_answer_is_read_later(bus_address, monkeypatch, signalled
         w.stop()
 
 
+def test_silent_player_is_not_asked_for_ever(bus_address, player_conn, monkeypatch):
+    monkeypatch.setattr(mpris, "RESYNC", 1.0)
+    monkeypatch.setattr(mpris, "ATTEMPTS", 2)
+    errors = []
+    w = mpris.MprisWatcher(connect(bus_address), lambda bus, areas: None, errors.append)
+    w.start()
+    name = "org.mpris.MediaPlayer2.silent"
+    owner = Gio.bus_own_name_on_connection(player_conn, name, Gio.BusNameOwnerFlags.NONE, None, None)
+    try:
+        assert spin(lambda: name in w.players and w.players[name].errors == 4)      # two interfaces, twice
+        for _ in range(3):
+            w._resync()
+        spin(lambda: False, 0.2)
+        assert w.players[name].errors == 4 and len(errors) == 2                     # each told once
+    finally:
+        Gio.bus_unown_name(owner)
+        w.stop()
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_playerctld_is_no_player(bus_address, player_conn, running):
+    """It repeats another player, which would be listed twice."""
+    w = mpris.MprisWatcher(connect(bus_address), lambda bus, areas: None)
+    if not running:
+        w.start()
+        spin(lambda: False, 0.1)
+    mirror, real = FakePlayer(player_conn, "playerctld"), None
+    try:
+        real = FakePlayer(player_conn, "real")
+        if running:
+            assert spin(lambda: mirror.name in bus_names(player_conn) and real.name in bus_names(player_conn))
+            w.start()
+        assert spin(lambda: real.name in w.players and w.players[real.name].ready)
+        spin(lambda: False, 0.1)
+        assert set(w.players) == {real.name}
+    finally:
+        w.stop()
+        mirror.close()
+        if real:
+            real.close()
+
+
+def bus_names(conn):
+    return conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", None,
+                          None, Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+
+
+def test_answer_of_the_previous_owner_is_dropped(watcher, player_conn):
+    w, _events = watcher
+    fake = FakePlayer(player_conn, "restarted")
+    try:
+        assert spin(lambda: fake.name in w.players and w.players[fake.name].ready)
+        late = GLib.Variant("(a{sv})", ({"PlaybackStatus": GLib.Variant("s", "Playing")},))
+
+        class Answer:
+            def call_finish(self, _result):
+                return late
+        w._on_getall(Answer(), None, (fake.name, ":1.99999", mpris.PLAYER_IFACE))
+        assert w.players[fake.name].status == "Stopped"
+        w._on_getall(Answer(), None, (fake.name, w.players[fake.name].owner, mpris.PLAYER_IFACE))
+        assert w.players[fake.name].status == "Playing"
+    finally:
+        fake.close()
+
+
 def test_answers_after_the_end_are_dropped(bus_address, player_conn):
     fake, changes = FakePlayer(player_conn, "late"), []
     try:
@@ -487,6 +552,69 @@ def test_odd_player_values_are_survived(display):
         assert spin(lambda: fake.name in other.players and other.players[fake.name].ready)
     finally:
         other.stop()
+
+
+def test_values_outside_the_specification_are_ignored(display, monkeypatch):
+    core, fake, _service_hub = display
+    player = core.watcher.players[fake.name]
+    failures = []
+    monkeypatch.setattr(sys, "excepthook", lambda *error: failures.append(error))
+    fake.props["LoopStatus"] = "Playlist"
+    fake.changed("LoopStatus")
+    assert spin(lambda: player.loop == "Playlist")
+    fake.props.update(PlaybackStatus="Exploded", LoopStatus="Forever")
+    fake.changed("PlaybackStatus", "LoopStatus")
+    assert spin(lambda: player.loop is None) and player.status == "Playing"
+    path = "/org/mpris/MediaPlayer2"
+    fake.conn.emit_signal(None, path, mpris.PROPS_IFACE, "PropertiesChanged", GLib.Variant("(s)", ("odd",)))
+    fake.conn.emit_signal(None, path, mpris.PLAYER_IFACE, "Seeked", GLib.Variant("(s)", ("odd",)))
+    fake.conn.emit_signal(None, path, mpris.PLAYER_IFACE, "Seeked", GLib.Variant("()", ()))
+    fake.props["LoopStatus"] = "Track"
+    fake.changed("LoopStatus")
+    assert spin(lambda: player.loop == "Track") and not failures and player.position_us is not None
+
+
+def test_sound_is_recorded_only_while_it_is_shown(display, monkeypatch):
+    """Guards: privacy and idle cost: recording is asked for, plays along and ends with the agent."""
+    pytest.importorskip("numpy")
+    from bsmd.media import spectrum
+    calls = []
+
+    class Capture:
+        state, running = "off", False
+
+        def __init__(self, _on_bands, _sensitivity):
+            pass
+
+        def start(self):
+            calls.append("start")
+            self.running = True
+
+        def stop(self):
+            calls.append("stop")
+            self.running = False
+    monkeypatch.setattr(spectrum, "SpectrumCapture", Capture)
+    core, fake, _service_hub = display
+    player = core.watcher.players[fake.name]
+    core._tick()
+    assert calls == []                                              # playing, but nobody asked for it
+    fake.set_status("Paused")
+    assert spin(lambda: player.status == "Paused")
+    core.apply_settings(dict(core.values, bmp_visualizer="spectrum"))
+    assert calls == []                                              # asked for, but nothing plays
+    fake.set_status("Playing")
+    assert spin(lambda: calls == ["start"])
+    core._tick()
+    assert calls == ["start"]
+    fake.set_status("Paused")
+    assert spin(lambda: calls == ["start", "stop"])
+    fake.set_status("Playing")
+    assert spin(lambda: calls[2:] == ["start"])
+    core.apply_settings(dict(core.values, bmp_visualizer="off"))
+    assert calls[3:] == ["stop"]
+    core.apply_settings(dict(core.values, bmp_visualizer="spectrum"))
+    core.stop()
+    assert calls[4:] == ["start", "stop"]
 
 
 def test_two_names_on_one_connection_are_both_followed(watcher, player_conn):
