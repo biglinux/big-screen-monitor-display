@@ -52,6 +52,7 @@ def test_benchmark_compares_drawings_of_different_samples(main_module, isolated,
     def counted(self, now=None):
         sampled.append(telemetry.time.monotonic())
         sample(self, now)
+        telemetry.SYSTEM_STATS["cpu_percent"] = 10.0 * len(sampled)      # an idle computer draws the same twice
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(telemetry.Collector, "sample_once", counted)

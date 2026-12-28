@@ -788,7 +788,9 @@ def test_capture_failure_falls_back_to_the_dashboard(stats, tmp_path, monkeypatc
 @pytest.mark.parametrize("skin", ["bigamp", "bigmediaplayer", "bigx", "big_ember", "big_groove", "big_wave"])
 def test_song_and_volume_move_in_every_skin(skin, stats, tmp_path, monkeypatch):
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
-    values = dict(settings.defaults(), theme="big_media_player", bmp_skin=skin)
+    # Big Ember shares a short row between bar and number: which fonts leave room for both varies.
+    number = skin != "big_ember"
+    values = dict(settings.defaults(), theme="big_media_player", bmp_skin=skin, bmp_volume_percent=number)
     media = {"present": True, "status": "Playing", "title": "Song", "artist": "Band", "album": "Record", "volume": 35,
              "muted": False, "length_us": 200_000_000, "position_us": 70_000_000}
     snap = dict(stats, media=media)
@@ -813,7 +815,7 @@ def test_song_and_volume_move_in_every_skin(skin, stats, tmp_path, monkeypatch):
     assert abs(left - third) <= 3 and abs(right - half) <= 3
     volume = records["media_volume", "pct"][0][0]["box"]
     assert lit({"volume": 100}, volume) and not lit({"muted": True}, volume)
-    assert records["media_volume", "whole"]                            # "35%", live
+    assert (("media_volume", "whole") in records) == number             # "35%", live
     button = max((record["box"] for record, _binding in records["media_paused", "state"]), key=lambda box: box[2])
     assert lit({"status": "Paused"}, button)
     speaker = max((record["box"] for record, _binding in records["media_muted", "state"]), key=lambda box: box[2])

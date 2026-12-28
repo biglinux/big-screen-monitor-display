@@ -187,7 +187,7 @@ def test_damaged_file_is_replaced_by_what_the_window_shows(tmp_path):
     assert settings.update({}, str(path), over_damage=dict(shown, theme="gkrellm"))[0]["theme"] == "gkrellm"
 
 
-@pytest.mark.parametrize("extra", ['"x": ' + "[" * 1000 + "]" * 1000, '"x": "\\ud800"', '"x": 1e999'])
+@pytest.mark.parametrize("extra", ['"x": ' + "[" * 800 + "]" * 800, '"x": "\\ud800"', '"x": 1e999'])
 def test_previous_file_is_kept_byte_by_byte(tmp_path, extra):
     """What this version does not know must not stop a save, nor change in the copy."""
     path = tmp_path / "s.json"

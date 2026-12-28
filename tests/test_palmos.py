@@ -243,6 +243,7 @@ class FixedSampler:
         return "M|telemetry\n"
 
 
+@pytest.mark.skipif(not hasattr(socket, "AF_BLUETOOTH"), reason="this Python was built without Bluetooth sockets")
 def test_listening_answers_only_paired_devices(bluez):
     """Guards: security refusal: who may read the computer's data and send commands."""
     received = {}

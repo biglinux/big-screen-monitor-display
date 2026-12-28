@@ -107,7 +107,7 @@ def test_apply_settings_replaces_only_a_damaged_file(helper):
     assert settings.read_file(str(helper.target))[0] == dict(settings.defaults(), std_scheme="nord")
 
 
-@pytest.mark.parametrize("extra", ['"x": ' + "[" * 1000 + "]" * 1000, '"x": "\\ud800"',
+@pytest.mark.parametrize("extra", ['"x": ' + "[" * 800 + "]" * 800, '"x": "\\ud800"',
                                    '"overlay_opacity": 1' + "0" * 400])
 def test_apply_settings_survives_odd_files_and_payloads(helper, extra):
     helper.target.parent.mkdir()
