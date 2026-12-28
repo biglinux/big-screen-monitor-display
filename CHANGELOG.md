@@ -53,6 +53,7 @@ por **Rafael Ruscher** (rruscher@gmail.com).
 - **Ícones:** quatro que faltavam no tema Adwaita aparecem.
 - **Janelas estreitas:** a janela cabe em 360 px em todas as páginas, com os botões principais
   dentro da página.
+- **Desempenho:** a página anuncia a frequência em que os temas são mesmo desenhados.
 - **Linha de comando:** `--page` e `--add-android` valem também com a janela já
   aberta, e uma seção que não existe dá erro no terminal.
 - **Mais leve:** minimizada, ela para de trabalhar (de 1 % ou mais para cerca de
