@@ -5,8 +5,12 @@
                                     [--sections home,themes,...] [--detail themes:planet]
 
 Same isolation as tools/ui_benchmark.py: private D-Bus session, temporary
-settings, memory GSettings, private XDG directories. The service status file
-is read as it is, so a connected display appears as the user sees it.
+settings, memory GSettings, private XDG directories. The displays come from a
+simulated service, so no address, phone or serial number of this computer ends
+up in a picture; to hide its name, its desktop's logo and its USB devices too, run it as
+    bwrap --dev-bind / / --unshare-uts --hostname biglinux --tmpfs /usr/share/desktop-identity \
+          --tmpfs /sys/bus/usb/devices python3 tools/ui_screenshots.py ...
+The translations are the installed ones, or those of locale-build/ when it exists.
 """
 
 import json
@@ -97,10 +101,11 @@ def main(argv):
     style = argv[argv.index("--style") + 1] if "--style" in argv else "dark"
     size = argv[argv.index("--size") + 1] if "--size" in argv else "1280x860"
     sections = argv[argv.index("--sections") + 1] if "--sections" in argv else \
-        "home,displays,themes,kojiro,big_media_player,brother_away,performance,diagnostics,preferences"
+        "home,displays,themes,kojiro,big_media_player,brother_away,rest,performance,diagnostics,preferences"
     details = argv[argv.index("--detail") + 1] if "--detail" in argv else ""
     theme = argv[argv.index("--theme") + 1] if "--theme" in argv else "standard"
     tmp = tempfile.mkdtemp(prefix="bsmd-uishots-")
+    service = None
     try:
         sys.path.insert(0, APP)
         from bsmd import settings
@@ -112,17 +117,30 @@ def main(argv):
             handle.write(CHILD)
         env = dict(os.environ, BSM_CONFIG=os.path.join(tmp, "settings.json"), GSETTINGS_BACKEND="memory",
                    XDG_CONFIG_HOME=os.path.join(tmp, "config"), XDG_CACHE_HOME=os.path.join(tmp, "cache"),
-                   XDG_STATE_HOME=os.path.join(tmp, "state"))
+                   XDG_STATE_HOME=os.path.join(tmp, "state"), BSM_STATUS=os.path.join(tmp, "status.json"))
+        for name in ("GTK_THEME", "GTK_MODULES", "GTK_CSD"):      # the look of libadwaita, not of this desktop
+            env.pop(name, None)
+        service = subprocess.Popen([sys.executable, os.path.join(APP, "main.py"), "--simulate", "800x480,480x320"],
+                                   env=dict(env, RUNTIME_DIRECTORY=tmp),
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         env.setdefault("LANGUAGE", "pt")
-        result = subprocess.run(["dbus-run-session", "--", sys.executable, script, APP, out, style, size, sections,
-                                 details], env=env, capture_output=True, text=True, timeout=300)
-        shots = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("SHOT ")]
+        # Files, not pipes: a service the private bus started may outlive it and would hold a pipe open.
+        log, errors_log = os.path.join(tmp, "out"), os.path.join(tmp, "err")
+        with open(log, "w", encoding="utf-8") as stdout, open(errors_log, "w", encoding="utf-8") as stderr:
+            subprocess.run(["dbus-run-session", "--", sys.executable, script, APP, out, style, size, sections,
+                            details], env=env, stdout=stdout, stderr=stderr, timeout=120, check=False)
+        with open(log, encoding="utf-8") as stdout, open(errors_log, encoding="utf-8") as stderr:
+            printed, warnings = stdout.read(), stderr.read()
+        shots = [line.split()[1] for line in printed.splitlines() if line.startswith("SHOT ")]
         print(json.dumps(shots))
-        errors = [line for line in result.stderr.splitlines() if "Traceback" in line or "Error" in line]
+        errors = [line for line in warnings.splitlines() if "Traceback" in line or "Error" in line]
         if errors:
-            print(result.stderr[-3000:], file=sys.stderr)
+            print(warnings[-3000:], file=sys.stderr)
         return 0 if shots else 1
     finally:
+        if service:
+            service.terminate()
+            service.wait(timeout=20)
         shutil.rmtree(tmp, ignore_errors=True)
 
 
