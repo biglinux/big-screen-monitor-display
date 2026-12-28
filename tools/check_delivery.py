@@ -10,8 +10,9 @@ November 2026).
     tools/check_delivery.py                 report; exit 1 when a repository is behind
     tools/check_delivery.py --json          machine-readable report (the workflow uses it)
 
-Grace periods: testing gets the build within TESTING_GRACE of a release; stable
-needs a manual promotion by the BigLinux team, so it gets STABLE_GRACE.
+A BigLinux maintainer requests the stable package by hand after a release, within
+STABLE_GRACE. A testing package is optional; one that is there follows the releases
+within TESTING_GRACE.
 """
 
 import argparse
@@ -31,7 +32,7 @@ RELEASES = "https://api.github.com/repos/{project}/releases?per_page=50"
 PUSHES = f"https://api.github.com/repos/biglinux/{PACKAGE}/activity?ref=refs/heads/main&per_page=100"
 COMPARE = "https://api.github.com/repos/{project}/compare/{tag}...biglinux:{commit}?per_page=1"
 TESTING_GRACE = datetime.timedelta(days=2)
-STABLE_GRACE = datetime.timedelta(days=21)
+STABLE_GRACE = datetime.timedelta(days=7)
 
 
 def read_package(db_bytes, package=PACKAGE):
@@ -113,8 +114,7 @@ def assess(releases, packages, now, sources, holds):
         report["repos"][repo] = {"state": state, "detail": detail,
                                  "version": package and package["version"],
                                  "builddate": package and package["builddate"].isoformat()}
-        # stable missing is expected when only testing gets builds; testing missing is not
-        if state in ("behind", "unknown") or (state == "missing" and repo.endswith("testing")):
+        if state in ("behind", "unknown") or (state == "missing" and repo.endswith("stable")):
             report["ok"] = False
     return report
 

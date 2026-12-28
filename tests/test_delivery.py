@@ -66,19 +66,22 @@ def test_grace_periods_and_up_to_date():
     old = {"version": "26.03.28-1921", "builddate": day("2026-03-28")}
     report = assess({"testing": fresh, "stable": old}, "2026-11-28", testing="latest", stable="march")
     assert report["repos"]["biglinux-testing"]["state"] == "ok"
-    assert report["repos"]["biglinux-stable"]["state"] == "waiting"      # promotion to stable takes time
+    assert report["repos"]["biglinux-stable"]["state"] == "waiting"      # requested by hand
     assert report["ok"]
 
 
-def test_missing_from_testing_is_an_alarm():
-    report = assess({"testing": None, "stable": None}, "2026-11-27")
-    assert report["repos"]["biglinux-testing"]["state"] == "missing" and not report["ok"]
+def test_only_the_stable_package_is_required():
+    fresh = {"version": "26.11.27-0900", "builddate": day("2026-11-27")}
+    report = assess({"testing": None, "stable": fresh}, "2026-11-28", stable="latest")
+    assert report["repos"]["biglinux-testing"]["state"] == "missing" and report["ok"]
+    report = assess({"testing": fresh, "stable": None}, "2026-11-28", testing="latest")
+    assert report["repos"]["biglinux-stable"]["state"] == "missing" and not report["ok"]
 
 
 def test_new_build_of_an_old_source_is_not_a_delivery():
     """The package is built from another repository, which may not have had the release yet."""
-    fresh = {"version": "26.12.10-0900", "builddate": day("2026-12-10")}
-    report = assess({"testing": fresh, "stable": fresh}, "2026-12-11", testing="older", stable="older")
+    fresh = {"version": "26.12.01-0900", "builddate": day("2026-12-01")}
+    report = assess({"testing": fresh, "stable": fresh}, "2026-12-02", testing="older", stable="older")
     assert report["repos"]["biglinux-testing"]["state"] == "behind" and not report["ok"]
     assert "missing 2 release(s) since v5.5.2" in report["repos"]["biglinux-testing"]["detail"]
     assert report["repos"]["biglinux-stable"]["state"] == "waiting"

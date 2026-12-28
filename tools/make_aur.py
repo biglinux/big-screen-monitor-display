@@ -39,6 +39,8 @@ pkgver() {
     git describe --long --tags --abbrev=7 --match 'v*' | sed 's/^v//;s/\\([^-]*-g\\)/r\\1/;s/-/./g'
 }
 """
+# The pkgver= that makepkg writes back from pkgver() on every local build (5.6.1.r5.gabc1234).
+BUILT_PKGVER = re.compile(r"^pkgver=(\d[\d.]*)\.r\d+\.g[0-9a-f]+$", re.MULTILINE)
 
 
 def swap(text, pattern, replacement):
@@ -64,7 +66,6 @@ def render():
     # The AUR always builds from the clone: no search for a local tree.
     text = swap(text, r'^    # Detect project root\n    if (?:.*\n)*?    fi\n',
                 '    InternalDir="${srcdir}/${pkgname}"\n')
-    # BigLinux's build service checks the template marker; the AUR has no use for the CI branch.
     body_start = text.index("package() {")
     head, body = text[:body_start], text[body_start:]
     body = body.replace("${pkgname}", "${_pkgname}").replace("$pkgname", "$_pkgname")
@@ -77,18 +78,25 @@ def outputs():
     return {os.path.join(OUT_DIR, "PKGBUILD"): render(), os.path.join(OUT_DIR, "pkgbuild.install"): install}
 
 
+def is_current(path, generated):
+    """True when the file at *path* holds *generated*, apart from a pkgver= written by makepkg."""
+    if not os.path.exists(path):
+        return False
+    with open(path, encoding="utf-8") as fh:
+        current = fh.read()
+    pkgver = re.search(r"(?m)^pkgver=(.*)$", generated)
+    if pkgver:
+        # Only a build of this same version is current: 5.6.0.r5.g... is stale
+        # even though makepkg wrote it, so the base must match before normalizing.
+        current = BUILT_PKGVER.sub(
+            lambda m: pkgver.group(0) if m.group(1) == pkgver.group(1) else m.group(0), current)
+    return current == generated
+
+
 def main(argv):
     files = outputs()
     if "--check" in argv:
-        # makepkg rewrites "pkgver=" with the git version (5.6.1.r5.gabc1234) on every
-        # local build of a -git package: that line is not a difference.
-        def same(path, text):
-            if not os.path.exists(path):
-                return False
-            with open(path, encoding="utf-8") as fh:
-                current = fh.read()
-            return re.sub(r"(?m)^pkgver=.*$", "pkgver=", current) == re.sub(r"(?m)^pkgver=.*$", "pkgver=", text)
-        stale = [path for path, text in files.items() if not same(path, text)]
+        stale = [path for path, text in files.items() if not is_current(path, text)]
         if stale:
             print("pkgbuild/aur desatualizado: rode tools/make_aur.py", file=sys.stderr)
             return 1
