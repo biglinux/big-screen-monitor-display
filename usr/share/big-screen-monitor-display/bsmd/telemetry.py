@@ -11,6 +11,7 @@ previous loop ran ``powerprofilesctl`` - a Python program - every 0.4 s,
 """
 
 import glob
+import heapq
 import os
 import platform
 import re
@@ -169,8 +170,8 @@ def _read(path):
 def link_stats(net_dir="/sys/class/net"):
     """{interface: (is_up, speed_mbps)} read from sysfs.
 
-    psutil.net_if_stats() needs an AF_INET socket for its ioctls, which the
-    service's RestrictAddressFamilies forbids (EAFNOSUPPORT on every call).
+    Cheaper than psutil.net_if_stats(), which opens a socket and makes four
+    ioctls per interface.
     """
     result = {}
     try:
@@ -209,8 +210,17 @@ def _empty_gpu(path=None, name="GPU"):
     # measured (amdgpu's gpu_busy_percent, NVML) or is just the 0 placeholder,
     # so a theme shows "—" instead of a fake 0 % (Intel, NVIDIA without NVML).
     return {"path": path, "name": name, "percent": 0.0, "usage_known": False, "mem_used_mb": 0, "mem_total_mb": 0,
-            "enc_percent": 0.0, "temp": "?°C", "temp_value": None, "vendor": "", "pci_slot": "",
+            "enc_percent": None, "temp": "?°C", "temp_value": None, "vendor": "", "pci_slot": "",
             "usage_history": [0] * HISTORY_LEN, "mem_history": [0] * HISTORY_LEN}
+
+
+def _forget_readings(gpu):
+    """Clear what the card reported last: it sleeps or its driver stopped answering."""
+    blank = _empty_gpu()
+    gpu.update({key: blank.get(key) for key in ("percent", "usage_known", "mem_used_mb", "enc_percent", "temp",
+                                                "temp_value", "clock_mhz", "power_w", "ppt")})
+    for label in ("edge", "junc", "mem"):
+        gpu.pop(label, None)
 
 
 VENDORS = {"1002": "amd", "10de": "nvidia", "8086": "intel"}
@@ -324,13 +334,6 @@ class EnergyCounter:
                 except OSError:
                     continue
         return cls([], "", "unavailable")
-
-    def _read_total(self):
-        total = 0
-        for path, _limit in self.sources:
-            with open(path, encoding="ascii") as handle:
-                total += int(handle.read().strip())
-        return total
 
     def sample(self, now):
         """Watts since the previous sample, or None (status says why)."""
@@ -473,16 +476,40 @@ def _advance_marquee(text_len, offset_key, dir_key, limit=20):
         SYSTEM_STATS[offset_key] = 0
 
 
+CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
+UTIME, STARTTIME, RSS = 11, 19, 21        # fields of /proc/PID/stat after the name (proc_pid_stat(5))
+
+
+def _process_name(pid, name):
+    """The kernel cuts names at 15 bytes: the command line has the rest."""
+    if len(name) >= 15:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                command = handle.read(4096).partition(b"\0")[0]
+        except OSError:
+            command = b""
+        # Browser children replace the separators by spaces.
+        for path in (command.partition(b" ")[0], command):
+            if os.path.basename(path).startswith(name):
+                name = os.path.basename(path)
+                break
+    return os.fsdecode(name)
+
+
 class Collector:
     """Background sampler. ``heartbeat`` is a bsmd.health.Heartbeat or None."""
 
     INTERVAL = 1.0
+    IDLE_WAIT = 10.0               # progress report while paused (Runtime.PROGRESS_TIMEOUT)
 
     def __init__(self, heartbeat=None, interval=None):
         self.heartbeat = heartbeat
         self.interval = interval or self.INTERVAL
         self.sensor_errors = {}
         self._stop = threading.Event()
+        self._active = threading.Event()      # cleared while no display is there to show anything
+        self._active.set()
+        self.sampled = threading.Event()      # set while SYSTEM_STATS holds readings
         self._thread = None
         self._last = {}
         self._want_processes = True    # the runtime turns it off for themes without a process list
@@ -491,6 +518,8 @@ class Collector:
         self.want_fans = False         # fan RPM/PWM (Kojiro), every 2 s
         self.want_disks = set()        # extra mountpoints whose usage/io/temperature a theme shows
         self.want_addrs = False        # local IP addresses and link speeds, every 30 s
+        self._procs_at = 0.0
+        self._procs_ticks = {}         # (pid, start time) -> CPU ticks at the last sample
         self._cpu_temp_path = None
         self._energy = None
         self._fans = None
@@ -515,6 +544,17 @@ class Collector:
             SYSTEM_STATS["procs"] = []
             SYSTEM_STATS["procs_mem"] = []
 
+    @property
+    def active(self):
+        return self._active.is_set()
+
+    @active.setter
+    def active(self, value):
+        if value:
+            self._active.set()
+        else:
+            self._active.clear()
+
     def sample_optional_now(self):
         """Sample the optional data just asked for (fans) now instead of on the next pass."""
         if self.want_fans and "fans" not in self._last:
@@ -530,6 +570,7 @@ class Collector:
 
     def stop(self):
         self._stop.set()
+        self._active.set()
 
     def _due(self, key, period, now):
         if now - self._last.get(key, -1e9) >= period:
@@ -572,15 +613,22 @@ class Collector:
     def run(self):
         self.prime()
         while not self._stop.is_set():
-            started = time.monotonic()
+            if not self._active.is_set():
+                SYSTEM_STATS["valid"] = False      # a display plugged in later waits for a new sample
+                self.sampled.clear()
+                self._procs_warmup = True
+                if self.heartbeat:
+                    self.heartbeat.progress()
+                self._active.wait(self.IDLE_WAIT)
+                continue
             if self.heartbeat:
                 self.heartbeat.begin("sample")
-            self.sample_once(started)
+            self.sample_once()
             if self.heartbeat:
                 self.heartbeat.end(ok=not self.sensor_errors,
                                    error="; ".join(f"{k}: {v}" for k, v in self.sensor_errors.items()))
-            elapsed = time.monotonic() - started
-            self._stop.wait(max(0.1, self.interval - elapsed))
+            # Ready just before the full second, when the themes that follow the data are drawn.
+            self._stop.wait(max(0.1, (0.8 - time.time()) % self.interval))
 
     def sample_once(self, now=None):
         now = time.monotonic() if now is None else now
@@ -615,6 +663,7 @@ class Collector:
         _advance_marquee(longest, "gpu_marquee_offset", "gpu_marquee_dir")
         SYSTEM_STATS["valid"] = True
         SYSTEM_STATS["sampled_at"] = time.time()
+        self.sampled.set()
 
     def _sample_cpu(self):
         total = psutil.cpu_percent(interval=None)
@@ -838,12 +887,30 @@ class Collector:
             "percent": battery.percent, "plugged": bool(battery.power_plugged)}
 
     def _sample_processes(self):
-        procs = [p.info for p in psutil.process_iter(["name", "cpu_percent", "memory_percent"])
-                 if p.info["cpu_percent"] is not None]
-        by_memory = sorted(procs, key=lambda info: info.get("memory_percent") or 0, reverse=True)
-        procs.sort(key=lambda info: info["cpu_percent"], reverse=True)
-        SYSTEM_STATS["procs"] = procs[:12]
-        SYSTEM_STATS["procs_mem"] = by_memory[:12]
+        now, ticks, procs = time.monotonic(), {}, []
+        elapsed = (now - self._procs_at) * CLOCK_TICKS / 100
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/stat", "rb", buffering=0) as handle:
+                    head, _, tail = handle.read(4096).rpartition(b")")
+            except OSError:
+                continue                       # it ended meanwhile
+            fields = tail.split()
+            used = int(fields[UTIME]) + int(fields[UTIME + 1])
+            process = pid, fields[STARTTIME]
+            ticks[process] = used
+            cpu = (used - self._procs_ticks.get(process, used)) / elapsed
+            procs.append((cpu, int(fields[RSS]), pid, head))
+        self._procs_at, self._procs_ticks = now, ticks
+        page = os.sysconf("SC_PAGE_SIZE") * 100 / psutil.virtual_memory().total
+
+        def info(process):
+            cpu, pages, pid, head = process
+            return {"name": _process_name(pid, head.partition(b"(")[2]), "cpu_percent": round(cpu, 1),
+                    "memory_percent": pages * page}
+
+        SYSTEM_STATS["procs"] = [info(p) for p in heapq.nlargest(12, procs, key=lambda p: p[0])]
+        SYSTEM_STATS["procs_mem"] = [info(p) for p in heapq.nlargest(12, procs, key=lambda p: p[1])]
         SYSTEM_STATS["proc_count"] = len(procs)
 
     def _sample_gpus(self):
@@ -897,8 +964,24 @@ class Collector:
     def _sample_gpu(self, gpu, index):
         device = os.path.join(gpu["path"], "device")
         busy = os.path.join(device, "gpu_busy_percent")
+        try:
+            asleep = _read(os.path.join(device, "power", "runtime_status")) == "suspended"
+        except OSError:
+            asleep = False
+        if asleep:
+            # Any reading would wake a hybrid laptop's second card, every second.
+            _forget_readings(gpu)
+            with STATS_LOCK:
+                _push(gpu["usage_history"], 0.0)
+                _push(gpu["mem_history"], 0.0)
+                if index == SYSTEM_STATS.get("active_gpu_idx", 0):
+                    _push(GPU_USAGE_HISTORY, 0.0)
+                    _push(GPU_MEM_HISTORY, 0.0)
+            return
         if gpu.get("vendor") == "nvidia" and self._sample_nvidia(gpu):
-            pass
+            gpu["nvml"] = True
+        elif gpu.pop("nvml", False):
+            _forget_readings(gpu)
         elif os.path.exists(busy):
             gpu["percent"] = float(_read(busy))
             gpu["usage_known"] = True
@@ -923,7 +1006,7 @@ class Collector:
         vcn = os.path.join(device, "vcn_busy_percent")
         if os.path.exists(vcn):
             value = _read(vcn)
-            gpu["enc_percent"] = float(value) if value.isdigit() else 0.0
+            gpu["enc_percent"] = float(value) if value.isdigit() else None
             gpu["video_engine"] = "VCN"        # AMD: one figure for encode + decode
         hwmon = gpu.get("hwmon")
         if hwmon:

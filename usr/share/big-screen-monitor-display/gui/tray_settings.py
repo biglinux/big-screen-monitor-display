@@ -39,7 +39,7 @@ def status_changed(window, load_gui_settings, save_gui_settings):
     """A new status: a kind of device that was not there when the window opened (or
     at the last check) gets the same treatment as on window open."""
     known = getattr(window, "tray_kinds", None)
-    if known is None:                       # window-open check not done yet
+    if known is None or window.status is None:      # window-open check not done yet, or no service to ask
         return
     present = session.kinds_present(window.status)
     window.tray_kinds = present
@@ -62,7 +62,7 @@ class TrayGroup:
             title=_("System tray"),
             description=_("Quick controls from an icon in the panel. A tray that is on also starts with the "
                           "session."))
-        self.note = Adw.ActionRow()
+        self.note = Adw.ActionRow(use_markup=False)
         self.note.add_css_class("property")
         icon = Gtk.Image.new_from_icon_name("dialog-information-symbolic")
         self.note.add_prefix(icon)
@@ -129,7 +129,7 @@ class TrayGroup:
                     # Still starting (no socket yet): ask again until it can hear it.
                     GLib.timeout_add(500, self._stop_launch, app_id, 20)
         except OSError as error:
-            self.window.toast(str(error))
+            self.window._error(_("The tray could not be changed"), str(error))
         # The app needs a moment to start (or to end) before its state is right.
         for delay in (1500, 4000):
             GLib.timeout_add(delay, self.refresh)

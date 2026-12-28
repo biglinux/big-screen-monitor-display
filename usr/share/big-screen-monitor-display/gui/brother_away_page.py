@@ -11,7 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from bsmd import runtime, themes  # noqa: E402
+from bsmd import themes  # noqa: E402
 from bsmd.i18n import N_, _  # noqa: E402
 
 from . import components as ui  # noqa: E402
@@ -36,13 +36,8 @@ STORIES = (
 
 
 def render_story(story_id, seconds, hour, weather, values, size):
-    ctx = runtime.RenderContext(preview=True)
-    theme = themes.create("brother_away", ctx)
-    try:
-        theme.debug_seek(seconds, story_id, hour, weather)
-        image = themes.render_for_panel(theme, size[0], size[1], dict(values, theme="brother_away"), ctx)
-    finally:
-        theme.close()
+    image = themes.still("brother_away", size, values,
+                         lambda theme: theme.debug_seek(seconds, story_id, hour, weather))
     image.thumbnail(ui.THUMB_RENDER)
     return image
 

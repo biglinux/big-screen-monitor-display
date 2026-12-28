@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
@@ -17,6 +18,8 @@ import org.json.JSONObject
  * Settings. "Appearance", "Screen", "Performance" and "Interaction" belong to
  * this display and are kept on the computer (sent as "set" commands it checks);
  * they can only change while connected. The rest stays on the phone.
+ * Translucent in the manifest: the display behind is paused, not stopped, so its
+ * session is still there to send them.
  */
 class SettingsActivity : Activity() {
     private lateinit var store: Store
@@ -32,7 +35,7 @@ class SettingsActivity : Activity() {
         val c = this
         val root = Ui.column(c, 20)
         root.addView(Ui.title(c, getString(R.string.settings)))
-        val session = DisplayActivity.session()
+        val connected = DisplayActivity.connected()
         val config = DisplayActivity.lastConfig ?: JSONObject()
 
         section(root, R.string.section_connection) { card ->
@@ -41,12 +44,25 @@ class SettingsActivity : Activity() {
                 store.bool(MainActivity.PREF_AUTO, true)) { store.setBool(MainActivity.PREF_AUTO, it) })
         }
 
+        section(root, R.string.section_phone) { card ->
+            card.addView(Ui.switchRow(c, getString(R.string.immersive), getString(R.string.immersive_sub),
+                store.bool(DisplayActivity.PREF_IMMERSIVE, true)) { store.setBool(DisplayActivity.PREF_IMMERSIVE, it) })
+            card.addView(Ui.switchRow(c, getString(R.string.presentation), getString(R.string.presentation_sub),
+                store.bool(DisplayActivity.PREF_PRESENTATION, false)) {
+                store.setBool(DisplayActivity.PREF_PRESENTATION, it)
+            })
+            card.addView(Ui.switchRow(c, getString(R.string.computer_brightness),
+                getString(R.string.computer_brightness_sub), store.bool(DisplayActivity.PREF_BRIGHTNESS, true)) {
+                store.setBool(DisplayActivity.PREF_BRIGHTNESS, it)
+            })
+        }
+
         val remote = Ui.column(c)
-        remote.addView(Ui.body(c, getString(if (session != null) R.string.sent_to_computer
-        else R.string.not_connected_settings)).apply { setPadding(Ui.dp(c, 4), Ui.dp(c, 12), 0, 0) })
+        remote.addView(Ui.body(c, getString(if (connected) R.string.sent_to_computer
+        else R.string.not_connected_settings)).apply { setPaddingRelative(Ui.dp(c, 4), Ui.dp(c, 12), 0, 0) })
 
         fun send(key: String, value: Any) {
-            DisplayActivity.session()?.setting(key, value)
+            if (!DisplayActivity.setting(key, value)) Ui.toast(c, R.string.not_connected_settings)
         }
 
         section(remote, R.string.section_appearance) { card ->
@@ -64,22 +80,15 @@ class SettingsActivity : Activity() {
                     getString(R.string.orientation_vertical_flipped)), orientation) { value ->
                 if (value == "auto") send("android_auto_rotate", true) else send("orientation", value)
             })
-            card.addView(Ui.switchRow(c, getString(R.string.immersive), getString(R.string.immersive_sub),
-                store.bool(DisplayActivity.PREF_IMMERSIVE, true)) { store.setBool(DisplayActivity.PREF_IMMERSIVE, it) })
-            card.addView(Ui.switchRow(c, getString(R.string.presentation), getString(R.string.presentation_sub),
-                store.bool(DisplayActivity.PREF_PRESENTATION, false)) {
-                store.setBool(DisplayActivity.PREF_PRESENTATION, it)
-            })
+            if (Build.VERSION.SDK_INT >= 36 && resources.configuration.smallestScreenWidthDp >= 600) {
+                card.addView(Ui.row(c, getString(R.string.orientation_large), null, null))
+            }
         }
         section(remote, R.string.section_screen) { card ->
             card.addView(Ui.switchRow(c, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub),
                 config.optBoolean("keep_screen_on", true)) { send("android_keep_screen_on", it) })
             card.addView(Ui.switchRow(c, getString(R.string.burn_in), getString(R.string.burn_in_sub),
                 config.optBoolean("burn_in", true)) { send("android_burn_in", it) })
-            card.addView(Ui.switchRow(c, getString(R.string.computer_brightness),
-                getString(R.string.computer_brightness_sub), store.bool(DisplayActivity.PREF_BRIGHTNESS, true)) {
-                store.setBool(DisplayActivity.PREF_BRIGHTNESS, it)
-            })
         }
         section(remote, R.string.section_performance) { card ->
             card.addView(Ui.choiceRow(c, getString(R.string.profile), listOf("auto", "economy", "balanced", "fluid"),
@@ -102,7 +111,7 @@ class SettingsActivity : Activity() {
             card.addView(Ui.switchRow(c, getString(R.string.media_controls), getString(R.string.media_controls_sub),
                 config.optBoolean("touch_media", true)) { send("touch_media", it) })
         }
-        setEnabled(remote, session != null)
+        setEnabled(remote, connected)
         root.addView(remote)
 
         section(root, R.string.section_system) { card ->
@@ -116,7 +125,7 @@ class SettingsActivity : Activity() {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)))
                 } catch (error: ActivityNotFoundException) {
-                    // no browser
+                    Ui.toast(c, R.string.no_browser)
                 }
             })
         }

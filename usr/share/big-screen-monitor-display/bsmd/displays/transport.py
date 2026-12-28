@@ -9,8 +9,15 @@ import errno
 import os
 import select
 import socket
+import threading
+import time
 
 from .base import BUSY, DISCONNECTED, IO, NOT_FOUND, PERMISSION, TIMEOUT, DisplayError
+
+
+# Ports whose close() has not returned: {port: thread}. Where the driver cannot discard its
+# buffer (usb-serial) the kernel waits up to 30 s for a device that stopped reading.
+_CLOSING = {}
 
 
 def classify_serial_error(error, port, what):
@@ -34,6 +41,7 @@ def classify_serial_error(error, port, what):
 
 class SerialTransport:
     CHUNK = 32 * 1024
+    CLOSE_WAIT = 1.0                  # seconds for the last bytes (a goodbye) to leave
 
     def __init__(self, port, baudrate=115200, rtscts=True, write_timeout=5.0, read_timeout=1.0,
                  serial_module=None):
@@ -46,6 +54,12 @@ class SerialTransport:
         self.ser = None
 
     def open(self):
+        closing = _CLOSING.get(self.port)
+        if closing is not None:
+            closing.join(self.CLOSE_WAIT)
+            if closing.is_alive():
+                raise DisplayError(BUSY, f"{self.port} still waits for the display to read its last data")
+            _CLOSING.pop(self.port, None)
         try:
             self.ser = self._serial_module.Serial(self.port, exclusive=True, **self._options)
             self.ser.reset_input_buffer()
@@ -57,11 +71,34 @@ class SerialTransport:
 
     def close(self):
         ser, self.ser = self.ser, None
-        if ser is not None:
-            try:
-                ser.close()
-            except Exception:  # noqa: BLE001 - closing a vanished port may fail
-                pass
+        if ser is None:
+            return
+        closing = threading.Thread(target=self._close, args=(ser,), name=f"close:{self.port}", daemon=True)
+        _CLOSING[self.port] = closing
+        closing.start()
+        closing.join(self.CLOSE_WAIT + 0.5)
+        if not closing.is_alive():
+            _CLOSING.pop(self.port, None)
+
+    def _close(self, ser):
+        try:
+            deadline = time.monotonic() + self.CLOSE_WAIT
+            while ser.out_waiting and time.monotonic() < deadline:
+                time.sleep(0.01)
+            ser.reset_output_buffer()
+        except Exception:  # noqa: BLE001 - a vanished port has nothing left to send
+            pass
+        try:
+            ser.close()
+        except Exception:  # noqa: BLE001 - closing a vanished port may fail
+            pass
+
+    def write_now(self, data):
+        """Send ``data`` if there is room for it; never waits."""
+        try:
+            os.write(self.ser.fileno(), data)         # pyserial opens the port O_NONBLOCK
+        except (OSError, AttributeError):
+            pass
 
     def write(self, data):
         if self.ser is None:
@@ -168,6 +205,15 @@ class TcpTransport:
             raise DisplayError(DISCONNECTED, f"write failed on {self.port}", error) from error
         return len(view)
 
+    def write_now(self, data):
+        """Send ``data`` if there is room for it; never waits."""
+        try:
+            sock = self._check()
+            if select.select([], [sock], [], 0)[1]:          # MSG_DONTWAIT alone waits for the socket's timeout
+                sock.send(data, socket.MSG_DONTWAIT)
+        except (OSError, ValueError, DisplayError):
+            pass
+
     def _recv(self, size, timeout):
         sock = self._check()
         try:
@@ -184,18 +230,9 @@ class TcpTransport:
     def read(self, size):
         return self._recv(size, self._read_timeout)
 
-    def reset_input(self):
-        self.drain_input()
-
     def drain_input(self):
-        """Whatever the device already sent (non-blocking)."""
-        out = b""
-        while self.sock is not None:
-            data = self._recv(self.CHUNK, 0)
-            if not data:
-                break
-            out += data
-        return out
+        """What the device already sent, at most CHUNK bytes (non-blocking)."""
+        return self._recv(self.CHUNK, 0) if self.sock is not None else b""
 
     def alive(self):
         self._check()

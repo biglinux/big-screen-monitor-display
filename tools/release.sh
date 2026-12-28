@@ -8,12 +8,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-dry=0
-[ "${1:-}" = "--dry-run" ] && dry=1
+die() { echo "release: $*" >&2; exit 1; }
+
+case "$#:${1-}" in
+    0:) dry=0 ;;
+    1:--dry-run) dry=1 ;;
+    *) die "uso: tools/release.sh [--dry-run]" ;;
+esac
 
 version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' usr/share/big-screen-monitor-display/bsmd/__init__.py)
 tag="v$version"
-die() { echo "release: $*" >&2; exit 1; }
 
 [ -n "$version" ] || die "versão não encontrada em bsmd/__init__.py"
 python3 -m pytest -q tests/test_version.py >/dev/null || die "versões divergentes (rode pytest tests/test_version.py)"
@@ -39,5 +43,8 @@ state=$(gh api "repos/$repo/actions/runs?head_sha=$sha&event=push" \
 echo "release: $tag pronta ($(git rev-parse --short HEAD))"
 [ "$dry" = 1 ] && exit 0
 git tag -a "$tag" -m "Big Screen Monitor Display $version"
-git push origin "$tag"
+if ! git push origin "$tag"; then
+    git tag -d "$tag"
+    die "o envio da tag falhou; a tag local foi apagada, rode de novo"
+fi
 echo "release: tag enviada; o APK e a release saem do workflow \"Android app\""

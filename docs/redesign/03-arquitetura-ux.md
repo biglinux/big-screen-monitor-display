@@ -35,6 +35,10 @@ barra inferior global: alterações pendentes · Descartar · Aplicar
 | `gui/dashboard.py` | Início |
 | `gui/theme_gallery.py` | Galeria de Temas + páginas de tema |
 | `gui/brother_away_page.py` | Brother Away |
+| `gui/deepcool_page.py`, `gui/smartmonitor_view.py` | página do cooler DeepCool e linhas do SmartMonitor |
+| `gui/android_page.py` | celulares pareados, pedidos e diálogo "Adicionar Android" |
+| `gui/display_names.py` | cores dos estados e nomes das conexões de um display (os nomes dos estados: `bsmd/diagnostics.py`) |
+| `bsmd/userstate.py` | escolhas de cada pessoa (janela e bandejas) em `$XDG_CONFIG_HOME/big-screen-monitor-display` |
 | `gui/preferences_page.py` | Preferências (estilo da janela em `$XDG_CONFIG_HOME/big-screen-monitor-display/gui.json`) |
 | `displays_page.py` | Meus Displays (galeria, página do display, comandos) |
 | `media_player_page.py` | Big Media Player (Tocando agora, galeria, subpágina de opções) |
@@ -53,7 +57,9 @@ Contratos preservados com as páginas: `values`, `saved`, `status`, `_set`,
 | Seções construídas na primeira visita | `show_section` → `_build_section` |
 | Nada bloqueante na GTK | varredura USB, `systemctl`, diagnóstico e exportação em `SerialWorker`/threads; resultado por `GLib.idle_add` |
 | Prévia só renderiza na tela | `DisplayPreview` emite `visible-changed` em `map`/`unmap`; renderizador dorme sem timeout |
-| Janela sem foco/minimizada | prévias mostram um quadro estático e dormem (`notify::is-active`, `notify::suspended`) |
+| Janela sem foco | prévias mostram um quadro estático e dormem (`notify::is-active`) |
+| Janela minimizada | nada corre: nem o estado do serviço, nem os sensores, nem o player (`notify::suspended`, `map`/`unmap`) |
+| Displays novos | aviso do udev, sem varredura periódica; o estado do serviço é lido a cada 2 s |
 | Início | prévia limitada a 4 q/s (visão geral) |
 | Quadros | textura no formato nativo do Cairo (BGRA pré-multiplicado) criada no worker; exibida 1:1 quando cabe |
 | Miniaturas | uma thread, LRU 64, chave = tema + tamanho + assinatura das opções relevantes |

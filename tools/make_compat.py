@@ -5,6 +5,7 @@
     tools/make_compat.py --check    exit 1 when the page is out of date (tests do this)
 """
 
+import argparse
 import os
 import sys
 
@@ -74,9 +75,12 @@ def render():
     return "\n".join(lines)
 
 
-def main(argv):
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0], allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="exit 1 when the page is out of date, write nothing")
+    args = parser.parse_args(argv)
     text = render()
-    if "--check" in argv:
+    if args.check:
         with open(OUT, encoding="utf-8") as fh:
             if fh.read() != text:
                 print("docs/compatibilidade.md desatualizado: rode tools/make_compat.py", file=sys.stderr)
@@ -89,4 +93,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

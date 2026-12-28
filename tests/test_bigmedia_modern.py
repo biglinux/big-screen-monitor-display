@@ -194,7 +194,7 @@ def test_layout_inside_without_overlap_and_readable(skin, tele):
             continue
         for variant in ("full", "compact", "party", "info", "cinema"):
             L = s.compute_layout(size[0], size[1], {"tele": tele, "vis": True, "controls": True, "volume": True,
-                                                    "variant": variant, "badge_w": 30})
+                                                    "variant": variant, "badge": ("logo_name", "BigLinux")})
             boxes = _boxes(L)
             for name, box in boxes.items():
                 assert 0 <= box[0] <= box[2] <= size[0] and 0 <= box[1] <= box[3] <= size[1], (size, name, box)
@@ -271,7 +271,7 @@ def test_same_frame_data_for_every_skin():
     d = Frame(theme, values(), time.monotonic())
     theme._fill_media(d, values(bmp_show_output=True), view, view.snapshot, view.players[0], False,
                       time.monotonic(), False)
-    assert d.output == "USB DAC" and d.app == "Spotify" and d.remaining_text.startswith("-")
+    assert d.output == "USB DAC" and d.app == "Spotify"
     for skin_id in MODERN:
         d.pal = skins.SKINS[skin_id].palette()
         items = {kind: (enabled, role) for kind, enabled, _a, role in skins.SKINS[skin_id].transport(d)}

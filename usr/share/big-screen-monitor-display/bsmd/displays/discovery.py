@@ -9,8 +9,10 @@ share serial numbers, and rev. C panels change VID/PID when they wake up,
 but the physical port stays the same.
 """
 
+import errno
 import glob
 import os
+import socket
 from dataclasses import dataclass, field
 
 from .registry import AMBIGUOUS, CONFIDENCE_ORDER, PROFILES, UNKNOWN, get
@@ -127,6 +129,38 @@ def scan_usb(sysfs=SYSFS):
                                  _read(os.path.join(entry, "manufacturer")), _read(os.path.join(entry, "product")),
                                  bus, address, tuple(dict.fromkeys(ttys)), tuple(hidraws)))
     return devices
+
+
+NETLINK_KOBJECT_UEVENT = 15
+UDEV_GROUP = 2                    # events udev has finished handling: node and permissions are in place
+WATCHED = tuple(b"SUBSYSTEM=" + name + b"\0" for name in (b"usb", b"tty", b"hidraw"))
+
+
+def udev_events():
+    """Socket that becomes readable when udev announces a device; None without netlink."""
+    try:
+        events = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)
+        events.bind((0, UDEV_GROUP))
+        return events
+    except OSError:
+        return None
+
+
+def usb_changed(events):
+    """Empty the socket; True when a device discovery looks at came, went or changed.
+    Raises OSError when the socket no longer works."""
+    changed = False
+    while True:
+        try:
+            data = events.recv(65536)
+        except BlockingIOError:
+            return changed
+        except OSError as error:
+            if error.errno != errno.ENOBUFS:
+                raise
+            changed = True              # events were lost: one may have been of interest
+            continue
+        changed = changed or any(mark in data for mark in WATCHED)
 
 
 def classify(device):

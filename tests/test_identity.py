@@ -6,7 +6,7 @@ import os
 import pytest
 
 from bsmd import legacy_themes
-from bsmd.bigmedia import distro_logo_path
+from bsmd.bigmedia.surface import distro_logo_path
 from bsmd.kojiro import assets
 
 BIG_WM = 'NAME="Big WindowMaker"\nLOGO=big-wm\nLOGO_FILE={logo}\nDESKTOP_NAMES=WindowMaker;wlmaker\n'

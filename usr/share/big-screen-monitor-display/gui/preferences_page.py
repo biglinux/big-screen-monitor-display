@@ -6,16 +6,13 @@ this window only, kept in ``$XDG_CONFIG_HOME/big-screen-monitor-display/gui.json
 (user-writable, no password); everything else lives in the system settings.
 """
 
-import json
-import os
-
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from bsmd import __version__, i18n  # noqa: E402
+from bsmd import __version__, i18n, userstate  # noqa: E402
 from bsmd.i18n import _  # noqa: E402
 
 from . import components as ui  # noqa: E402
@@ -25,30 +22,13 @@ STYLES = (("system", Adw.ColorScheme.DEFAULT), ("light", Adw.ColorScheme.FORCE_L
           ("dark", Adw.ColorScheme.FORCE_DARK))
 
 
-def gui_settings_path():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "big-screen-monitor-display", "gui.json")
-
-
 def load_gui_settings():
-    try:
-        with open(gui_settings_path(), encoding="utf-8") as handle:
-            data = json.load(handle)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return userstate.load("gui.json")
 
 
 def save_gui_settings(data):
-    path = gui_settings_path()
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(data, handle)
-        os.replace(tmp, path)
-    except OSError:
-        pass
+    """The error of a failed save, or None."""
+    return userstate.save("gui.json", data)
 
 
 def apply_style(style):
@@ -128,4 +108,7 @@ class PreferencesPage:
         apply_style(style)
         data = load_gui_settings()
         data["style"] = style
-        save_gui_settings(data)
+        error = save_gui_settings(data)
+        if error is not None:
+            self.window._error(_("The style could not be saved"),
+                               _("This window keeps it until it is closed. {error}").format(error=error))

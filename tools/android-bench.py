@@ -26,7 +26,8 @@ from bsmd.displays.android.hub import AndroidHub  # noqa: E402
 SECONDS = float(sys.argv[1]) if len(sys.argv) > 1 else 15
 VIEW = tuple(int(v) for v in (sys.argv[2] if len(sys.argv) > 2 else "1600x720").split("x"))
 QUALITY = sys.argv[3] if len(sys.argv) > 3 else "auto"
-THEMES = ("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player")
+THEMES = ("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player",
+          "segmentcrew")
 
 
 def main():

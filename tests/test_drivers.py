@@ -1,8 +1,16 @@
+import itertools
+import os
+import re
+import threading
+import time
+import types
+
 import pytest
 from PIL import Image
 
 import fakes
 from bsmd import drivers
+from bsmd.displays import transport
 
 
 def make_ax206(width=480, height=320):
@@ -76,6 +84,89 @@ def test_ax206_bad_csw_is_protocol_error():
     assert error.value.kind == drivers.PROTOCOL
 
 
+def test_ax206_failed_command_is_not_taken_as_done():
+    driver, device = make_ax206()
+    driver.open()
+    driver.present(Image.new("RGB", (480, 320)))
+    read = device.read
+    device.read = lambda endpoint, length, timeout=None: read(endpoint, length)[:12] + b"\x01"
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.present(Image.new("RGB", (480, 320), (9, 90, 200)))
+    assert error.value.kind == drivers.PROTOCOL and driver._prev is None
+
+
+@pytest.mark.parametrize("width,height", [(2049, 480), (480, 2049), (0, 320)])
+def test_ax206_impossible_size_is_refused(width, height):
+    driver, _device = make_ax206(width, height)
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.open()
+    assert error.value.kind == drivers.PROTOCOL and driver.dev is None
+
+
+def test_ax206_never_touches_another_device():
+    driver, device = make_ax206()
+    device.idProduct = 0x0103
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.open()
+    assert error.value.kind == drivers.PROTOCOL and not device.writes
+    device.idProduct = driver.PID
+    driver.open()
+    device.idProduct = 0x0103
+    assert not driver.reset_port() and not device.reset_called
+
+
+def test_ax206_probe_notices_another_panel():
+    driver, device = make_ax206()
+    driver.open()
+    driver.probe()
+    device.width = 800
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.probe()
+    assert error.value.kind == drivers.PROTOCOL
+
+
+def ax206_with_a_late_status(monkeypatch):
+    """A panel that holds the answer of a command whose wait ran out."""
+    monkeypatch.setattr(drivers.AX206, "_tags", itertools.count(7))
+    driver, device = make_ax206()
+    driver.open()
+    device.held = []
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.set_brightness(10)
+    assert error.value.kind == drivers.TIMEOUT
+    device.held[0] = device.held[0][:12] + b"\x01"              # that command failed, the next will not
+    return driver, device
+
+
+@pytest.mark.parametrize("arrives", ["before the next command", "after the reopen", "after a restart"])
+def test_ax206_late_status_is_not_an_answer(arrives, monkeypatch):
+    driver, device = ax206_with_a_late_status(monkeypatch)
+    if arrives == "before the next command":
+        device.release()
+        driver.set_brightness(50)
+        assert device.brightness == 3
+    elif arrives == "after a restart":                          # a new process counts its tags from 1
+        monkeypatch.setattr(drivers.AX206, "_tags", itertools.count(1))
+        device.release()
+    driver.close()
+    driver = drivers.AX206(usb_module=fakes.fake_usb(device))
+    if arrives == "after the reopen":
+        drain, driver._drain = driver._drain, lambda: (drain(), device.release())
+    info = driver.open()
+    assert (info.width, info.height) == (480, 320)
+    driver.set_brightness(100)
+    assert device.brightness == 7
+
+
+def test_ax206_only_old_statuses_are_an_error():
+    driver, device = make_ax206()
+    driver.open()
+    device.read = lambda endpoint, length, timeout=None: b"USBS" + (1).to_bytes(4, "little") + bytes(5)
+    with pytest.raises(drivers.DisplayError) as error:
+        driver.set_brightness(10)
+    assert error.value.kind == drivers.PROTOCOL
+
+
 def make_turing():
     from bsmd.displays.transport import SerialTransport
     fakes.FakeSerial.instances.clear()
@@ -99,6 +190,52 @@ def test_turing_write_timeout_becomes_display_error():
     with pytest.raises(drivers.DisplayError) as error:
         driver.present(Image.new("RGB", (480, 320)))
     assert error.value.kind == drivers.TIMEOUT
+
+
+def test_serial_short_write_is_an_error():
+    class Short(fakes.FakeSerial):
+        def write(self, data):
+            return len(data) - 1
+    module = types.SimpleNamespace(Serial=Short, SerialTimeoutException=fakes.SerialTimeoutException)
+    port = transport.SerialTransport("/dev/null", serial_module=module).open()
+    with pytest.raises(drivers.DisplayError) as error:
+        port.write(b"abc")
+    assert error.value.kind == drivers.IO
+
+
+def test_failed_blit_resends_the_whole_frame():
+    driver = make_turing()
+    driver.open()
+    driver.present(Image.new("RGB", driver.native_size))
+    with pytest.raises(ValueError):
+        driver.present(Image.new("RGB", (10, 10)))
+    fakes.FakeSerial.instances[-1].faults = [fakes.SerialTimeoutException("Write timeout")]
+    changed = Image.new("RGB", driver.native_size)
+    changed.putpixel((3, 3), (255, 255, 255))
+    with pytest.raises(drivers.DisplayError):
+        driver.present(changed)
+    assert driver.present(changed).full
+
+
+def test_a_port_the_kernel_keeps_closing_holds_nobody(monkeypatch):
+    """usb-serial has no buffer discard: close() waits up to 30 s for a device that stopped reading."""
+    read = threading.Event()
+
+    class Stuck(fakes.FakeSerial):
+        def close(self):
+            read.wait(20)
+    module = types.SimpleNamespace(Serial=Stuck, SerialTimeoutException=fakes.SerialTimeoutException)
+    monkeypatch.setattr(transport.SerialTransport, "CLOSE_WAIT", 0.1)
+    monkeypatch.setattr(transport, "_CLOSING", {})
+    port = transport.SerialTransport("/dev/null", serial_module=module).open()
+    start = time.monotonic()
+    port.close()
+    with pytest.raises(drivers.DisplayError) as error:               # never two handles on one port
+        port.open()
+    assert error.value.kind == drivers.BUSY and time.monotonic() - start < 2.0
+    transport.SerialTransport("/dev/zero", serial_module=module).open()
+    read.set()
+    assert port.open().ser is not None
 
 
 def test_turing_partial_update_covers_edges():
@@ -168,3 +305,33 @@ def test_ax206_busy_device_is_classified():
         driver.set_brightness(10)
     assert error.value.kind == drivers.BUSY
     assert drivers.BUSY in drivers.EXTERNAL_KINDS
+
+
+def test_udev_opens_only_the_supported_devices():
+    """Guards: security refusal. Who gets a device node, pinned by everything its rule compares."""
+    path = os.path.join(os.path.dirname(__file__), "..", "usr", "lib", "udev", "rules.d",
+                        "70-big-screen-monitor-display.rules")
+    with open(path, encoding="utf-8") as handle:
+        rules = handle.read().replace("\\\n", " ").splitlines()
+    granted = set()
+    for rule in rules:
+        if "MODE=" in rule and not rule.startswith("#"):
+            assert 'MODE="0660"' in rule and 'GROUP="big-screen-monitor"' in rule
+            pins = dict(re.findall(r'ATTRS?\{(\w+)\}=="([^"]+)"', rule))
+            granted.add((re.search(r'SUBSYSTEM=="(\w+)"', rule).group(1), pins.get("idVendor"),
+                         pins.get("idProduct"), pins.get("serial") or pins.get("product")))
+    assert granted == {
+        ("usb", "1908", "0102", None),
+        ("usb", "1cbe", "0028|0046|0050|0080|0088|0092|0123", None),
+        ("usb", "3633", "0009", None),
+        ("usb", "18d1", "2d00|2d01", None),
+        ("tty", "1a86", "5722", None),
+        ("tty", "1a86", "fe0c", None),
+        ("tty", "1a86", "ca21", None),
+        ("tty", "454d", "4e41", None),
+        ("tty", None, None, "CT21INCH|CT88INCH|USB7INCH"),
+        ("tty", "0525", "a4a7", "20080411"),
+        ("tty", "1d6b", "0121|0106", "20080411"),
+        ("tty", "045e", "00ce", "Generic Serial (PROTOTYPE--Remember to change idVendor)"),
+        ("hidraw", "0483", "0065", None),
+        ("hidraw", "3633", "0001|0002|0003|0004|0006|0008|000a|0010|0011|0012", None)}

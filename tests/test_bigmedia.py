@@ -2,6 +2,7 @@
 
 import base64
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,8 +10,9 @@ from conftest import pixels
 from PIL import Image
 
 from bsmd import runtime, settings, telemetry, themes
-from bsmd.bigmedia import BigMediaPlayerTheme, layout, logo_candidates, skins
-from bsmd.media import hub, model
+from bsmd.bigmedia import BigMediaPlayerTheme, layout, paint, skins
+from bsmd.bigmedia.surface import logo_candidates, tele_items
+from bsmd.media import hub, ipc, model
 
 SIZES = [(480, 320), (320, 480), (320, 240), (800, 480), (160, 80), (80, 160), (1920, 480), (480, 480),
          (1280, 720)]
@@ -67,6 +69,17 @@ def stats():
     collector = telemetry.Collector()
     collector.prime()
     collector.sample_once()
+
+
+@pytest.mark.parametrize("skin", settings.BMP_SKINS)
+def test_small_and_nearly_square_panels(skin):
+    view = make_view([wire()], active="org.mpris.MediaPlayer2.spotify")
+    for size in ((80, 80), (80, 96), (168, 168), (184, 200), (200, 200), (240, 240), (304, 328)):
+        image, _theme = render(view, size, bmp_skin=skin)
+        text = image.crop((size[0] // 2 + 4, 0, *size)) if size[0] >= size[1] else image.crop(
+            (0, int(size[1] * 0.6), *size))
+        low, high = text.convert("L").getextrema()
+        assert high - low > 60, size                          # the title or the time beside the cover
 
 
 def test_registry_and_settings_agree():
@@ -161,6 +174,52 @@ def test_idle_modes(mode):
         assert max(max(px) for px in pixels(image.resize((40, 40)))) < 120
 
 
+@pytest.fixture
+def seat(monkeypatch):
+    """(hub of the service, set the user in front of the computer)."""
+    active = [1000]
+    monkeypatch.setattr(ipc, "active_seat_uid", lambda *_args: active[0])
+    monkeypatch.setattr(time, "time", lambda: 1_750_000_000.0)
+    return hub.MediaHub("/nowhere/media.sock"), lambda uid: active.__setitem__(0, uid)
+
+
+def play(service_hub, uid, title, color):
+    service_hub.on_message(uid, {"type": "art", "id": f"cover{uid}", "w": 40, "h": 40,
+                                 "rgb": base64.b64encode(bytes(color) * 1600).decode()})
+    service_hub.on_message(uid, {"type": "snapshot", "v": 1, "active": "org.mpris.MediaPlayer2.spotify",
+                                 "players": [wire(title=title, art=f"cover{uid}")]})
+
+
+@pytest.mark.parametrize("next_user,kept", [(1001, False), (ipc.NOBODY, False), (1000, True), (None, True)],
+                         ids=["another", "nobody", "same", "no logind"])
+def test_last_track_is_kept_only_for_its_user(seat, next_user, kept):
+    service_hub, switch_to = seat
+    options = {"bmp_idle_mode": "last_art", "bmp_tele_mode": "hidden", "bmp_animations": "off"}
+    switch_to(None if next_user is None else 1000)
+    play(service_hub, 1000, "Private song", (200, 0, 0))
+    _image, theme = render(service_hub.view(), **options)
+    service_hub._disconnected(1000)
+    switch_to(next_user)
+    view = service_hub.view()
+    assert view.players == []
+    image, _theme = render(view, theme=theme, **options)
+    untouched, _theme = render(view, **options)
+    assert (image.tobytes() != untouched.tobytes()) is kept
+
+
+def test_cover_of_the_previous_user_never_fades_into_the_next(seat):
+    service_hub, switch_to = seat
+    play(service_hub, 1000, "Song of A", (250, 0, 0))
+    play(service_hub, 1001, "Song of B", (0, 0, 250))
+
+    def red(image):
+        return sum(r > 100 and g < 40 and b < 200 for r, g, b in pixels(image))
+    image, theme = render(service_hub.view())
+    shown = red(image)
+    switch_to(1001)
+    assert red(render(service_hub.view(), theme=theme)[0]) < shown / 10
+
+
 def test_idle_hands_over_to_another_theme_and_comes_back():
     view = make_view([])
     ctx = Ctx(view)
@@ -227,10 +286,9 @@ def test_telemetry_visibility_rules():
 
 
 def test_telemetry_items_never_invent_sensors():
-    theme = BigMediaPlayerTheme(themes.REGISTRY["big_media_player"])
-    items = theme._tele_items(values(), {"valid": True, "cpu_percent": 12.0, "cpu_temp_value": None,
-                                         "ram_used_mb": 2048, "swap_total_mb": 0, "disk_percent": 40,
-                                         "gpus": [{"path": None, "name": "GPU"}]}, 0)
+    items = tele_items(values(), {"valid": True, "cpu_percent": 12.0, "cpu_temp_value": None,
+                                  "ram_used_mb": 2048, "swap_total_mb": 0, "disk_percent": 40,
+                                  "gpus": [{"path": None, "name": "GPU"}]}, "11:14")
     labels = {label for _i, label, _v, _a in items}
     assert labels == {"", "CPU", "RAM", "DISK"}                     # no swap device, no real GPU
     cpu = next(v for _i, label, v, _a in items if label == "CPU")
@@ -362,3 +420,148 @@ def test_tele_drops_swap_and_disk_before_the_gpu():
     assert "GPU" in kept and "CPU" in kept
     assert kept.index("GPU") == kept.index("CPU") + 1
     assert "SWAP" not in kept or "DISK" in kept
+
+
+BUS = "org.mpris.MediaPlayer2.spotify"
+
+
+def cover_view(art, color, title="A Song"):
+    """A snapshot whose cover is a plain ``color``."""
+    h = hub.MediaHub()
+    h.on_message(1000, {"type": "snapshot", "v": 1, "players": [wire(art=art, title=title)], "active": BUS,
+                        "volume": {"available": True, "percent": 35, "muted": False}})
+    image = Image.new("RGB", (40, 40), color)
+    h.on_message(1000, {"type": "art", "id": art, "w": 40, "h": 40, "rgb": base64.b64encode(image.tobytes()).decode()})
+    return h.view()
+
+
+def test_cover_colours_survive_any_number_of_covers():
+    theme = BigMediaPlayerTheme(themes.REGISTRY["big_media_player"])
+    for index in range(100):
+        theme._accent(f"cover{index}", Image.new("RGB", (8, 8), (200, index, 40)), skins.get("bigamp"))
+    assert len(theme.accents) <= 32
+
+
+def test_blurred_background_belongs_to_the_cover_shown():
+    """Regression: a new cover in the memory of a dropped one got the background of that one."""
+    red, blue = cover_view("red", (200, 0, 0)), cover_view("blue", (0, 0, 200))
+    _image, theme = render(red, bmp_skin="big_lounge", bmp_transitions=False)
+    memory = red.art("red")
+    memory.paste((0, 0, 200), (0, 0, 40, 40))
+    blue._arts["blue"] = memory
+    image, _theme = render(blue, theme=theme, bmp_skin="big_lounge", bmp_transitions=False)
+    corner = image.getpixel((470, 160))
+    assert corner[2] > corner[0]
+
+
+@pytest.mark.parametrize("skin", ["bigamp", "bigmatch", "big_pure", "big_flow"])
+def test_cover_transition_blends_the_two_covers(monkeypatch, skin):
+    now = [1000.0]
+    monkeypatch.setattr("bsmd.bigmedia.time", SimpleNamespace(monotonic=lambda: now[0], time=time.time,
+                                                              strftime=time.strftime, localtime=time.localtime))
+
+    def frames(transitions):
+        theme = themes.create("big_media_player", Ctx())
+        options = dict(bmp_skin=skin, bmp_transitions=transitions, bmp_visualizer="off")
+        now[0] = 1000.0
+        render(cover_view("red", (220, 0, 0)), theme=theme, **options)
+        now[0] = 1010.0
+        blue = cover_view("blue", (0, 0, 220), title="Another")
+        render(blue, theme=theme, **options)
+        now[0] = 1010.3
+        half = render(blue, theme=theme, **options)[0]
+        now[0] = 1011.0
+        return half, render(blue, theme=theme, **options)[0], theme
+    half, final, theme = frames(True)
+    x0, y0, x1, y1 = theme_art_box(skin)
+    middle = ((x0 + x1) // 2, (y0 + y1) // 2)
+    assert final.getpixel(middle)[0] < 20 < 60 < half.getpixel(middle)[0]
+    assert frames(False)[0].getpixel(middle) == final.getpixel(middle)
+    assert not theme.animating                       # nothing left to animate once the new cover is there
+
+
+def theme_art_box(skin_id):
+    skin = skins.get(skin_id)
+    opts = {"title_bar": True, "tele": "bottom", "vis": False, "variant": "full"}
+    layout_of = skin.compute_layout if skin.modern else (lambda w, h, o: layout.compute(w, h, skin, o))
+    return layout_of(480, 320, opts).art
+
+
+def test_telemetry_after_a_while_waits_on_the_first_track_too():
+    theme = BigMediaPlayerTheme(themes.REGISTRY["big_media_player"])
+    options = values(bmp_tele_mode="idle", bmp_tele_idle_after=60)
+    player = make_view([wire()]).players[0]
+    theme._mark_track(player, 1000.0)
+    assert theme._tele_visible("idle", options, player, False, 1030.0, 0) == "media"
+    assert theme._tele_visible("idle", options, player, False, 1061.0, 0) == "tele"
+
+
+@pytest.fixture
+def written(monkeypatch):
+    """The ink box of every text drawn, and the progress bar's box."""
+    boxes = []
+    put_text = paint.put_text
+    layouts = []
+
+    def spy(img, xy, text, size, color, bold=False, mono=False, anchor="lm", pixel=False):
+        width = put_text(img, xy, text, size, color, bold, mono, anchor, pixel)
+        if text:
+            mask = paint.text_mask(text, size, bold, mono, pixel)
+            left, top, right, bottom = mask.getbbox() or (0, 0, 0, 0)
+            x = xy[0] - {"l": 0, "m": mask.width / 2, "r": mask.width}[anchor[0]]
+            y = xy[1] - {"t": 0, "m": mask.height / 2, "b": mask.height}[anchor[1]]
+            boxes.append((text, (x + left, y + top, x + right, y + bottom)))
+        return width
+
+    def keep(compute):
+        def kept(*args):
+            layouts.append(compute(*args))
+            return layouts[-1]
+        return kept
+    monkeypatch.setattr(paint, "put_text", spy)
+    monkeypatch.setattr(layout, "compute", keep(layout.compute))
+    modern = type(skins.get("big_vinyl")).__mro__[1]
+    monkeypatch.setattr(modern, "compute_layout", keep(modern.compute_layout))
+    return SimpleNamespace(boxes=boxes, layouts=layouts)
+
+
+def overlap(a, b):
+    return min(a[2], b[2]) - max(a[0], b[0]) > 1 and min(a[3], b[3]) - max(a[1], b[1]) > 1
+
+
+@pytest.mark.parametrize("skin", skins.SKIN_IDS)
+@pytest.mark.parametrize("size", [(480, 320), (320, 480), (320, 240), (480, 480), (160, 80), (80, 160), (1920, 480)])
+def test_long_times_stay_off_the_bar_and_the_volume(written, skin, size):
+    hour = 3600_000_000
+    view = make_view([wire(length=12 * hour, position=int(10.35 * hour))],
+                     volume={"available": True, "percent": 100, "muted": False, "output": "", "backend": "pulse"})
+    render(view, size, bmp_skin=skin, bmp_tele_mode="hidden")
+    bar = written.layouts[-1].progress
+    texts = written.boxes
+    assert not [text for text, box in texts if ":" in text and overlap(box, bar)]
+    assert not [(a, b) for i, (a, box) in enumerate(texts) for b, other in texts[i + 1:]
+                if a != b and overlap(box, other)]
+
+
+@pytest.mark.parametrize("skin", ["bigamp", "bigative", "bigx"])
+def test_lcd_time_keeps_its_seconds_past_one_hour(monkeypatch, skin):
+    shown = []
+    seven_seg = paint.seven_seg
+    monkeypatch.setattr(paint, "seven_seg", lambda img, xy, text, size, *args, **kwargs: (
+        shown.append((text, paint.seven_seg_width(text, size))), seven_seg(img, xy, text, size, *args, **kwargs))[1])
+    render(make_view([wire(status="Paused", length=9000_000_000, position=3723_000_000)]), bmp_skin=skin)
+    (text, width), = shown
+    assert text == "1:02:03"
+    assert width < 0.42 * 480
+
+
+def test_idle_bar_belongs_to_the_card_written_beside_it(monkeypatch):
+    def bars(**second):
+        gpus = [{"path": "/a", "usage_known": True, "percent": 100.0},
+                {"path": "/b", "usage_known": True, "percent": 0.0, **second}]
+        monkeypatch.setattr(telemetry, "snapshot", lambda: {"valid": True, "gpus": gpus, "active_gpu_idx": 1})
+        image, _theme = render(make_view([]), bmp_idle_mode="telemetry", bmp_tele_clock=False)
+        return pixels(image).count(skins.get("bigamp").pal["lcd_fg"])
+    empty = bars()
+    assert bars(percent=100.0) > empty + 1000
+    assert bars(usage_known=False) < empty + 100            # the dash, and no bar

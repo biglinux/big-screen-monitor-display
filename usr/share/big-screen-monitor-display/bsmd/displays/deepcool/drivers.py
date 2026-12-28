@@ -15,7 +15,7 @@ import time
 
 from ..base import BUSY, DISCONNECTED, IO, NOT_FOUND, PERMISSION, PROTOCOL, TIMEOUT, DeviceInfo, DisplayError, \
     TelemetryDriver, Transfer
-from . import conflicts, models, protocols
+from . import models, protocols
 from .hid import Hidraw
 from .models import POWER, TEMP, USAGE
 
@@ -40,9 +40,6 @@ class DeepCoolBase(TelemetryDriver):
     def _info(self, extra=None):
         details = {"family": self.family.name, "protocol": self.family.protocol, "pid": f"{self.pid:04x}",
                    "product": self.product}
-        found = conflicts.find_conflicts()
-        if found:
-            details["conflicts"] = ", ".join(c["name"] for c in found)
         details.update(extra or {})
         return DeviceInfo(self.family.id, models.model_name(self.pid, self.product), 0, 0,
                           f"usb {self.usb_path}", details)
@@ -71,9 +68,7 @@ class DeepCoolHid(DeepCoolBase):
     def packet(self, frame):
         family = self.family.id
         if family in ("deepcool_ak", "deepcool_ls", "deepcool_ag"):
-            if frame.main is None:
-                return None
-            value = frame.fields[frame.main]
+            value = frame.fields[frame.main] or 0
             if frame.main == TEMP:
                 mode = protocols.MODE_TEMP_F if frame.fahrenheit else protocols.MODE_TEMP_C
             else:
@@ -93,10 +88,7 @@ class DeepCoolHid(DeepCoolBase):
 
     def present(self, frame):
         start = time.monotonic()
-        data = self.packet(frame)
-        if data is None:
-            return Transfer(duration=0.0)
-        sent = self.hid.write(data)
+        sent = self.hid.write(self.packet(frame))
         self.last_frame = frame
         return Transfer(sent, 1, True, time.monotonic() - start)
 

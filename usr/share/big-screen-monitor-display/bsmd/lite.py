@@ -12,13 +12,18 @@ old handhelds) as one text line per sample.
   255 bytes, so an 8-bit microcontroller can parse it in place.
 
 The client answers with ``CMD|<action>`` lines from :data:`COMMANDS`; anything
-else is ignored. Device bridges (``device-clients/``) share :func:`metrics`, so
-the reading of the telemetry snapshot lives in one place.
+else is ignored. Device bridges (``device-clients/``) share :func:`metrics` and
+:class:`Sampler`, so the reading of the telemetry lives in one place.
 """
 
 import re
 import shutil
 import subprocess
+import sys
+import threading
+import time
+
+from . import telemetry
 
 
 VERSION = "BSMD1"
@@ -123,22 +128,72 @@ def decode(line):
     return out
 
 
+# --- sampling for the bridges ---------------------------------------------------------
+
+class Sampler:
+    """One line for every sender, measured when one asks for it and at most once per
+    ``interval``: with no client connected nothing runs. ``render`` makes the line
+    from a telemetry snapshot."""
+
+    STALE = 5.0         # seconds past the interval after which rates need a new baseline
+
+    def __init__(self, interval, render):
+        self.interval = interval
+        self.render = render
+        self.collector = telemetry.Collector()
+        self.collector.want_processes = False
+        self._line = ""
+        self._sampled_at = None
+        self._lock = threading.Lock()
+
+    def line(self):
+        with self._lock:            # held while measuring: the other senders wait for the same line
+            now = time.monotonic()
+            if self._sampled_at is None or now - self._sampled_at >= self.interval:
+                try:
+                    if self._sampled_at is None or now - self._sampled_at > self.interval + self.STALE:
+                        self.collector.prime()
+                        time.sleep(0.25)
+                    self.collector.sample_once()
+                except Exception as error:  # noqa: BLE001 - a broken sensor must not stop the bridge
+                    print(f"[telemetry] {error}", file=sys.stderr)
+                self._sampled_at = now
+                self._line = self.render(telemetry.snapshot())
+            return self._line
+
+
 # --- commands from the client -------------------------------------------------------
 
-def _volume(delta):
+def _step_up(step, argv, pattern, scale, run):
+    """``step`` cut to what keeps the loudest channel at 100 %; 0 when it is already there.
+    A step, never a level: pactl adds it to each channel, so left and right keep their distance."""
+    read = run(argv, capture_output=True, text=True, timeout=3)
+    levels = [float(level) * scale for level in re.findall(pattern, read.stdout)]
+    if not levels:
+        raise ValueError(f"{argv[0]} did not tell the volume")
+    return max(0, min(step, 100 - round(max(levels))))
+
+
+def _volume(delta, run):
+    """The command for a volume step, () when the volume is already full, None without a tool."""
+    sign, step = ("+" if delta > 0 else "-"), abs(delta)
     if shutil.which("pactl"):
-        return ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{delta:+d}%"]
+        if delta > 0:
+            step = _step_up(step, ["pactl", "get-sink-volume", "@DEFAULT_SINK@"], r"(\d+)%", 1, run)
+        return ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{sign}{step}%"] if step else ()
     if shutil.which("wpctl"):
-        return ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{abs(delta)}%{'+' if delta > 0 else '-'}"]
+        if delta > 0:
+            step = _step_up(step, ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], r"Volume: (\d+\.\d+)", 100, run)
+        return ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{step}%{sign}"] if step else ()
     return None
 
 
 COMMANDS = {
-    "PLAY_PAUSE": lambda: ["playerctl", "play-pause"],
-    "NEXT": lambda: ["playerctl", "next"],
-    "PREV": lambda: ["playerctl", "previous"],
-    "VOL_UP": lambda: _volume(+5),
-    "VOL_DOWN": lambda: _volume(-5),
+    "PLAY_PAUSE": lambda _run: ["playerctl", "play-pause"],
+    "NEXT": lambda _run: ["playerctl", "next"],
+    "PREV": lambda _run: ["playerctl", "previous"],
+    "VOL_UP": lambda run: _volume(+5, run),
+    "VOL_DOWN": lambda run: _volume(-5, run),
 }
 
 
@@ -153,17 +208,19 @@ def handle_command(line, run=subprocess.run, log=print):
     if factory is None:
         log(f"[CMD] unknown action {action!r}")
         return None
-    argv = factory()
     log(f"[CMD] {action}")
-    if not argv:
-        log("[CMD] neither pactl nor wpctl found for the volume")
-        return action
     try:
-        run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        argv = factory(run)
+        if argv is None:
+            log("[CMD] neither pactl nor wpctl found for the volume")
+        elif argv:
+            run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     except FileNotFoundError as error:
         log(f"[CMD] tool not found: {error}")
-    except subprocess.TimeoutExpired:
-        log(f"[CMD] {argv[0]} did not answer")
+    except subprocess.TimeoutExpired as error:
+        log(f"[CMD] {error.cmd[0]} did not answer")
+    except ValueError as error:
+        log(f"[CMD] {error}")
     return action
 
 

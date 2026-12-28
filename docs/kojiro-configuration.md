@@ -51,7 +51,8 @@ display pode ter o seu em `displays.<id>.kojiro`.
   formas da tabela (nunca um caminho).
 - `migrate()` converte versões antigas (o campo `version` permite evoluir o formato).
 - Cada gravação guarda o arquivo anterior válido em `settings.json.bak`; um
-  arquivo corrompido nunca substitui um `.bak` bom.
+  arquivo corrompido nunca substitui um `.bak` bom: fica guardado como
+  `settings.json.damaged`.
 - Se alguém deixar o arquivo quebrado (edição manual, disco cheio), o serviço
   **mantém a última configuração válida** em vez de voltar aos padrões.
 
@@ -59,9 +60,9 @@ display pode ter o seu em `displays.<id>.kojiro`.
 
 O serviço relê o arquivo em até 1 s e redesenha sem reiniciar. Nenhuma
 alteração do Kojiro exige reinício. Aplicar configurações, enviar comandos ao
-display e importar/remover papéis de parede usam ações Polkit liberadas para o
-usuário **local e ativo** (sem senha); iniciar/parar/habilitar o serviço
-continua exigindo administrador.
+display, importar/remover papéis de parede e iniciar/parar/habilitar o serviço
+usam ações Polkit que pedem a senha de um administrador; quem é do grupo `wheel` e
+está na sessão **local e ativa** não precisa digitá-la.
 
 ## Predefinições e compartilhamento
 

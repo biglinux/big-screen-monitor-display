@@ -24,8 +24,11 @@ Only the latest release receives fixes.
 - **Displays Android pela rede**: TLS na porta 7717 e descoberta na UDP 7718, só
   com "Conectar pela rede" ligado. Parear sem o QR Code, ler a tela de outro
   usuário ou mandar toque/comandos sem pareamento está no escopo.
-- **Clientes de aparelho** (`device-clients/`): a bridge do Palm só aceita o Palm
-  pareado e só executa os comandos de mídia/volume da lista.
+- **Clientes de aparelho** (`device-clients/`): a bridge do Palm conecta só ao Palm
+  escolhido; em modo `listen`, aceita qualquer aparelho pareado com o computador. A
+  bridge lite escuta só neste computador; com `--bind 0.0.0.0`, por escolha de quem
+  a inicia, qualquer um na rede lê a telemetria e manda os comandos, sem senha. As
+  duas só executam os comandos de mídia/volume da lista.
 
 Arquitetura e decisões: [docs/04-seguranca-permissoes.md](docs/04-seguranca-permissoes.md)
 e [docs/android/09-seguranca.md](docs/android/09-seguranca.md).

@@ -63,6 +63,7 @@ class FakePlayer:
         self.index = 0
         self.length = length
         self.art_url = art_url
+        self.extra = {}           # metadata that replaces the track's own, as GLib.Variant
         self.calls = []
         self.props = {"PlaybackStatus": "Stopped", "LoopStatus": "None", "Rate": 1.0, "Shuffle": False,
                       "Volume": 0.8, "Position": 0, "CanGoNext": can_next, "CanGoPrevious": True, "CanPlay": True,
@@ -91,7 +92,7 @@ class FakePlayer:
             data["mpris:length"] = GLib.Variant("x", track["length"])
         if self.art_url:
             data["mpris:artUrl"] = GLib.Variant("s", self.art_url)
-        return data
+        return {**data, **self.extra}
 
     def variant(self, name):
         if name == "Metadata":

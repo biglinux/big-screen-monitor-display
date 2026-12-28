@@ -29,6 +29,8 @@ gitlab.com/braewoods/usb-smart-screen), the Starfleet project's panel driver
 turing-smart-screen-python-HIDdev2 (GPL-3.0, github.com/Agentry433).
 """
 
+import binascii
+
 VENDOR = 0x0483
 PRODUCT = 0x0065
 REPORT = 64
@@ -86,12 +88,7 @@ def datetime_report(when, brightness=100, timeout=0):
 
 
 def crc16_xmodem(data):
-    crc = 0
-    for byte in data:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
+    return binascii.crc_hqx(data, 0)
 
 
 def ymodem_block(block_type, seq, data, size):

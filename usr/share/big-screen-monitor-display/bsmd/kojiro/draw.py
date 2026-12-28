@@ -11,12 +11,13 @@ import math
 import os
 import subprocess
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 from .. import fonts
 from ..themes import FONT_DIR
 
 MIN_FONT = 8
+PIXEL_FONT = 11       # below this many pixels the blocky letters lose strokes
 SEGMENTS = {   # seven segments a..g for the digital style
     "0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg", "6": "acdefg",
     "7": "abc", "8": "abcdefg", "9": "abcdfg", "-": "g", " ": "", "A": "abcefg", "P": "abefg", "M": "abcef",
@@ -28,17 +29,9 @@ def rgb(color):
     return tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
 
 
-def rgba(color, alpha=255):
-    return (*rgb(color), int(max(0, min(255, alpha))))
-
-
 def mix(a, b, t):
     t = max(0.0, min(1.0, t))
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def hexcolor(color):
-    return "#{:02X}{:02X}{:02X}".format(*color[:3])
 
 
 # ---------------------------------------------------------------- fonts
@@ -80,13 +73,6 @@ def resolve_family(widget_family, theme_family, text_style):
     return family
 
 
-def text_size(draw, text, fnt):
-    if not text:
-        return 0, 0
-    box = draw.textbbox((0, 0), text, font=fnt)
-    return box[2] - box[0], box[3] - box[1]
-
-
 def fit_font(draw, text, family, size, bold, max_width, minimum=MIN_FONT):
     """Largest font <= size whose text fits max_width (never below ``minimum``)."""
     size = int(size)
@@ -103,30 +89,54 @@ def ellipsize(draw, text, fnt, max_width):
         return text
     while text and draw.textlength(text + "…", font=fnt) > max_width:
         text = text[:-1]
-    return text + "…" if text else ""
+    return text + "…" if len(text) > 1 else ""      # one letter says nothing
+
+
+def _is_digital(text, style):
+    return style == "digital" and all(ch in SEGMENTS or ch in ":.;" for ch in text.upper())
+
+
+def _pixel_font(text, size, max_width=None):
+    """(font, magnification) of the blocky style, or None when it would not be legible."""
+    factor = 3 if size >= 3 * PIXEL_FONT else 2
+    for small in range(size // factor, PIXEL_FONT - 1, -1):
+        fnt = font("mono", small, False)
+        if not max_width or fnt.getlength(text) * factor <= max_width:
+            return fnt, factor
+    return None
+
+
+def text_width(text, size, family="default", bold=True, style="normal"):
+    """Width ``draw_text`` uses when nothing limits it."""
+    text = " ".join(str(text).split())
+    if not text:
+        return 0
+    size = max(MIN_FONT, int(size))
+    if _is_digital(text, style):
+        return _segment_advance(text, size)[1]
+    pixel = _pixel_font(text, size) if style == "pixel" else None
+    if pixel:
+        return pixel[0].getlength(text) * pixel[1]
+    return font(family, size, bold).getlength(text)
 
 
 def draw_text(layer, xy, text, size, color, family="default", bold=True, style="normal", anchor="la",
-              max_width=None):
+              max_width=None, minimum=MIN_FONT):
     """Text in one of the Kojiro styles. Returns the width used."""
     text = " ".join(str(text).split()) if text else ""      # sensor names may carry newlines/tabs
     if not text:
         return 0
     draw = ImageDraw.Draw(layer)
     size = max(MIN_FONT, int(size))
-    if style == "digital" and all(ch in SEGMENTS or ch in ":.;" for ch in text.upper()):
+    if _is_digital(text, style):
+        width = _segment_advance(text, size)[1]
+        if max_width and width > max_width:
+            size = int(size * max_width / width)
         return seven_segment(layer, xy, text.upper(), size, color, anchor)
-    if style == "pixel":
-        factor = 3 if size >= 18 else 2
-        small = max(4, size // factor)
-        fnt = font("mono", small, False)
-        width, height = text_size(draw, text, fnt)
-        if max_width:
-            while width * factor > max_width and small > 4:
-                small -= 1
-                fnt = font("mono", small, False)
-                width, height = text_size(draw, text, fnt)
-        tile = Image.new("L", (int(width) + 2, int(small * 1.3) + 2), 0)
+    pixel = _pixel_font(text, size, max_width) if style == "pixel" else None
+    if pixel:
+        fnt, factor = pixel
+        tile = Image.new("L", (int(fnt.getlength(text)) + 2, int(fnt.size * 1.3) + 2), 0)
         ImageDraw.Draw(tile).text((1, 0), text, font=fnt, fill=255)
         tile = tile.point(lambda v: 255 if v > 110 else 0).resize((tile.width * factor, tile.height * factor),
                                                                   Image.Resampling.NEAREST)
@@ -135,7 +145,7 @@ def draw_text(layer, xy, text, size, color, family="default", bold=True, style="
         return tile.width
     fnt = font(family, size, bold)
     if max_width:
-        fnt = fit_font(draw, text, family, size, bold, max_width)
+        fnt = fit_font(draw, text, family, size, bold, max_width, min(size, int(minimum)))
         text = ellipsize(draw, text, fnt, max_width)
     draw.text(xy, text, font=fnt, fill=color, anchor=anchor)
     return draw.textlength(text, font=fnt)
@@ -152,7 +162,17 @@ def _anchored(xy, size, anchor):
         y -= height / 2
     elif anchor[1] in ("b", "d"):
         y -= height
+    elif anchor[1] == "s":
+        y -= height * 0.8       # the baseline
     return x, y
+
+
+def _segment_advance(text, height):
+    """(step of each character, whole width) of digits drawn as segments."""
+    gap = height * 0.16
+    dot = max(2, height * 0.11) * 2.2
+    advance = [dot if ch in ":.;" else height * 0.52 + gap for ch in text]
+    return advance, sum(advance) - gap
 
 
 def seven_segment(layer, xy, text, size, color, anchor="la"):
@@ -160,11 +180,7 @@ def seven_segment(layer, xy, text, size, color, anchor="la"):
     height = size
     width = height * 0.52
     thick = max(2, height * 0.11)
-    gap = height * 0.16
-    advance = []
-    for ch in text:
-        advance.append(thick * 2.2 if ch in ":.;" else width + gap)
-    total = sum(advance) - gap
+    advance, total = _segment_advance(text, height)
     x, y = _anchored(xy, (total, height), anchor)
     draw = ImageDraw.Draw(layer)
     dim = (*color[:3], 28)
@@ -233,13 +249,6 @@ def with_opacity(layer, opacity):
     return layer
 
 
-def multiply_alpha(layer, factor):
-    alpha = layer.getchannel("A").point(lambda v: int(v * factor))
-    layer = layer.copy()
-    layer.putalpha(alpha)
-    return layer
-
-
 # ---------------------------------------------------------------- shapes
 
 def panel(draw, box, radius, fill=None, outline=None, width=1, cut=False):
@@ -264,7 +273,7 @@ def bar_h(draw, box, fraction, color, style="bar", track=None, color2=None):
     fraction = max(0.0, min(1.0, fraction))
     track = track or (*color[:3], 45)
     if style == "bar_segmented":
-        count = max(6, min(40, int(width / max(4, height * 0.9))))
+        count = min(max(6, min(40, int(width / max(4, height * 0.9)))), int(width / 2))
         gap = max(1, width / count * 0.28)
         seg = (width - gap * (count - 1)) / count
         lit = fraction * count
@@ -304,7 +313,7 @@ def bar_v(draw, box, fraction, color, style="bar_vertical", track=None):
         draw.ellipse((cx - bulb / 2, y1 - bulb, cx + bulb / 2, y1), fill=color)
         return
     if style == "bar_segmented":
-        count = max(5, min(30, int(height / max(4, width * 0.45))))
+        count = min(max(5, min(30, int(height / max(4, width * 0.45)))), int(height / 2))
         gap = max(1, height / count * 0.25)
         seg = (height - gap * (count - 1)) / count
         lit = round(fraction * count)
@@ -321,6 +330,8 @@ def bar_v(draw, box, fraction, color, style="bar_vertical", track=None):
 def ring(draw, center, radius, thickness, fraction, color, style="ring", track=None, fraction2=None,
          color2=None):
     """Circular indicators: ring, semi, arc, double, gauge (needle drawn separately)."""
+    if radius <= 0:
+        return
     cx, cy = center
     track = track or (*color[:3], 50)
     fraction = max(0.0, min(1.0, fraction))
@@ -397,8 +408,11 @@ def graph(draw, box, values, color, style="graph_line", maximum=None, width=2):
         draw.ellipse((px - r, py - r, px + r, py + r), fill=color)
 
 
-@functools.lru_cache(maxsize=64)
-def fan_blades(size, color, blades=5):
+FAN_BLADES = 5
+
+
+@functools.lru_cache(maxsize=16)
+def fan_blades(size, color, blades=FAN_BLADES):
     """One fan drawing (rotated by the caller)."""
     ss = 3
     big = size * ss
@@ -426,7 +440,7 @@ def fan_blades(size, color, blades=5):
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def fan_icon(size, color, angle=0.0):
+def fan_icon(size, color, angle=0):
     image = fan_blades(max(4, int(size)), tuple(color))
     return image.rotate(-angle, resample=Image.Resampling.BICUBIC) if angle else image
 
@@ -450,18 +464,8 @@ def icon(name, size, color):
     return get_svg_icon(f"{name}-symbolic.svg", max(6, int(size)), tuple(color[:3]))
 
 
-def circle_mask(size):
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
-    return mask
-
-
 def luminance_stats(image):
     """(mean luminance 0..1, spread 0..1) of an RGB(A) image, for contrast assist."""
     from PIL import ImageStat
     stat = ImageStat.Stat(image.convert("L"))
     return stat.mean[0] / 255, stat.stddev[0] / 128
-
-
-def screen(a, b):
-    return ImageChops.screen(a, b)

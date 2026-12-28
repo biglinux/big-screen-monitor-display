@@ -30,40 +30,7 @@ def _use_app_package():
 
 
 _use_app_package()
-from bsmd import lite, telemetry  # noqa: E402
-
-
-class Sampler:
-    """Telemetry and media in one thread; senders only read the last line."""
-
-    def __init__(self, interval, gpu_index=None, media=True):
-        self.interval = interval
-        self.gpu_index = gpu_index
-        self.media = media
-        self.collector = telemetry.Collector()
-        self.collector.want_processes = False
-        self.collector.prime()
-        self._line = lite.encode(lite.metrics(telemetry.snapshot(), gpu_index))
-        self._lock = threading.Lock()
-
-    def sample(self):
-        try:
-            self.collector.sample_once()
-        except Exception as error:  # noqa: BLE001 - a broken sensor must not stop the bridge
-            print(f"[telemetry] {error}", file=sys.stderr)
-        media = lite.media_text() if self.media else None
-        line = lite.encode(lite.metrics(telemetry.snapshot(), self.gpu_index), media)
-        with self._lock:
-            self._line = line
-
-    def line(self):
-        with self._lock:
-            return self._line
-
-    def run(self, stop):
-        while not stop.is_set():
-            self.sample()
-            stop.wait(self.interval)
+from bsmd import lite  # noqa: E402
 
 
 class LineReader:
@@ -147,12 +114,19 @@ def run_serial(sampler, stop, port, baud):
         stop.wait(2.0)
 
 
+def port_number(text):
+    port = int(text)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("a TCP port is between 1 and 65535")
+    return port
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="BSMD-lite bridge (telemetry for home-made displays)")
     out = parser.add_mutually_exclusive_group(required=True)
     out.add_argument("--stdout", action="store_true", help="print the lines (no client)")
     out.add_argument("--serial", metavar="PORT", help="serial port, e.g. /dev/ttyUSB0")
-    out.add_argument("--tcp", metavar="PORT", type=int, help="listen for TCP clients on this port")
+    out.add_argument("--tcp", metavar="PORT", type=port_number, help="listen for TCP clients on this port")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--bind", default="127.0.0.1",
                         help="TCP address (default loopback; 0.0.0.0 exposes it to the network)")
@@ -166,12 +140,16 @@ def main(argv=None):
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    sampler = Sampler(interval, args.gpu, media=not args.no_media)
 
+    def render(snap):
+        # An empty text is sent as "-": without the field a client keeps showing the last track.
+        media = None if args.no_media else lite.media_text() or ""
+        return lite.encode(lite.metrics(snap, args.gpu), media)
+
+    sampler = lite.Sampler(interval, render)
     if args.stdout:
         sent = 0
         while not stop.is_set():
-            sampler.sample()
             sys.stdout.write(sampler.line())
             sys.stdout.flush()
             sent += 1
@@ -179,8 +157,7 @@ def main(argv=None):
                 break
             stop.wait(interval)
         return 0
-    threading.Thread(target=sampler.run, args=(stop,), daemon=True).start()
-    if args.tcp:
+    if args.tcp is not None:
         run_tcp(sampler, stop, args.tcp, args.bind)
     else:
         run_serial(sampler, stop, args.serial, args.baud)

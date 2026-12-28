@@ -16,25 +16,31 @@ reconstruídos sobre a arquitetura do projeto (doc 22 explica por quê).
  serviço (systemd, DynamicUser)          bandejas (sessão do usuário, Qt)
  ───────────────────────────────         ─────────────────────────────────────
  udev/hotplug → drivers → painéis        traykit.base   instância única, host de bandeja,
- status.json (1 s) ───────────────────►                 poll barato (stat a cada 2 s),
+ status.json (2 s) ───────────────────►                 poll barato (stat a cada 2 s),
  settings.json ◄── bsm-helper (pkexec) ◄─ bsmd.control  gravação validada e serializada
                                          screentray/    telas: galeria, brilho, orientação
                                          deepcooltray/  coolers: dc_*, alarme, OpenRGB
 ```
 
 * **As bandejas nunca abrem um dispositivo.** Telas, estados e conexão/desconexão
-  vêm do `status.json` que o serviço reescreve a cada segundo; o serviço é quem
+  vêm do `status.json` que o serviço reescreve a cada 2 s; o serviço é quem
   acompanha o udev e reconecta. Assim não há disputa pela porta serial ou pelo
-  hidraw e uma tela desconectada aparece em até 2 s, sem laço de erros.
+  hidraw e uma tela desconectada aparece em poucos segundos, sem laço de erros.
 * **Gravação igual à da janela de configuração** (`bsmd/control.py`, usado pelos
   dois lados): validação de `bsmd.settings`, escrita atômica com `.bak`, sempre
-  por `pkexec bsm-helper apply-settings` fora do modo de desenvolvimento. Uma
+  por `pkexec bsm-helper apply-settings` fora do modo de desenvolvimento. Só o
+  que a pessoa mudou é enviado e juntado ao arquivo do momento, com trava, então
+  as duas bandejas e a janela não desfazem as escolhas umas das outras. Uma
   gravação por vez; mudanças feitas durante uma gravação entram na próxima (a mais
   nova sempre por último). Se falhar (autorização negada, `pkexec` ausente), a
-  janela volta a mostrar o valor realmente salvo e explica o erro.
-* **Global ou por display, como a janela**: "Todas as telas" grava o valor global
-  e remove os overrides daquela chave (o tema escolhido chega a todas); escolher
-  uma tela grava só nela. As chaves `dc_*` são sempre do cooler escolhido.
+  janela volta a mostrar o valor realmente salvo e explica o erro, sem pedir a senha de
+  novo pelo que esperava na fila. *Sair* espera a gravação em curso.
+* **O painel só é avisado do que muda**: ícone e dica são reenviados quando o texto ou o
+  desenho é outro, e o menu e os chips só são refeitos quando as opções mudam.
+* **Global ou por display, como a janela**: "Todos os displays" grava o valor global
+  e remove os overrides daquela chave (o tema escolhido chega a todos); escolher
+  um display grava só nele. Com um único conectado, "Todos os displays" muda só ele, e os
+  ausentes mantêm os ajustes próprios. As chaves `dc_*` são sempre do cooler escolhido.
 * **Leve**: `bsmd.control`/`bsmd.statusfile` não importam Pillow, numpy nem os
   temas (≈30 ms). As miniaturas da galeria são desenhadas pelo mesmo
   `themes.render_for_panel` do serviço num subprocesso de baixa prioridade, no
@@ -47,7 +53,7 @@ a bandeja inicia na hora (só o ícone) e com cada sessão — é a mesma entrad
 autostart que o item "Iniciar com a sessão" do menu da bandeja escreve.
 Desligado: a bandeja em execução recebe `quit` pelo socket
 `$XDG_RUNTIME_DIR/<app>-<uid>.sock` e a entrada sai do autostart. A página
-mostra "Rodando" e explica quando o desktop não tem bandeja ou falta o PyQt.
+mostra "Em execução" e explica quando o desktop não tem bandeja ou falta o PyQt.
 
 Ao abrir a janela, a bandeja ligada que não estiver rodando é iniciada. Na
 primeira vez em que há um aparelho conectado e o desktop tem bandeja, a do tipo
@@ -62,7 +68,7 @@ As bandejas usam StatusNotifierItem (via `QSystemTrayIcon`). Quando não há hos
 | Situação | Comportamento |
 | --- | --- |
 | Aberto pelo menu, sem host | Abre a janela com todos os controles e uma nota explicando como obter o ícone (texto específico para GNOME e Window Maker) |
-| Autostart, sem host | Espera até 45 s (o painel pode estar subindo); se não aparecer, sai em silêncio — nunca fica rodando inacessível nem abre janela a cada login |
+| Autostart, sem host | Espera até 45 s (o painel pode estar subindo); se não aparecer, sai em silêncio, a não ser que a janela tenha sido aberta nesse meio-tempo — nunca fica rodando inacessível nem abre janela a cada login |
 | Aberto de novo com uma instância rodando | Não cria outro processo: a instância existente mostra a janela |
 
 No GNOME o ícone exige a extensão "AppIndicator and KStatusNotifierItem Support"
@@ -78,10 +84,10 @@ cartões e chips quebram de linha conforme a largura (testado em 360, 500 e
 
 ## Bandeja das telas
 
-* **Galeria**: os sete temas com miniaturas reais e o selecionado marcado; as
+* **Galeria**: os oito temas com miniaturas reais e o selecionado marcado; as
   variantes de cor do Standard (8 esquemas), Planet (5 acentos) e Old Computer
-  (4 esquemas) aplicam a variante clicada. Kojiro, Big Media Player e Brother
-  Away mantêm seus editores na janela de configuração — a bandeja nunca troca o
+  (4 esquemas) aplicam a variante clicada. Kojiro, Big Media Player, Brother
+  Away e SegmentCrew mantêm seus editores na janela de configuração — a bandeja nunca troca o
   layout do Kojiro (descartaria os widgets do usuário).
 * **Brilho** de 10 a 100 % (slider com espera de 450 ms antes de gravar) e
   atalhos 25/50/75/100 %; **Desligar/Religar** zera o brilho e restaura o valor
@@ -129,8 +135,8 @@ cartões e chips quebram de linha conforme a largura (testado em 360, 500 e
 | `/usr/share/big-screen-monitor-display/{traykit,screentray,deepcooltray}/` | código |
 | `/usr/bin/big-screen-monitor-tray`, `/usr/bin/big-screen-monitor-deepcool` | lançadores |
 | `~/.config/autostart/big-screen-monitor-{tray,deepcool}.desktop` | "Iniciar com a sessão" (criado pela própria bandeja) |
-| `~/.config/big-screen-monitor-display/screen-tray.json` | brilho a restaurar após "Desligar" |
-| `~/.config/big-screen-monitor-display/deepcool-tray.json` | dispositivo e cor OpenRGB, aviso de alarme |
+| `~/.config/big-screen-monitor-display/screen-tray.json` | tela escolhida e brilho a restaurar após "Desligar" |
+| `~/.config/big-screen-monitor-display/deepcool-tray.json` | cooler escolhido, dispositivo e cor OpenRGB, aviso de alarme |
 | `~/.local/state/big-screen-monitor-display/*.log` | registro (256 KB, com rotação) |
 
 As entradas de autostart da primeira versão (`deepcool-digital.desktop`,
@@ -144,6 +150,9 @@ apontam para os lançadores daquela versão.
 ./run-local.sh deepcool    # bandeja DeepCool
 QT_QPA_PLATFORM=offscreen python -m pytest tests/test_trays.py
 ```
+
+Os lançadores aceitam `--autostart` (só o ícone), `--show` (abre a janela) e `--help`.
+Uma segunda instância não abre: a que já roda mostra a janela.
 
 Sem PyQt6/PyQt5 o lançador mostra uma janela (GTK) com o pacote certo para a
 distribuição (`bsmd/distro.py`), em vez de falhar em silêncio.

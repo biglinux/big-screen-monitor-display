@@ -6,15 +6,10 @@ adaptation, decoded from the same compiled picture the service sends, with
 the service's last values when it is running.
 """
 
-from bsmd import settings
 from bsmd.displays.smartmonitor import layout
 
 PROFILE = "smartmonitor_hid"
 PREVIEW_SIZE = layout.SIZE
-
-
-def _status(window, display_id):
-    return next((d for d in (window.status or {}).get("displays") or [] if d.get("id") == display_id), None)
 
 
 def is_panel(status=None, own=None, candidate=None):
@@ -33,13 +28,13 @@ def metrics_of(status):
 
 def face_renderer(window, display_id):
     """Preview callable for a SmartMonitor display, or None for other displays."""
-    status = _status(window, display_id)
+    status = window.display_status(display_id)
     if not is_panel(status):
         return None
 
     def draw():
-        current = _status(window, display_id) or status
-        return layout.preview(settings.merged(window.values, display_id), metrics_of(current))
+        current = window.display_status(display_id) or status
+        return layout.preview(window.shown_values(display_id), metrics_of(current))
     return draw
 
 

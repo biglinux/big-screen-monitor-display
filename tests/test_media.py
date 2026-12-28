@@ -52,12 +52,37 @@ def test_snapshot_validation_limits_and_versions():
     assert model.clean_snapshot(dict(raw, active="org.mpris.MediaPlayer2.ghost"))["active"] is None
 
 
+def test_values_from_the_socket_are_bounded():
+    bus = "org.mpris.MediaPlayer2.x"
+    raw = {"type": "snapshot", "v": 1, "active": ["not", "a", "name"],
+           "players": [{"bus": bus, "title": "t" * 2_000_000, "artist": ["a" * 5000] * 5000, "position_us": math.nan,
+                        "length_us": math.inf, "volume": math.inf, "rate": -3, "art": "../../etc/passwd"},
+                       {"bus": bus, "title": "the same player again"}],
+           "agent": {"errors": ["e" * 5000] * 500}}
+    snap = model.clean_snapshot(raw)
+    assert len(snap["players"]) == 1 and snap["active"] is None
+    p = snap["players"][0]
+    assert p["title"] == "t" * model.MAX_TEXT and len(p["artist"]) == model.MAX_TEXT
+    assert p["position_us"] is None and p["length_us"] is None and p["art"] is None
+    assert p["volume"] == 4.0 and p["rate"] == 0.0
+    assert [len(error) for error in snap["agent"]["errors"]] == [200] * 8
+
+
+def test_spectrum_message_is_bounded():
+    clean = model.clean_spectrum({"type": "spectrum", "bands": [math.nan, 7, -1, 0.5], "mono": 1.0})
+    assert clean["bands"] == [0.0, 1.0, 0.0, 0.5]
+    for bands in ([0.5] * 3, [0.5] * 65, "0.5", None):
+        assert model.clean_spectrum({"type": "spectrum", "bands": bands}) is None
+
+
 def test_art_message_must_match_its_size():
     rgb = base64.b64encode(bytes(4 * 4 * 3)).decode()
     assert model.clean_art({"type": "art", "id": "abc", "w": 4, "h": 4, "rgb": rgb})
     assert model.clean_art({"type": "art", "id": "abc", "w": 5, "h": 4, "rgb": rgb}) is None
     assert model.clean_art({"type": "art", "id": "../x", "w": 4, "h": 4, "rgb": rgb}) is None
     assert model.clean_art({"type": "art", "id": "a", "w": 4000, "h": 4, "rgb": rgb}) is None
+    wide = base64.b64encode(bytes((model.MAX_ART_SIDE + 1) * 3)).decode()
+    assert model.clean_art({"type": "art", "id": "a", "w": model.MAX_ART_SIDE + 1, "h": 1, "rgb": wide}) is None
 
 
 def test_position_interpolates_only_while_playing():
@@ -68,6 +93,7 @@ def test_position_interpolates_only_while_playing():
     assert model.position_now(paused, now=150.0) == 10_000_000
     fast = player(rate=2.0, position=0)
     assert model.position_now(fast, now=101.0) == 2_000_000
+    assert model.position_now(player(rate=0.0, position=5_000_000), now=101.0) == 5_000_000
     assert model.position_now(player(position=None), now=101.0) is None
 
 
@@ -273,17 +299,14 @@ def png_bytes(size=(50, 30), color=(10, 200, 30), fmt="PNG"):
 
 
 def test_remote_urls_reject_private_and_odd_targets():
-    public = lambda host: True    # noqa: E731
-    private = lambda host: False  # noqa: E731
-    artwork.check_remote_url("https://i.scdn.co/image/abc", public)
-    with pytest.raises(artwork.ArtError):
-        artwork.check_remote_url("http://127.0.0.1:631/", private)
-    with pytest.raises(artwork.ArtError):
-        artwork.check_remote_url("ftp://x/y.png", public)
-    with pytest.raises(artwork.ArtError):
-        artwork.check_remote_url("https://user:pw@host/x.png", public)
-    assert artwork._public_host("localhost") is False
-    assert artwork._public_host("10.1.2.3") is False
+    artwork.check_remote_url("https://i.scdn.co/image/abc")
+    for url in ("ftp://x/y.png", "https://user:pw@host/x.png", "http:///x.png", "http://host:port/x.png",
+                "http://[bad/x.png"):
+        with pytest.raises(artwork.ArtError):
+            artwork.check_remote_url(url)
+    for url in ("http://127.0.0.1:631/", "http://localhost/", "http://10.1.2.3/"):
+        with pytest.raises(artwork.ArtError, match="address not allowed"):
+            artwork.fetch(url)
 
 
 def test_local_and_data_sources(tmp_path):
@@ -329,7 +352,7 @@ def test_loader_reports_failures(tmp_path):
     loader.request(f"file://{good}")
     loader.request(f"file://{tmp_path}/missing.png")
     assert spin_until(lambda: len(results) == 2)
-    by_ok = {bool(image): error for _id, image, error in results}
+    by_ok = {bool(image): error for _url, _id, image, error in results}
     assert by_ok[True] == "" and "cannot read" in by_ok[False]
 
 
@@ -362,7 +385,7 @@ def test_wpctl_and_amixer_parsers():
     assert volume.parse_wpctl("Volume: 1.20 [MUTED]")["muted"] is True
     assert volume.parse_wpctl_description('  * node.description = "Headset"') == "Headset"
     amixer = "  Front Left: Playback 12633 [19%] [off]\n  Front Right: Playback 13106 [20%] [off]"
-    assert volume.parse_amixer(amixer) == {"available": True, "percent": 20, "muted": True}
+    assert volume.parse_amixer(amixer) == {"available": True, "percent": 20, "channels": [19, 20], "muted": True}
     assert volume.parse_pactl_text("Volume: front-left: 42597 /  65% / -11 dB", "Mute: no")["percent"] == 65
     with pytest.raises(ValueError):
         volume.parse_wpctl("nothing")

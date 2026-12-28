@@ -61,7 +61,6 @@ OVERRIDE_KEYS = ("theme", "brightness", "orientation", "std_scheme", "gk_theme_c
                  "android_auto_rotate", "android_keep_screen_on", "android_burn_in")
 # Big Media Player controls a touch panel may send to the media agent (MPRIS).
 MEDIA_ACTIONS = ("play_pause", "next", "previous", "volume_up", "volume_down", "mute")
-PAGES = ("bar", "menu", "themes", "style", "orientation", "test")
 
 # Adwaita (dark) colours, as in the configuration window.
 HEADER = (36, 36, 40, 250)
@@ -91,7 +90,7 @@ def frosted(image):
 
 THEME_LABELS = {"standard": N_("Standard"), "gkrellm": N_("GKrellM"), "planet": N_("Planet"),
                 "old_computer": N_("Old Computer"), "brother_away": N_("Brother Away"), "kojiro": N_("Kojiro"),
-                "big_media_player": N_("Big Media Player")}
+                "big_media_player": N_("Big Media Player"), "segmentcrew": N_("SegmentCrew")}
 ORIENTATIONS = (("horizontal", N_("Horizontal"), "orientation-landscape"),
                 ("vertical", N_("Vertical"), "orientation-portrait-left"),
                 ("horizontal_flipped", N_("Horizontal (upside down)"), "orientation-landscape-inverse"),
@@ -147,6 +146,8 @@ def style_options(theme):
         from .bigmedia import skins
         return "bmp_skin", N_("Skin"), [(skin, skins.SKINS[skin].name) for skin in settings_mod.BMP_SKINS
                                         if skin in skins.SKINS]
+    if theme == "segmentcrew":
+        return "sc_hours", N_("Time format"), [("24", N_("24 hours")), ("12", N_("12 hours (AM/PM)"))]
     if theme == "kojiro":
         from .kojiro import presets
         return "kojiro", N_("Appearance"), [(name, presets.PRESETS[name][0]) for name in presets.PRESETS]
@@ -244,7 +245,11 @@ class Thumbnailer:
             try:
                 key, work = self.jobs.get(timeout=30)
             except queue.Empty:
-                return
+                with self.lock:         # get() queues under it: no job may arrive while leaving
+                    if self.jobs.empty():
+                        self.thread = None
+                        return
+                continue
             try:
                 image = work()
             except Exception:  # noqa: BLE001 - a theme failing in a preview must not matter
@@ -262,16 +267,7 @@ def render_thumbnail(theme_id, settings, size, box_size, prepare=None):
     """``theme_id`` rendered with ``settings`` at ``size``, fitted in ``box_size``.
     ``prepare(theme)`` may set the theme up first (e.g. start a Brother Away story)."""
     from . import themes
-    from .runtime import RenderContext
-    ctx = RenderContext(preview=True)
-    theme = themes.create(theme_id, ctx)
-    try:
-        if prepare is not None:
-            prepare(theme)
-        image = themes.render_for_panel(theme, size[0], size[1], dict(settings, theme=theme_id), ctx)
-    finally:
-        theme.close()
-    image = image.convert("RGB")
+    image = themes.still(theme_id, size, settings, prepare).convert("RGB")
     image.thumbnail(box_size, Image.Resampling.LANCZOS)
     return image
 

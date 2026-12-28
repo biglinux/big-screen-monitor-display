@@ -17,6 +17,7 @@
 # /usr/lib/big-screen-monitor-display/install-manifest so that
 # uninstall-system.sh removes exactly those files.
 set -euo pipefail
+umask 022           # root may have a stricter one; everybody reads these files
 
 PKGNAME="big-screen-monitor-display"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,12 +28,12 @@ PRINT_DEPS=0
 FORCE=0
 OS_RELEASE="${BSM_OS_RELEASE:-/etc/os-release}"
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --destdir) DESTDIR="${2:?--destdir needs a directory}"; shift ;;
-        --destdir=*) DESTDIR="${1#*=}" ;;
+        --destdir=*) DESTDIR="${1#*=}"; : "${DESTDIR:?--destdir needs a directory}" ;;
         --skip-deps) SKIP_DEPS=1 ;;
         --print-deps) PRINT_DEPS=1 ;;
         --force) FORCE=1 ;;
@@ -65,7 +66,12 @@ detect_family() {
     echo unknown
 }
 
-python_suffix() { python3 -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")' 2>/dev/null || echo 3; }
+python_suffix() { python3 -I -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")' 2>/dev/null || echo 3; }
+
+# The plugin Qt draws SVG icons with: a package of its own since Qt 6.8, part of the library before.
+debian_svg_plugins() {
+    if apt-cache show qt6-svg-plugins >/dev/null 2>&1; then echo qt6-svg-plugins; else echo libqt6svg6; fi
+}
 
 # Essential packages (service + configuration window + tray apps).
 deps_for() {
@@ -74,7 +80,7 @@ deps_for() {
         arch)
             echo python python-pillow python-numpy python-psutil python-pyusb libusb python-pyserial pciutils \
                  librsvg fontconfig polkit python-gobject python-cairo glib2 gtk4 libadwaita hicolor-icon-theme \
-                 gettext python-pyqt6 openssl ;;
+                 gettext python-pyqt6 qt6-svg openssl libx11 libxext pango ;;
         suse)
             py="python$(python_suffix)"
             echo python3 "$py-Pillow" "$py-numpy" "$py-psutil" "$py-pyusb" "$py-pyserial" "$py-gobject" \
@@ -83,7 +89,7 @@ deps_for() {
         debian)
             echo python3 python3-pil python3-numpy python3-psutil python3-usb python3-serial python3-gi \
                  python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libusb-1.0-0 pciutils librsvg2-bin fontconfig \
-                 polkitd pkexec gettext hicolor-icon-theme python3-pyqt6 openssl ;;
+                 polkitd pkexec gettext hicolor-icon-theme python3-pyqt6 "$(debian_svg_plugins)" openssl ;;
         fedora)
             echo python3 python3-pillow python3-numpy python3-psutil python3-pyusb python3-pyserial \
                  python3-gobject python3-cairo gtk4 libadwaita libusb1 pciutils librsvg2-tools fontconfig polkit \
@@ -104,13 +110,18 @@ optional_for() {
 check_python_version() {
     # The program needs Python 3.10+; openSUSE Leap 15 (and systems based on it)
     # ship 3.6 as python3, whose python36-* packages would not do.
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null ||
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null ||
         die "python3 is $(python3 -V 2>&1 | cut -d' ' -f2); Python 3.10 or newer is needed (on openSUSE Leap use Tumbleweed or Slowroll)."
 }
 
 install_deps() {
     local family="$1" packages
     check_python_version
+    # update refreshes the package lists only (no upgrade); a fresh system has none.
+    # A source that cannot be read (a live system's cdrom://) must not stop the install.
+    if [ "$family" = debian ]; then
+        apt-get update || warn "apt-get update reported errors; installing with the lists available"
+    fi
     read -r -a packages <<< "$(deps_for "$family")"
     say "Installing dependencies for ${family} ($(os_field PRETTY_NAME)): ${packages[*]}"
     case "$family" in
@@ -118,10 +129,7 @@ install_deps() {
         arch) pacman -S --needed --noconfirm "${packages[@]}" ||
                   die "pacman could not install the packages; update the system (pacman -Syu) and run again." ;;
         suse) zypper --non-interactive install --no-recommends "${packages[@]}" ;;
-        # update refreshes the package lists only (no upgrade); a fresh system has none.
-        # A source that cannot be read (a live system's cdrom://) must not stop the install.
-        debian) apt-get update || warn "apt-get update reported errors; installing with the lists available"
-                apt-get install -y --no-install-recommends "${packages[@]}" ;;
+        debian) apt-get install -y --no-install-recommends "${packages[@]}" ;;
         fedora) dnf install -y "${packages[@]}" ;;
         *) die "Unknown distribution: install the dependencies listed in README.md and use --skip-deps." ;;
     esac
@@ -132,7 +140,7 @@ check_python() {
     # Debian ship it apart from polkit).
     command -v pkexec >/dev/null 2>&1 || die "pkexec is missing: settings could not be saved (install pkexec/polkit)"
     say "Checking the Python modules"
-    python3 - <<'EOF' || die "a required Python module is missing (see above)"
+    python3 -I - <<'EOF' || die "a required Python module is missing (see above)"
 import importlib, sys
 missing = []
 for module in ("PIL", "numpy", "psutil", "usb", "serial", "gi"):
@@ -144,6 +152,10 @@ try:
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
+    from gi.repository import Adw
+    if (Adw.MAJOR_VERSION, Adw.MINOR_VERSION) < (1, 6):
+        print(f"   note: libadwaita {Adw.MAJOR_VERSION}.{Adw.MINOR_VERSION} found and the settings window needs 1.6:"
+              " the service and the tray apps work, the window does not open", file=sys.stderr)
 except (ImportError, ValueError) as error:
     missing.append(f"GTK 4 / libadwaita ({error})")
 if missing:
@@ -192,6 +204,13 @@ backup_settings() {
         -name "${settings##*/}.pre-install-*" -printf '%T@ %p\n' | sort -rn | tail -n +4 | cut -d' ' -f2-)
 }
 
+keep_behavior() {
+    # Same step as pre_upgrade of the package: the screen rest starts on only in a new installation.
+    if [ ! -e "/etc/${PKGNAME}/settings.json" ] && [ ! -e "/usr/share/${PKGNAME}/bsmd/rest.py" ]; then
+        echo '{"changes": {}}' | "/usr/lib/${PKGNAME}/bsm-helper" apply-settings >/dev/null 2>&1 || true
+    fi
+}
+
 remove_legacy() {
     # Files of the first version of the tray apps (pull request #11 installer).
     local file
@@ -215,6 +234,16 @@ remove_legacy() {
         file="${ROOT}/usr/share/icons/hicolor/scalable/apps/${old%%:*}.svg"
         if [ -f "$file" ] && cmp -s "$file" "$new"; then rm -f "$file"; fi
     done
+}
+
+remove_stale() {
+    # What the installed version had and this one no longer ships.
+    [ -f "${ROOT}/${MANIFEST_REL}" ] || return 0
+    local file
+    while IFS= read -r file; do
+        case "$file" in /usr/*) rm -f "${ROOT}${file}" ;; esac
+    done < <(LC_ALL=C comm -23 <(LC_ALL=C sort -u "${ROOT}/${MANIFEST_REL}") \
+                               <(LC_ALL=C sort -u "${ROOT}/${MANIFEST_REL}.new"))
 }
 
 install_files() {
@@ -248,11 +277,24 @@ install_files() {
                 rm -f "${ROOT}/${rel}"; warn "skipped invalid catalog ${lang}.po"; fi
         done
     else
-        warn "msgfmt not found: the interface stays in English (install gettext)"
+        # The catalogs of the previous install stay, and stay in the list.
+        if [ -f "${ROOT}/${MANIFEST_REL}" ]; then
+            while IFS= read -r file; do
+                case "$file" in
+                    /usr/share/locale/*/LC_MESSAGES/"${PKGNAME}.mo") INSTALLED+=("$file") ;;
+                esac
+            done < "${ROOT}/${MANIFEST_REL}"
+        fi
+        warn "msgfmt not found: translations were not updated (install gettext)"
     fi
     find "${ROOT}/usr/share/${PKGNAME}" -name __pycache__ -type d -prune -exec rm -rf {} +
+    # Nobody can write bytecode under /usr: without it every start compiles all modules again.
+    python3 -I -m compileall -q --invalidation-mode unchecked-hash -s "$ROOT" -p / \
+        "${ROOT}/usr/share/${PKGNAME}" || warn "could not compile the Python modules: programs start slower"
     install -d "${ROOT}/usr/lib/${PKGNAME}"
-    printf '%s\n' "${INSTALLED[@]}" "/${MANIFEST_REL}" | sort -u > "${ROOT}/${MANIFEST_REL}"
+    printf '%s\n' "${INSTALLED[@]}" "/${MANIFEST_REL}" | sort -u > "${ROOT}/${MANIFEST_REL}.new"
+    remove_stale
+    mv -f "${ROOT}/${MANIFEST_REL}.new" "${ROOT}/${MANIFEST_REL}"
     say "Installed $(wc -l < "${ROOT}/${MANIFEST_REL}") files (list: /${MANIFEST_REL})"
 }
 
@@ -261,9 +303,14 @@ refresh_system() {
     # Same steps as the package scriptlet (pkgbuild/pkgbuild.install).
     systemd-sysusers "${PKGNAME}.conf" 2>/dev/null || true
     udevadm control --reload-rules 2>/dev/null || true
-    local vendor
+    local vendor device
     for vendor in 1908 1cbe 1a86 454d 3633 0483; do
         udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor="${vendor}" 2>/dev/null || true
+    done
+    # These vendors also make mice, keyboards and phones: the panels alone.
+    for device in 045e:00ce 0525:a4a7 18d1:2d00 18d1:2d01; do
+        udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor="${device%:*}" \
+            --attr-match=idProduct="${device#*:}" 2>/dev/null || true
     done
     udevadm trigger --action=add --subsystem-match=tty 2>/dev/null || true
     udevadm trigger --action=change --subsystem-match=hidraw 2>/dev/null || true
@@ -305,6 +352,7 @@ if [ -e "${ROOT}/${MANIFEST_REL}" ] || [ -d "${ROOT}/usr/share/${PKGNAME}" ]; th
 
 [ "$SKIP_DEPS" = 1 ] || install_deps "$FAMILY"
 [ -n "$DESTDIR" ] || check_python
+if [ "$UPGRADE" = 1 ] && [ -z "$DESTDIR" ]; then keep_behavior; fi
 backup_settings
 remove_legacy
 install_files

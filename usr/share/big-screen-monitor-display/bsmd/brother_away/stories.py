@@ -6,6 +6,7 @@ blocks restore the world when a story is interrupted.
 """
 
 from . import world as W
+from .character import LYING_HEAD
 from .narrative import (EVENT, PREPARATION, REACTION, RESOLUTION, Call, Do, Emote, Phase, Say, Story,
                         Until, Wait, Walk)
 
@@ -34,13 +35,13 @@ def _float(e, text, x, y, seconds=1.5, color=(255, 255, 255)):
 
 def _head_x(e):
     hero = e.hero
-    return hero.x - 14 * hero.facing if hero.pose.get("lying") else hero.x
+    return hero.x - LYING_HEAD * hero.facing if hero.pose.get("lying") else hero.x
 
 
 def _spot_under_crown(e):
     """Hero x so that, lying with facing -1, his head is under the crown."""
     top_x, _top_y, _h, _lean = e.world.palm_crown()
-    return top_x - 14
+    return top_x - LYING_HEAD
 
 
 # ------------------------------------------------------------ 5 main stories
@@ -53,10 +54,10 @@ def coconut_tree(e):
         yield Walk(_spot_under_crown(e))
         hero.facing = -1
         yield Do("sleep", 4.0)
-        _float(e, "z", hero.x + 16, hero.y - 12, 1.2)
+        _float(e, "z", _head_x(e) + 2, hero.y - 14, 1.2)
         yield Phase(EVENT)
         top_x, top_y, _h, _l = world.palm_crown()
-        first = W.FallingCoconut(top_x - 7, top_y + 3, lay.ground + 1)
+        first = W.FallingCoconut(top_x - 17, top_y + 3, lay.ground + 1)
         world.actors.append(first)
         world.coconuts = max(0, world.coconuts - 1)
         yield Until(lambda: first.landed, 4)
@@ -341,7 +342,7 @@ def ship_asleep(e):
         vessel = W.Ship(-14, lay.horizon + 2, 6.0)
         world.actors.append(vessel)
         while not vessel.done:
-            _float(e, "z", hero.x + 16, hero.y - 12, 1.0)
+            _float(e, "z", _head_x(e) + 2, hero.y - 14, 1.0)
             yield Do("sleep", 1.6)
         yield Phase(REACTION)
         yield Do("wake_scared", 0.6)
@@ -468,7 +469,7 @@ def nap(e):
     yield Walk(_spot_under_crown(e))
     e.hero.facing = -1
     for _ in range(e.rng.randint(4, 8)):
-        _float(e, "z", e.hero.x + 16, e.hero.y - 12, 1.2)
+        _float(e, "z", _head_x(e) + 2, e.hero.y - 14, 1.2)
         yield Do("sleep", 2.5)
     yield Do("get_up", 0.8)
 

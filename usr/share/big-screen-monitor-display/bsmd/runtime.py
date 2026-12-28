@@ -17,22 +17,23 @@ restarts the process (WatchdogSec=).
 
 import collections
 import copy
-import json
 import logging
 import os
 import queue
+import select
 import signal
 import threading
 import time
+import weakref
 from datetime import datetime
 
 from PIL import Image, ImageDraw
 
-from . import __version__, frames, health, i18n, patterns, settings as settings_mod, telemetry, themes, touch
+from . import __version__, frames, health, i18n, patterns, rest, settings as settings_mod, telemetry, themes, touch
 from .displays import discovery, registry
 from .displays.ax206 import AX206
 from .displays.base import DISCONNECTED as GONE, EXTERNAL_KINDS, FATAL_KINDS, IO, NEEDS_REPLUG, NOT_FOUND, PROTOCOL, \
-    TELEMETRY, TIMEOUT, DisplayError, Transfer
+    TELEMETRY, TIMEOUT, DisplayError, Transfer, backlight_step, dims_backlight
 from .health import (DEGRADED, DISCONNECTED, FAILED, HEALTHY, RECOVERING, RETRYING, STARTING,
                      STOPPED)
 from .settings import atomic_write_json
@@ -254,6 +255,8 @@ class DisplaySession:
         self.commands = queue.Queue()
         self.stop_event = threading.Event()
         self.wake_render = threading.Event()
+        self.rest = rest.Rest(clock, on_return=self._rest_ended)
+        self._backlight = None         # step the hardware has now; None: send it again
         self.backoff = copy.deepcopy(runtime.backoff)
         self.backoff.reset()
         self._connect_log = {"kind": None, "at": 0.0, "suppressed": 0}
@@ -263,6 +266,8 @@ class DisplaySession:
         self.failed_attempts = 0
         self.attention = None          # "replug": only unplugging the display brings it back
         self.recoveries = 0
+        self.forget_picture = False    # the next driver sends the picture again
+        self.picture_waits = False     # the link works, its picture failed and is tried later
         self.recovery_started = None
         self.next_attempt = 0.0
         self.last_io = clock()
@@ -296,6 +301,55 @@ class DisplaySession:
         settings = self.base_settings()
         return self.touch.apply(settings) if self.touch is not None else settings
 
+    # ------------------------------------------------------------ screen rest
+    def settle_rest(self, settings):
+        """Follow the use of the computer and of this display; True while it rests."""
+        if not self._can_rest():
+            return False
+        runtime = self.runtime
+        busy = self.pattern is not None or (self.touch is not None and self.touch.page is not None)
+        return self.rest.step(settings, runtime.idle_since(), settings["rest_keep_playing"] and runtime.playing(), busy)
+
+    def _can_rest(self):
+        """A device with neither a picture nor a backlight (numeric coolers) keeps its values."""
+        driver = self.driver
+        return driver is not None and (dims_backlight(driver) or not self._is_telemetry())
+
+    def _rest_ended(self):
+        """Nothing drawn for the rest may reach the display any more."""
+        self.mailbox.clear()
+        self.mailbox.call()
+        self.wake_render.set()
+
+    def _shade(self, settings):
+        """Share of its light the picture keeps on a display whose backlight has no levels."""
+        driver, base = self.driver, settings["brightness"]
+        if driver is None or dims_backlight(driver) or not base:
+            return 1.0
+        return self.rest.level(settings) / base
+
+    def _level(self, driver, settings):
+        """Percent to ask ``driver`` for: the rest dims only a backlight that has levels."""
+        return self.rest.level(settings) if dims_backlight(driver) else settings["brightness"]
+
+    def _settle_backlight(self):
+        """Give the hardware the level of this moment, unless it has it already."""
+        driver = self.driver
+        level = self._level(driver, self.settings())
+        step = backlight_step(driver, level)
+        if step != self._backlight:
+            self._backlight = step
+            self._io("brightness", lambda: driver.set_brightness(level))
+
+    def _rest_status(self, settings):
+        driver = self.driver
+        if driver is None:
+            return None
+        level = self.rest.level(settings)
+        return {"phase": self.rest.phase(settings), "trial": self.rest.trial, "brightness": level,
+                "dimming": "backlight" if dims_backlight(driver) else None if self._is_telemetry() else "picture",
+                "clock": not self._is_telemetry(), "last_return_ms": self.rest.last_return_ms}
+
     # ------------------------------------------------------------ touch
     def _setup_touch(self, driver):
         """Route the panel's own touches to the on-panel interface (never to the desktop)."""
@@ -309,6 +363,8 @@ class DisplaySession:
     def _on_touch(self, event):
         ui, driver = self.touch, self.driver
         if ui is None or driver is None or not self.settings().get("touch_enabled", True):
+            return
+        if self.rest.finger(event.kind == touch.DOWN, event.kind == touch.UP):
             return
         x, y = touch.native_to_render(event.x, event.y, driver.native_size, self._orientation(self.settings()))
         self.stats["touch_events"] = self.stats.get("touch_events", 0) + 1
@@ -324,6 +380,7 @@ class DisplaySession:
     def _on_device_command(self, name, body):
         """A command from the app's own menu (the driver checked it is on its list)."""
         ui = self.touch
+        self.rest.touch()
         if name == "set":
             key, value = body.get("key"), body.get("value")
             if ui is None or key not in self.DEVICE_SETTABLE or not ui.overrides.valid(key, value):
@@ -366,7 +423,8 @@ class DisplaySession:
     def _render_size(self, settings):
         if not self.device_info:
             return None
-        native = self.driver.native_size if self.driver else (self.device_info.width, self.device_info.height)
+        driver = self.driver            # the transport thread may close it meanwhile
+        native = driver.native_size if driver else (self.device_info.width, self.device_info.height)
         return frames.render_size(native, self._orientation(settings))
 
     def _model_name(self):
@@ -385,7 +443,7 @@ class DisplaySession:
             self.request("brightness", new["brightness"])
         if any(new.get(key) != old.get(key) for key in ("profile", "model", "rev_c_size", "dc_rotation",
                                                         "dc_lead_zeros")):
-            self.request("reconnect", "display model changed")
+            self.request("recover", "display model changed")
         if new.get("led_color") != old.get("led_color"):
             self.request("leds", new.get("led_color"))
         if new.get("orientation") != old.get("orientation"):
@@ -413,6 +471,9 @@ class DisplaySession:
     def dead_threads(self):
         return [t.name for t in self._threads if not t.is_alive()]
 
+    def ended(self):
+        return len(self.dead_threads()) == len(self._threads)
+
     def _guarded(self, name, target):
         def runner():
             try:
@@ -429,12 +490,15 @@ class DisplaySession:
     def stalled_reasons(self):
         runtime = self.runtime
         reasons = []
+        dead = self.dead_threads()
+        stopping = self.stop_event.is_set()
         for name, beat in self.hb.items():
+            if stopping and f"{name}:{self.id}" in dead:
+                continue                    # it ended, as asked
             reason = beat.stalled(runtime.PROGRESS_TIMEOUT[name], runtime.OP_TIMEOUT[name])
             if reason:
                 reasons.append(f"[{self.id}] {reason}")
-        dead = self.dead_threads()
-        if dead and not self.stop_event.is_set():
+        if dead and not stopping:
             reasons.append(f"threads not running: {', '.join(dead)}")
         return reasons
 
@@ -455,9 +519,10 @@ class DisplaySession:
 
     def _content_fps(self):
         """Highest rate at which the panel content can change."""
-        if self._is_telemetry():
+        driver = self.driver            # the transport thread may close it meanwhile
+        if driver is not None and getattr(driver.capabilities, "output", "raster") == TELEMETRY:
             try:
-                return 1.0 / max(self.driver.min_interval, float(self.settings().get("dc_interval", "1")))
+                return 1.0 / max(driver.min_interval, float(self.settings().get("dc_interval", "1")))
             except (TypeError, ValueError):
                 return 1.0
         theme = self.theme
@@ -495,6 +560,11 @@ class DisplaySession:
             beat.progress()
             self.stop_event.wait(0.2)
             return
+        if self.settle_rest(settings):
+            # Another picture would have to be flashed, with the panel dark meanwhile: only the
+            # backlight rests.
+            settings = dict(settings, brightness=self.rest.level(settings))
+        generation = self.mailbox.generation
         beat.begin("metrics")
         try:
             if own is not None:
@@ -518,7 +588,7 @@ class DisplaySession:
                                      temp_source=stats.get("cpu_temp_source"),
                                      power_source=stats.get("cpu_power_source"),
                                      power_status=stats.get("cpu_power_status"))
-        self.mailbox.put(frame)
+        self.mailbox.put(frame, generation)
         self.mailbox.wait_consumed(timeout=2.0)
         try:
             if own is not None:
@@ -527,19 +597,32 @@ class DisplaySession:
                 interval = max(driver.min_interval, float(settings.get("dc_interval", "1")))
         except (TypeError, ValueError):
             interval = 1.0
-        self.wake_render.wait(interval)
+        self.wake_render.wait(self._until_rest(interval, settings))
         self.wake_render.clear()
+
+    def _until_rest(self, interval, settings):
+        """``interval``, or less when the rest has something to do before."""
+        moment = self.rest.wait(settings, self.runtime.idle_since()) if self._can_rest() else None
+        return interval if moment is None else min(interval, moment)
+
+    def _show(self, theme):
+        """``theme`` is the one on the display: what it needs is sampled, and nothing else."""
+        if self.theme is not theme:
+            self.theme = theme
+            self.runtime.wake_collector_needs()
 
     def _render_loop(self):
         beat = self.hb["render"]
-        theme = None
+        theme = None                  # the chosen one: it waits, as it is, while the display rests
         theme_key = None
+        clock_theme = None            # shown in its place meanwhile
         while not self.stop_event.is_set():
             settings = self.settings()
             if self._is_telemetry():
-                if theme:
-                    theme.close()
-                    theme, theme_key, self.theme = None, None, None
+                for old in (theme, clock_theme):
+                    if old:
+                        old.close()
+                theme = theme_key = clock_theme = self.theme = None
                 self._telemetry_step(settings, beat)
                 continue
             size = self._render_size(settings) if self.driver else None
@@ -548,6 +631,8 @@ class DisplaySession:
                 self.wake_render.wait(0.5)
                 self.wake_render.clear()
                 continue
+            resting = self.settle_rest(settings)
+            generation = self.mailbox.generation
             if self.pattern is not None:
                 image = self._render_pattern(size)
                 if image is not None:
@@ -563,17 +648,28 @@ class DisplaySession:
                     theme.close()
                 theme = themes.create(settings.get("theme"), self.ctx)
                 theme_key = key
-                self.theme = theme
                 self._theme_failures = 0
-                self.runtime.wake_collector_needs()
+            if resting and theme.info.id != rest.THEME:
+                clock_theme = clock_theme or themes.create(rest.THEME, self.ctx)
+            elif clock_theme:
+                clock_theme.close()
+                clock_theme = None
+            shown = clock_theme or theme
+            self._show(shown)
             self.ctx.target_fps = self._target_fps(settings)
             self.ctx.on_battery = bool(telemetry.SYSTEM_STATS.get("on_battery"))
             started = self.clock()
             beat.begin("render")
             try:
-                image = themes.render_for_panel(theme, size[0], size[1], settings, self.ctx)
+                image = themes.render_for_panel(shown, size[0], size[1], settings, self.ctx)
             except Exception as error:  # noqa: BLE001 - a theme bug must not stop the panel
                 beat.end(False, repr(error))
+                if shown is clock_theme:
+                    log.exception("[%s] the screen rest failed", self.id)
+                    self.record("rest_error", health.SEVERITY_ERROR, f"screen rest: {error!r}",
+                                action="the theme returns")
+                    self.rest.failed()
+                    continue
                 self._theme_failures += 1
                 log.exception("[%s] theme %s failed", self.id, theme.info.id)
                 if self._theme_failures in (1, 3):
@@ -582,16 +678,21 @@ class DisplaySession:
                 if self._theme_failures >= 3 and theme.info.id != themes.FALLBACK:
                     theme.close()
                     theme = themes.create(themes.FALLBACK, self.ctx)
-                    self.theme = theme
+                    self._show(theme)
                     self.record("theme_fallback", health.SEVERITY_WARNING,
                                 f"switched to '{themes.FALLBACK}' after repeated failures")
                 self.stop_event.wait(1.0)
                 continue
             beat.end(True)
+            self._theme_failures = 0
             if self.touch is not None:
                 image = self.touch.decorate(image, settings)
-            self.mailbox.put(image)
-            interval = theme.frame_interval(settings, self.ctx)
+            shade = self._shade(settings)
+            if shade < 1.0:
+                image = image.convert("RGB").point([int(value * shade) for value in range(256)] * 3)
+            if not self.mailbox.put(image, generation):
+                continue                # the rest ended while its clock was being drawn
+            interval = self._until_rest(shown.frame_interval(settings, self.ctx), settings)
             if self.touch is not None and self.touch.active():
                 interval = min(interval, touch.ACTIVE_INTERVAL)
             deadline = started + interval
@@ -601,8 +702,9 @@ class DisplaySession:
             if remaining > 0:
                 self.wake_render.wait(remaining)
             self.wake_render.clear()
-        if theme:
-            theme.close()
+        for old in (theme, clock_theme):
+            if old:
+                old.close()
 
     # ------------------------------------------------------------ transport
     def _transport_loop(self):
@@ -612,7 +714,10 @@ class DisplaySession:
             if self.driver is None:
                 self._connect_step()
                 continue
-            frame = self.mailbox.take(timeout=0.5)
+            self._settle_backlight()
+            if self.driver is None:
+                continue
+            frame = self.mailbox.take(timeout=self._until_rest(0.5, self.settings()) if self.rest.active else 0.5)
             now = self.clock()
             if frame is None:
                 if now - self.last_io > self.runtime.IDLE_PROBE_AFTER:
@@ -624,6 +729,7 @@ class DisplaySession:
                 # Telemetry frame (DeepCool): sent as it is, no image conversion.
                 if self._is_telemetry():
                     self._io("present", lambda f=frame: self.driver.present(f))
+                    self._presented()
                 continue
             if self._is_telemetry():
                 continue                    # an image left over from before a profile change
@@ -633,9 +739,16 @@ class DisplaySession:
             if self.driver.capabilities.sensors and now - self.last_sensors > 5.0:
                 self.last_sensors = now
                 self._read_sensors()
+                if self.driver is None:
+                    continue                # the read failed and recovery closed it
             image = frames.to_native(frame, self.driver.native_size, self._orientation(self.settings()))
             self._io("present", lambda: self.driver.present(image))  # noqa: B023 - _io calls it at once
+            self._presented()
         self._close_display()
+
+    def _presented(self):
+        if self.driver is not None and self.mailbox.taken == self.mailbox.generation:
+            self.rest.delivered()
 
     def _read_sensors(self):
         values = self._io("sensors", self.driver.read_sensors)
@@ -649,6 +762,8 @@ class DisplaySession:
                 command, *args = self.commands.get_nowait()
             except queue.Empty:
                 return
+            if command in ("pattern", "calibrate", "touch_test"):
+                self.rest.touch()
             if command == "pattern" and self._is_telemetry():
                 continue                  # numeric coolers cannot show test images
             if command == "pattern":
@@ -660,10 +775,19 @@ class DisplaySession:
                 if self.pattern is not None:
                     self.pattern = (self.pattern[0], 0.0)
                 self.wake_render.set()
+            elif command in ("reconnect", "recover"):
+                self.record("recovery_requested", health.SEVERITY_INFO, args[0], model=self._model_name())
+                self.forget_picture = self.forget_picture or command == "reconnect"
+                self._begin_recovery(args[0])
             elif self.driver is None:
                 continue
             elif command == "brightness":
-                self._io("brightness", lambda value=args[0]: self.driver.set_brightness(value))
+                self._backlight = None    # sent before the next frame
+            elif command == "rest_test" and self._can_rest():
+                self.rest.start_trial()
+                self.wake_render.set()
+            elif command == "rest_test_stop" and self.rest.trial:
+                self.rest.touch()
             elif command == "leds":
                 self._apply_leds(args[0])
             elif command == "invalidate":
@@ -682,9 +806,6 @@ class DisplaySession:
                 # The device closes its client and returns to its own menu (USB back to storage).
                 self.record("client_quit", health.SEVERITY_INFO, "client closed on the device by request")
                 self._io("quit_client", self.driver.quit_client)
-            elif command in ("reconnect", "recover"):
-                self.record("recovery_requested", health.SEVERITY_INFO, args[0], model=self._model_name())
-                self._begin_recovery(args[0])
 
     def _apply_leds(self, color):
         if self.driver is not None and self.driver.capabilities.leds and hasattr(self.driver, "set_leds"):
@@ -706,11 +827,24 @@ class DisplaySession:
             return None
         beat.end(True)
         self.last_io = self.clock()
-        if self.link.state == DEGRADED:
-            self.link.to(HEALTHY, f"{op} succeeded")
+        if self.link.state in (HEALTHY, DEGRADED):
+            self._link_works(f"{op} succeeded")
         if isinstance(result, Transfer):
             self._account(result)
         return result
+
+    def _upload_retry(self):
+        """Seconds until the driver sends again a picture that failed, None when none waits."""
+        driver = self.driver            # the transport thread may close it meanwhile
+        return driver.retry_in() if hasattr(driver, "retry_in") else None
+
+    def _link_works(self, reason):
+        """The link is healthy, unless the display still waits for its picture."""
+        waits = self._upload_retry() is not None
+        self.link.to(DEGRADED if waits else HEALTHY, "the picture waits for its next upload" if waits else reason)
+        if self.picture_waits and not waits:
+            self.record("recovered", health.SEVERITY_INFO, "the picture was sent", model=self._model_name())
+        self.picture_waits = waits
 
     def _account(self, transfer):
         if not transfer.bytes:
@@ -731,6 +865,8 @@ class DisplaySession:
 
     def _handle_error(self, error, op):
         beat = self.hb["transport"]
+        if op == "brightness":
+            self._backlight = None
         severity = health.SEVERITY_ERROR if error.kind in FATAL_KINDS else health.SEVERITY_WARNING
         self.record(f"transport_{error.kind}", severity, str(error), operation=op, model=self._model_name(),
                     attempts=beat.consecutive_errors, duration_ms=round(beat.last_duration * 1000, 1))
@@ -745,12 +881,15 @@ class DisplaySession:
     def _close_display(self):
         driver, self.driver = self.driver, None
         if driver is not None:
-            if self.stop_event.is_set() and self.link.state in (HEALTHY, DEGRADED) and \
-                    getattr(driver.capabilities, "output", "raster") != TELEMETRY:
+            if self.stop_event.is_set() and self.link.state in (HEALTHY, DEGRADED):
+                settings = self.settings()
                 try:
-                    orientation = self._orientation(self.settings())
-                    driver.present(frames.to_native(stopped_frame(*frames.render_size(
-                        driver.native_size, orientation)), driver.native_size, orientation))
+                    if self.rest.active:
+                        driver.set_brightness(settings["brightness"])
+                    if getattr(driver.capabilities, "output", "raster") != TELEMETRY:
+                        orientation = self._orientation(settings)
+                        driver.present(frames.to_native(stopped_frame(*frames.render_size(
+                            driver.native_size, orientation)), driver.native_size, orientation))
                 except Exception:  # noqa: BLE001 - best effort on shutdown
                     pass
             driver.close()
@@ -804,10 +943,14 @@ class DisplaySession:
         beat.begin("open")
         try:
             driver = self.source.create(settings)
+            if self.forget_picture and hasattr(driver, "forget_picture"):
+                driver.forget_picture()
+            self.forget_picture = False
             if hasattr(driver, "on_progress"):
                 driver.on_progress = self._driver_progress
             info = driver.open()
-            driver.set_brightness(settings.get("brightness", 70))
+            level = self._level(driver, settings)
+            driver.set_brightness(level)
             driver.invalidate()
         except DisplayError as error:
             beat.end(False, str(error))
@@ -824,6 +967,7 @@ class DisplaySession:
             return
         beat.end(True)
         first = self.device_info is None
+        self._backlight = backlight_step(driver, level)
         self.driver = driver
         self.device_info = info
         self.ctx.shape = getattr(driver.capabilities, "shape", "rect")
@@ -835,10 +979,13 @@ class DisplaySession:
         self.last_io = self.last_full = self.clock()
         took = None if self.recovery_started is None else round(self.clock() - self.recovery_started, 2)
         self.link.to(HEALTHY, "display ready")
+        self.picture_waits = False
+        self._link_works("display ready")
         if not first or self.recovery_started is not None:
             self.recoveries += 1
-            self.record("recovered", health.SEVERITY_INFO, "display communication restored",
-                        model=info.model, attempts=self.failed_attempts + 1, recovery_s=took)
+            if not self.picture_waits:
+                self.record("recovered", health.SEVERITY_INFO, "display communication restored",
+                            model=info.model, attempts=self.failed_attempts + 1, recovery_s=took)
         else:
             log.info("[%s] display ready: %s %dx%d at %s", self.id, info.model, info.width, info.height,
                      info.location)
@@ -910,7 +1057,7 @@ class DisplaySession:
 
     def _record_connect_failure(self, error):
         """One incident per kind of open failure, then a summary every CONNECT_LOG_EVERY
-        seconds while the same failure repeats (it used to log every attempt)."""
+        seconds while the same failure repeats."""
         kind, now, state = f"connect_{error.kind}", self.clock(), self._connect_log
         if kind == state["kind"] and now - state["at"] < self.runtime.CONNECT_LOG_EVERY:
             state["suppressed"] += 1
@@ -1022,8 +1169,10 @@ class DisplaySession:
             "recoveries": self.recoveries,
             "failed_attempts": self.failed_attempts,
             "attention": self.attention,
+            "upload_retry_s": self._upload_retry(),
             "sensors": dict(self.sensors),
             "pattern": self.pattern[0] if self.pattern else None,
+            "rest": self._rest_status(settings),
             "touch": None if self.touch is None else {"events": self.touch.events, "page": self.touch.page,
                                                       "overrides": sorted(self.touch.overrides.values)},
             "metrics": self.last_metrics,
@@ -1065,7 +1214,8 @@ class Runtime:
     FULL_REFRESH_EVERY = 300.0     # heal panel-side corruption the diff cannot see
     IDLE_PROBE_AFTER = 15.0        # liveness check when a static theme sends nothing
     ABSENT_POLL = 2.0
-    DISCOVERY_EVERY = 2.0          # sysfs scan for hot-plugged panels
+    DISCOVERY_EVERY = 2.0          # sysfs scan for hot-plugged panels, where udev does not announce them
+    DISCOVERY_FALLBACK = 10.0      # and where it does
     SESSION_LINGER = 45.0          # forget a session whose device has been gone this long
     MAX_FAILED_ATTEMPTS = 8
     CONNECT_LOG_EVERY = 600.0      # the same open failure again: one summary per 10 min
@@ -1101,8 +1251,11 @@ class Runtime:
         self.backoff = health.Backoff(base=1.0, cap=30.0)
         self.collector = telemetry.Collector(self.hb["telemetry"])
         self.sessions = {}              # display id -> DisplaySession (insertion order = primary first)
+        self._leaving = []              # removed sessions whose threads still run
+        self.usb_devices = []           # latest scan, shared with the Android accessory watcher
         self.candidates = {}            # display id -> discovery.Candidate (latest scan)
         self.pending = []               # candidates that need a manual family choice
+        self.disabled = []              # candidates switched off in the settings
         self.last_seen = {}
         self.exit_code = 0
         self.stalled_since = None
@@ -1111,7 +1264,7 @@ class Runtime:
         self._last_status_text = None
         self._proc = None
         self._removed_recoveries = 0
-        self.media_hub = None          # started when a display uses the Big Media Player theme
+        self.media_hub = None          # started when a display shows the media or may rest
         self._media_lock = threading.Lock()   # sessions ask from their own threads: start it once
         # Android phones and tablets (bsmd/displays/android). The hub listens on the
         # network only when "android_network" is on; tests pass their own hub.
@@ -1121,7 +1274,11 @@ class Runtime:
         elif android is not None and android.on_link is None:
             android.on_link = self._android_link_ready
         self.android = android
-        self._android_wake = threading.Event()
+        # Writing to an eventfd takes no lock, so a signal handler may do it.
+        self._wake_fd = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+        weakref.finalize(self, os.close, self._wake_fd)
+        self._signals = collections.deque()
+        self._udev = None               # socket of udev's announcements, once running
 
     # ------------------------------------------------------------ compatibility
     @property
@@ -1215,25 +1372,41 @@ class Runtime:
 
     def _start_media_hub(self):
         with self._media_lock:
-            if self.media_hub is None:        # another thread may have started it meanwhile
+            # Another thread may have started it meanwhile, or the shutdown begun.
+            if self.media_hub is None and not self.stop_event.is_set():
                 self._start_media_hub_locked()
 
     def _start_media_hub_locked(self):
         from .media.hub import MediaHub
         from .media.ipc import SOCKET_NAME
         path = os.path.join(os.path.dirname(self.status_file), SOCKET_NAME)
-        self.media_hub = MediaHub(path, on_change=self._wake_media_sessions)
+        self.media_hub = MediaHub(path, on_change=self._wake_media_sessions, on_presence=self._settle_rests,
+                                  clock=self.clock)
         if self.media_hub.start():
             log.info("media socket listening at %s", path)
         else:
             self.incidents.record("media_socket", health.SEVERITY_WARNING,
                                   f"media socket unavailable: {self.media_hub.server.error}",
-                                  action="Big Media Player shows its idle screen")
+                                  action="Big Media Player shows its idle screen; no screen rest")
 
     def _wake_media_sessions(self):
         for session in list(self.sessions.values()):
             if session.theme is not None and session.theme.info.id == "big_media_player":
                 session.wake_render.set()
+
+    def _settle_rests(self):
+        """The person came back, or stopped using the computer: every display follows at once."""
+        for session in list(self.sessions.values()):
+            session.settle_rest(session.settings())
+
+    def idle_since(self):
+        """Moment of the last use of the computer; None while it is used or when nobody tells."""
+        return self.media_hub.idle_since() if self.media_hub is not None else None
+
+    def playing(self):
+        if self.media_hub is None:
+            return False
+        return any(player["status"] == "Playing" for player in self.media_hub.view().players)
 
     def media_command(self, action, value=0.0):
         """A Big Media Player control touched on a panel: forwarded to the media
@@ -1246,11 +1419,10 @@ class Runtime:
     def wake_collector_needs(self):
         sessions = [s for s in list(self.sessions.values()) if s.theme is not None]
         ids = {s.theme.info.id for s in sessions}
-        # Telemetry devices (SmartMonitor) showing the player need the media socket too.
-        media_wanted = "big_media_player" in ids or any(
-            getattr(s, "_is_telemetry", lambda: False)() and s.settings().get("theme") == "big_media_player"
-            for s in list(self.sessions.values()))
-        if media_wanted and self.media_hub is None:
+        # Telemetry devices (SmartMonitor) have no theme object, and need the socket too.
+        if self.media_hub is None and any(
+                (s.theme is not None or getattr(s, "_is_telemetry", lambda: False)())
+                and settings_mod.needs_agent(s.settings()) for s in list(self.sessions.values())):
             self._start_media_hub()
         needs = [s.theme.needs for s in sessions if isinstance(getattr(s.theme, "needs", None), dict)]
         # Telemetry devices (SmartMonitor) have no theme object: the theme is drawn by the
@@ -1261,6 +1433,7 @@ class Runtime:
                 if wanted is not None:
                     needs.append(wanted)
         collector = self.collector
+        collector.active = bool(self.sessions)
         collector.want_processes = bool(ids & {"standard", "gkrellm", "old_computer"}) or any(
             n["processes"] for n in needs)
         collector.want_sensors = "gkrellm" in ids or any(n["sensors"] for n in needs)
@@ -1274,14 +1447,55 @@ class Runtime:
 
     # ------------------------------------------------------------ lifecycle
     def install_signal_handlers(self):
-        signal.signal(signal.SIGTERM, lambda *_: self.stop())
-        signal.signal(signal.SIGINT, lambda *_: self.stop())
-        signal.signal(signal.SIGUSR1, lambda *_: self.request("recover", "SIGUSR1 (user request)"))
-        signal.signal(signal.SIGHUP, lambda *_: self.request("reload"))
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGHUP):
+            signal.signal(signum, self._on_signal)
+
+    def _on_signal(self, signum, _frame):
+        # The interrupted code may hold any of the locks the work needs: the supervisor does it.
+        self._signals.append(signum)
+        self._wake()
+
+    def _handle_signals(self):
+        while self._signals:
+            signum = self._signals.popleft()
+            if signum == signal.SIGHUP:
+                self.request("reload")
+            elif signum == signal.SIGUSR1:
+                self.request("recover", "SIGUSR1 (user request)")
+            else:
+                self.stop()
+
+    def _wake(self):
+        """End the supervisor's pause now (from any thread or a signal handler)."""
+        os.eventfd_write(self._wake_fd, 1)
+
+    def _pause(self):
+        """Wait for the next supervision, a wake-up or a USB device coming or going."""
+        deadline = time.monotonic() + self.SUPERVISE_EVERY
+        sources = [self._wake_fd] if self._udev is None else [self._wake_fd, self._udev]
+        while True:
+            ready = select.select(sources, [], [], max(0.0, deadline - time.monotonic()))[0]
+            if self._wake_fd in ready:
+                os.eventfd_read(self._wake_fd)
+                return
+            if not ready:
+                return
+            try:
+                if not discovery.usb_changed(self._udev):
+                    continue
+                # One plug is a burst of events (device, interfaces, ports): scan after it.
+                self.stop_event.wait(0.2)
+                discovery.usb_changed(self._udev)
+            except OSError as error:
+                log.warning("udev announcements ended (%s): scanning every %.0f s", error, self.DISCOVERY_EVERY)
+                self._udev.close()
+                self._udev = None
+            self._last_discovery = -1e9
+            return
 
     def stop(self):
         self.stop_event.set()
-        self._android_wake.set()
+        self._wake()
         for session in list(self.sessions.values()):
             session.stop()
 
@@ -1296,6 +1510,8 @@ class Runtime:
                 self._add_session("simulated" if index == 0 else f"simulated-{index}", SimulatedSource(panel))
 
     def _add_session(self, display_id, source):
+        if any(session.id == display_id for session in self._leaving):
+            return None                 # its old thread still holds the device: next scan
         session = DisplaySession(self, display_id, source)
         self.sessions[display_id] = session
         session.start()
@@ -1308,12 +1524,15 @@ class Runtime:
             return
         self._removed_recoveries += session.recoveries
         session.stop()
+        self._leaving.append(session)
         self.incidents.record("display_removed", health.SEVERITY_INFO, reason, display=display_id)
         self.wake_collector_needs()
 
     def run(self):
         """Blocking supervisor loop. Returns the process exit code."""
         self.start_threads()
+        if self.simulate is None and self.scan is discovery.scan_usb:
+            self._udev = discovery.udev_events()
         if self.notifier:
             self.notifier.ready(self._status_text())
         last_status = -1e9
@@ -1323,20 +1542,24 @@ class Runtime:
             if now - last_status >= self.STATUS_EVERY:
                 last_status = now
                 self.write_status()
-            self._android_wake.wait(self.SUPERVISE_EVERY)
-            if self.stop_event.is_set():
-                break
+            self._handle_signals()
+            if not self.stop_event.is_set():
+                self._pause()
+            self._handle_signals()
         self._shutdown()
         return self.exit_code
 
     def _shutdown(self):
         if self.notifier:
             self.notifier.stopping()
+        if self._udev is not None:
+            self._udev.close()
         self.collector.stop()
         if self.android is not None:
             self.android.stop()
-        if self.media_hub is not None:
-            self.media_hub.stop()
+        with self._media_lock:
+            if self.media_hub is not None:
+                self.media_hub.stop()
         sessions = list(self.sessions.values())
         for session in sessions:
             session.stop()
@@ -1352,27 +1575,29 @@ class Runtime:
 
     # ------------------------------------------------------------ discovery
     def discover(self):
-        devices = self.scan()
+        devices = self.usb_devices = self.scan()
         assigned = {display_id for display_id, entry in (self._settings().get("displays") or {}).items()
                     if entry.get("profile", "auto") != "auto"}
         found = discovery.discover(devices, assigned)
-        self.candidates = {candidate.id: candidate for candidate in found}
         now = self.clock()
+        self.last_seen.update(dict.fromkeys(self.candidates, now))      # there until this scan
+        self.candidates = {candidate.id: candidate for candidate in found}
         settings = self._settings()
-        pending = []
+        pending, disabled = [], []
         for candidate in found:
             self.last_seen[candidate.id] = now
             entry = settings_mod.merged(settings, candidate.id)
             if not entry.get("enabled", True):
                 if candidate.id in self.sessions:
                     self._remove_session(candidate.id, "display disabled in the settings")
+                disabled.append(candidate)
                 continue
             if self.profile_for(candidate) is None:
                 pending.append(candidate)
                 continue
             if candidate.id not in self.sessions:
                 self._add_session(candidate.id, UsbSource(self, candidate.id))
-        self.pending = pending
+        self.pending, self.disabled = pending, disabled
         for display_id in list(self.sessions):
             if display_id.startswith("android-"):
                 continue                  # managed by _supervise_android
@@ -1390,7 +1615,7 @@ class Runtime:
     # ------------------------------------------------------------ android
     def _android_link_ready(self, _device_id):
         """A phone finished its handshake (hub thread): add its session soon."""
-        self._android_wake.set()
+        self._wake()
 
     def _supervise_android(self):
         hub = self.android
@@ -1413,8 +1638,7 @@ class Runtime:
             hub.stop_listening()
         aoa = getattr(hub, "aoa", None)
         if aoa is not None:
-            aoa.step(settings)
-        self._android_wake.clear()
+            aoa.step(settings, self.usb_devices)
         now = self.clock()
         from .displays.android.protocol import display_id
         for device_id in hub.devices():
@@ -1440,7 +1664,12 @@ class Runtime:
         if changed:
             self._apply_settings(changed)
         now = self.clock()
-        if self.simulate is None and now - self._last_discovery >= self.DISCOVERY_EVERY:
+        leaving = [session for session in self._leaving if not session.ended()]
+        if len(leaving) != len(self._leaving):
+            self._last_discovery = -1e9     # its device may be back
+        self._leaving = leaving
+        every = self.DISCOVERY_EVERY if self._udev is None else self.DISCOVERY_FALLBACK
+        if self.simulate is None and now - self._last_discovery >= every:
             self._last_discovery = now
             try:
                 self.discover()
@@ -1460,7 +1689,7 @@ class Runtime:
         reason = beat.stalled(self.PROGRESS_TIMEOUT["telemetry"], self.OP_TIMEOUT["telemetry"])
         if reason:
             reasons.append(reason)
-        for session in list(self.sessions.values()):
+        for session in list(self.sessions.values()) + self._leaving:
             reasons += session.stalled_reasons()
         if not reasons:
             if self.stall_reported:
@@ -1505,16 +1734,17 @@ class Runtime:
     def _read_spool(self):
         """Per-display commands dropped by the GUI (through bsm-helper for the service)."""
         try:
-            names = sorted(os.listdir(self.spool_dir))[:MAX_SPOOL_FILES]
+            # A dot file is a command still being written: it gets its name when complete.
+            names = sorted(name for name in os.listdir(self.spool_dir) if not name.startswith("."))[:MAX_SPOOL_FILES]
         except OSError:
             return
         for name in names:
             path = os.path.join(self.spool_dir, name)
             try:
-                if name.startswith(".") or not name.endswith(".json") or os.path.getsize(path) > 4096:
+                if not name.endswith(".json") or os.path.getsize(path) > 4096:
                     raise ValueError("ignored")
                 with open(path, encoding="utf-8") as handle:
-                    command = json.load(handle)
+                    command = settings_mod.parse_json(handle.read())
             except (OSError, ValueError):
                 command = None
             try:
@@ -1522,7 +1752,11 @@ class Runtime:
             except OSError:
                 pass
             if isinstance(command, dict):
-                self._spool_command(command)
+                try:
+                    self._spool_command(command)
+                except Exception as error:  # noqa: BLE001 - one bad command must not end the supervisor
+                    log.exception("spool command failed")
+                    self.incidents.record("command_error", health.SEVERITY_WARNING, repr(error))
 
     def _spool_command(self, command):
         command = settings_mod.validate_command(command)
@@ -1535,7 +1769,7 @@ class Runtime:
             self.request("pattern", "identify", 8.0, display=display)
         elif action == "clear_pattern":
             self.request("clear_pattern", display=display)
-        elif action in ("calibrate", "touch_test", "quit_client"):
+        elif action in ("calibrate", "touch_test", "quit_client", "rest_test", "rest_test_stop"):
             self.request(action, display=display)
         elif action.startswith("android_"):
             hub = self.android
@@ -1556,6 +1790,18 @@ class Runtime:
             self.request("pattern", command["pattern"], float(command["seconds"]), display=display)
 
     # ------------------------------------------------------------ status
+    def _switched_off(self, settings, android):
+        """What the trays call the displays nobody drives because the settings say so."""
+        shown = []
+        for candidate in self.disabled:
+            profile = self.profile_for(candidate)
+            shown.append((candidate.id, profile.name if profile else candidate.device.product,
+                          profile.id if profile else ""))
+        shown += [(phone["display_id"], phone["name"], "android") for phone in (android or {}).get("paired", ())
+                  if not settings_mod.merged(settings, phone["display_id"]).get("enabled", True)]
+        return [{"id": display_id, "name": settings_mod.merged(settings, display_id).get("name") or name,
+                 "source": {"profile": profile}} for display_id, name, profile in shown]
+
     def status(self):
         if self._proc is None:
             import psutil
@@ -1571,6 +1817,7 @@ class Runtime:
         displays = [session.status() for session in sessions]
         primary = displays[0] if displays else None
         link = self.link
+        android = self.android.status() if self.android is not None else None
         return {
             "version": __version__,
             "pid": os.getpid(),
@@ -1589,9 +1836,11 @@ class Runtime:
                              **(primary["pipeline"] if primary else {})),
             "stats": primary["stats"] if primary else {},
             "recoveries": self.recoveries,
+            "upload_retry_s": next((d["upload_retry_s"] for d in displays if d["upload_retry_s"] is not None), None),
             "displays": displays,
             "pending": [dict(candidate.describe(), reason="needs a manual family choice")
                         for candidate in self.pending],
+            "disabled": self._switched_off(settings, android),
             "sensor_errors": dict(self.collector.sensor_errors),
             "process": {"cpu_percent": round(cpu, 1), "rss_mb": round(rss, 1), "threads": threads},
             "watchdog": bool(self.notifier and self.notifier.watchdog_usec),
@@ -1600,7 +1849,8 @@ class Runtime:
             "sound_events": next((list(s.theme.sound_events) for s in sessions
                                   if getattr(s.theme, "sound_events", None)), []),
             "media": self.media_hub.status() if self.media_hub is not None else None,
-            "android": self.android.status() if self.android is not None else None,
+            "presence": self.media_hub.presence_status() if self.media_hub is not None else None,
+            "android": android,
         }
 
     def write_status(self):

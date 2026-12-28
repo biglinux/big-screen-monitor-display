@@ -17,12 +17,11 @@ import math
 from PIL import Image, ImageDraw
 
 from ..i18n import N_, _
-from . import paint as P
+from . import layout, paint as P
 
 CLASSIC_IDS = ("bigamp", "bigmatch", "bigative", "bigalplayer", "bigmediaplayer", "bigxmms2", "bigx")
 MODERN_IDS = ("big_vinyl", "big_pure", "big_ember", "big_groove", "big_lounge", "big_wave", "big_flow", "big_stage")
 SKIN_IDS = CLASSIC_IDS + MODERN_IDS
-COLLECTIONS = {"classic": CLASSIC_IDS, "modern": MODERN_IDS}
 
 
 class Skin:
@@ -36,7 +35,9 @@ class Skin:
     frame = 3
     title_h = 18
     time_inline = True          # elapsed/total beside the progress bar
+    title_end = (0.32, 0.4)     # the source name at the right of the title bar: of its width and of its height
     has_readout = False         # big LCD time in the info area
+    readout_digits = (0.66, 0.5)        # their height and centre, of the readout's height
     vis_beside_readout = False
     art_shape = "square"
     marquee_loop = False
@@ -84,8 +85,12 @@ class Skin:
         name = self.name.upper() if self.caps_title else self.name
         x += P.put_text(img, (x, (y0 + y1) / 2), name, size, color, bold=bold, mono=self.mono)
         if d.distro and d.logo_style in ("name", "logo_name") and (x1 - x0) >= 400:
-            x += h * 0.4 + P.put_text(img, (x + h * 0.4, (y0 + y1) / 2), f"· {d.distro}", size * 0.8,
-                                      P.mix(color, self.pal["title_bg"], 0.35), mono=self.mono)
+            of_width, of_height = self.title_end
+            end = x1 - (x1 - x0) * of_width - h * of_height
+            mark = f"· {d.distro}"
+            if x + h * 0.4 + P.text_width(mark, size * 0.8, mono=self.mono) <= end:
+                x += h * 0.4 + P.put_text(img, (x + h * 0.4, (y0 + y1) / 2), mark, size * 0.8,
+                                          P.mix(color, self.pal["title_bg"], 0.35), mono=self.mono)
         return x
 
     def title_info(self, img, L, d):
@@ -212,12 +217,16 @@ class Skin:
         h = y1 - y0
         P.lcd_well(img, box, self.pal["lcd_bg"])
         text = d.readout_text
-        size = h * 0.66
-        while P.seven_seg_width(text, size) > (x1 - x0) * 0.86 and size > 8:
+        factor, middle = self.readout_digits
+        size = h * factor
+        room = (x1 - x0) - h * (0.95 if d.percent_text else 0.65)
+        while P.seven_seg_width(text, size) > room and size > 8:
             size -= 1
         color = self.c("lcd_hi", d)
-        P.seven_seg(img, (x1 - h * 0.18, (y0 + y1) / 2), text, size, color, anchor="rm", bg=self.pal["lcd_bg"])
+        P.seven_seg(img, (x1 - h * 0.18, y0 + h * middle), text, size, color, anchor="rm", bg=self.pal["lcd_bg"])
         self.state_glyph(img, (x0 + h * 0.12, y0 + h * 0.18, x0 + h * 0.42, y0 + h * 0.48), d, color)
+        if d.percent_text:
+            P.put_text(img, (x0 + h * 0.12, y0 + h * 0.62), d.percent_text, h * 0.26, self.pal["lcd_fg"], mono=True)
 
     def state_glyph(self, img, box, d, color):
         draw = ImageDraw.Draw(img)
@@ -227,7 +236,7 @@ class Skin:
     def times(self, img, box, d):
         """Elapsed at the left, total/remaining at the right of the progress row."""
         x0, y0, x1, y1 = box
-        size = max(8, (y1 - y0) * 0.72)
+        size = max(8, (y1 - y0) * layout.TIME_SIZE)
         color = self.pal["time_fg"]
         P.put_text(img, (x0, (y0 + y1) / 2), d.elapsed_text, size, color, mono=True)
         P.put_text(img, (x1, (y0 + y1) / 2), d.total_text, size, color, mono=True, anchor="rm")
@@ -305,6 +314,12 @@ class Skin:
         P.glyph(draw, kind, P.inset(box, P.width(box) * 0.18), color)
 
     # ------------------------------------------------------------ volume
+    @staticmethod
+    def percent_width(d, text, size, room, meter):
+        """Width of the volume number beside the meter; 0 when ``meter`` pixels of ``room`` would not be left."""
+        width = P.text_width(text, size, mono=True) + 6
+        return width if d.show_vol_percent and room - width >= meter else 0
+
     def volume(self, img, box, d):
         x0, y0, x1, y1 = box
         draw = ImageDraw.Draw(img)
@@ -312,14 +327,15 @@ class Skin:
         icon = (x0, y0 + h * 0.2, x0 + h * 0.6, y1 - h * 0.2)
         muted = d.vol_muted
         P.glyph(draw, "mute" if muted else "speaker", icon, self.pal["btn_glyph"] if not muted else (220, 60, 60))
-        label_w = P.text_width("100%", max(8, h * 0.5), mono=True) + 6 if d.show_vol_percent else 0
-        bar = (x0 + h * 0.85, y0 + h * 0.36, x1 - label_w, y1 - h * 0.36)
+        left = x0 + h * 0.85
+        label_w = self.percent_width(d, "100%", max(8, h * 0.5), x1 - left, 16)
+        bar = (left, y0 + h * 0.36, x1 - label_w, y1 - h * 0.36)
         draw.rounded_rectangle(bar, radius=2, fill=self.pal["track"])
         if d.vol_percent is not None:
             frac = min(1.0, d.vol_percent / d.vol_scale)
             draw.rounded_rectangle((bar[0], bar[1], bar[0] + max(2, (bar[2] - bar[0]) * frac), bar[3]), radius=2,
                                    fill=self.pal["btn_off"] if muted else self.c("fill", d))
-        if d.show_vol_percent:
+        if label_w:
             P.put_text(img, (x1, (y0 + y1) / 2), d.vol_text, max(8, h * 0.5), self.pal["time_fg"], mono=True,
                        anchor="rm")
 
@@ -523,6 +539,10 @@ class Bigamp(Skin):
         if d.fraction is not None:
             tw = max(10, h * 1.6)
             tx = x0 + (x1 - x0 - tw) * d.fraction
+            if d.panel:
+                draw.rectangle((x0 + 1, groove[1] + 1, x0 + 1 + (x1 - x0 - 2) * d.fraction, groove[3] - 1),
+                               fill=(214, 170, 70))
+                return
             P.vgrad(img, (tx, y0 + h * 0.12, tx + tw, y1 - h * 0.12), None, None,
                     [(0, (250, 220, 120)), (0.5, (214, 170, 70)), (1, (150, 110, 40))])
             P.bevel(draw, (tx, y0 + h * 0.12, tx + tw, y1 - h * 0.12), (255, 240, 170), (90, 60, 20))
@@ -550,7 +570,8 @@ class Bigamp(Skin):
             draw.rectangle((groove[0] + gw * frac, groove[1], groove[2], groove[3]), fill=(18, 18, 26))
             P.bevel(draw, groove, (8, 8, 12), (90, 86, 120))
             tx = groove[0] + gw * frac
-            P.vgrad(img, (tx - 3, y0 + h * 0.15, tx + 3, y1 - h * 0.15), (240, 236, 250), (120, 116, 150))
+            if not d.panel:
+                P.vgrad(img, (tx - 3, y0 + h * 0.15, tx + 3, y1 - h * 0.15), (240, 236, 250), (120, 116, 150))
         if d.show_vol_percent:
             P.put_text(img, (x1, (y0 + y1) / 2), d.vol_text, label_size, self.pal["lcd_fg"], mono=True, anchor="rm")
 
@@ -652,6 +673,8 @@ class Bigmatch(Skin):
                 fill = self.c("fill", d)
                 P.chrome_panel(img, (tube[0], tube[1], fx, tube[3]), int(P.height(tube) / 2),
                                [(0, P.shade(fill, 1.5)), (0.5, fill), (1, P.shade(fill, 0.7))], gloss=0.3)
+            if d.panel:
+                return
             r = h * 0.42
             knob = (fx - r, (y0 + y1) / 2 - r, fx + r, (y0 + y1) / 2 + r)
             P.chrome_panel(img, knob, int(r), [(0, (255, 255, 255)), (1, (150, 164, 190))], outline=(70, 84, 110),
@@ -687,6 +710,7 @@ class Bigative(Skin):
     pad = 7
     frame = 5
     title_h = 20
+    title_end = (0.2, 5.4)      # and its two lamps
     has_readout = True
     time_inline = False
     caps_title = True
@@ -803,8 +827,8 @@ class Bigative(Skin):
         draw = ImageDraw.Draw(img)
         P.put_text(img, (x0, (y0 + y1) / 2), "VOL", max(7, h * 0.36), (200, 206, 216), bold=True)
         lx = x0 + P.text_width("VOL", max(7, h * 0.36), True) + 4
-        pw = P.text_width("150%", max(7, h * 0.4), mono=True) + 6 if d.show_vol_percent else 0
         n = 16
+        pw = self.percent_width(d, "150%", max(7, h * 0.4), x1 - lx, n * 2)
         sw = (x1 - pw - lx) / n
         frac = 0 if (d.vol_percent is None or d.vol_muted) else min(1.0, d.vol_percent / d.vol_scale)
         for i in range(n):
@@ -814,7 +838,7 @@ class Bigative(Skin):
             bh = (y1 - y0) * (0.3 + 0.5 * t)
             draw.rectangle((lx + i * sw + 1, y1 - h * 0.12 - bh, lx + (i + 1) * sw - 1, y1 - h * 0.12),
                            fill=color if lit else P.shade(color, 0.25))
-        if d.show_vol_percent:
+        if pw:
             P.put_text(img, (x1, (y0 + y1) / 2), "MUTE" if d.vol_muted else d.vol_text, max(7, h * 0.4),
                        (255, 90, 70) if d.vol_muted else (200, 230, 255), mono=True, anchor="rm")
 
@@ -920,6 +944,8 @@ class Bigalplayer(Skin):
         if d.fraction is not None:
             fx = x0 + (x1 - x0) * d.fraction
             P.vgrad(img, (x0 + 1, track[1] + 1, max(x0 + 2, fx), track[3] - 1), (80, 150, 250), (20, 70, 180))
+            if d.panel:
+                return
             tw, th = max(8, h * 0.9), h * 0.86
             thumb = (fx - tw / 2, (y0 + y1) / 2 - th / 2, fx + tw / 2, (y0 + y1) / 2 + th / 2)
             P.chrome_panel(img, thumb, int(tw / 2), [(0, (255, 255, 255)), (1, (170, 178, 194))],
@@ -1009,6 +1035,10 @@ class BigMediaPlayer(Skin):
         if d.fraction is not None:
             tw = max(8, h * 0.6)
             tx = x0 + (x1 - x0 - tw) * d.fraction
+            if d.panel:
+                draw.rectangle((x0 + 1, groove[1] + 1, x0 + 1 + (x1 - x0 - 2) * d.fraction, groove[3] - 1),
+                               fill=self.c("fill", d))
+                return
             # Trackbar thumb with a pointed bottom.
             draw.polygon([(tx, y0 + 1), (tx + tw, y0 + 1), (tx + tw, y1 - h * 0.3), (tx + tw / 2, y1 - 1),
                           (tx, y1 - h * 0.3)], fill=(192, 192, 192))
@@ -1023,7 +1053,9 @@ class BigMediaPlayer(Skin):
         draw = ImageDraw.Draw(img)
         P.glyph(draw, "mute" if d.vol_muted else "speaker", (x0, y0 + h * 0.22, x0 + h * 0.56, y1 - h * 0.22),
                 (160, 0, 0) if d.vol_muted else (0, 0, 0))
-        pw = P.text_width("150%", max(8, h * 0.46)) + 6 if d.show_vol_percent else 0
+        size = max(8, h * 0.46)
+        label = _("Mute") if d.vol_muted else d.vol_text
+        pw = max(P.text_width("150%", size), P.text_width(label, size)) + 6 if d.show_vol_percent else 0
         bx0, bx1 = x0 + h * 0.8, x1 - pw
         # Wedge-shaped volume trackbar.
         draw.polygon([(bx0, y1 - h * 0.25), (bx1, y1 - h * 0.25), (bx1, y0 + h * 0.25)], fill=(255, 255, 255),
@@ -1031,10 +1063,13 @@ class BigMediaPlayer(Skin):
         frac = 0 if d.vol_percent is None else min(1.0, d.vol_percent / d.vol_scale)
         tx = bx0 + (bx1 - bx0) * frac
         tw = max(5, h * 0.3)
-        P.win_bevel(draw, (tx - tw / 2, y0 + h * 0.12, tx + tw / 2, y1 - h * 0.12), (192, 192, 192))
+        if d.panel:
+            draw.polygon([(bx0, y1 - h * 0.25), (tx, y1 - h * 0.25), (tx, y1 - h * (0.25 + 0.5 * frac))],
+                         fill=self.c("fill", d))
+        else:
+            P.win_bevel(draw, (tx - tw / 2, y0 + h * 0.12, tx + tw / 2, y1 - h * 0.12), (192, 192, 192))
         if d.show_vol_percent:
-            P.put_text(img, (x1, (y0 + y1) / 2), _("Mute") if d.vol_muted else d.vol_text, max(8, h * 0.46),
-                       (0, 0, 0), anchor="rm")
+            P.put_text(img, (x1, (y0 + y1) / 2), label, size, (0, 0, 0), anchor="rm")
 
     def tele(self, img, box, d, items, overlay=False, opacity=0.85, slide=0.0):
         if overlay:
@@ -1047,7 +1082,7 @@ class BigMediaPlayer(Skin):
         x = x0 + 2
         items = [(None, label, value, alert) for _icon, label, value, alert in items]
         for (_icon, _label, _value, alert), _iw, parts, space in P.tele_cells(items, size, False, 2 + h * 0.6,
-                                                                               x1 - 2 - x + h * 0.6):
+                                                                               x1 - 2 - x - h * 0.6):
             w = sum(pw for _t, pw, _a in parts) + space * (len(parts) - 1) + h * 0.6
             P.win_bevel(draw, (x, y0 + 1, x + w, y1 - 1), (192, 192, 192), sunken=True)
             P.tele_draw_cell(img, x + h * 0.3, (y0 + y1) / 2, parts, space, size,
@@ -1156,7 +1191,7 @@ class BigXMMS2(Skin):
 
     def times(self, img, box, d):
         x0, y0, x1, y1 = box
-        size = max(8, (y1 - y0) * 0.7)
+        size = max(8, (y1 - y0) * layout.TIME_SIZE)
         P.put_text(img, (x0, (y0 + y1) / 2), d.elapsed_text, size, self.pal["time_fg"], mono=True)
         P.put_text(img, (x1, (y0 + y1) / 2), d.total_text, size, self.pal["lcd_dim2"], mono=True, anchor="rm")
 
@@ -1178,8 +1213,8 @@ class BigXMMS2(Skin):
         label = "mute" if d.vol_muted else d.vol_label.lower()
         x = x0 + P.put_text(img, (x0, (y0 + y1) / 2), f"{label:<4}", size, (240, 90, 80) if d.vol_muted else
                             self.pal["lcd_dim2"], mono=True) + 4
-        pw = P.text_width(" 150%", size, mono=True) if d.show_vol_percent else 0
         n = 14
+        pw = self.percent_width(d, "150%", size, x1 - x, n * 2)
         sw = (x1 - pw - x) / n
         frac = 0 if (d.vol_percent is None or d.vol_muted) else min(1.0, d.vol_percent / d.vol_scale)
         draw = ImageDraw.Draw(img)
@@ -1187,7 +1222,7 @@ class BigXMMS2(Skin):
             lit = i / n < frac
             draw.rectangle((x + i * sw + 1, y0 + h * 0.3, x + (i + 1) * sw - 1, y1 - h * 0.3),
                            fill=self.c("fill", d) if lit else self.pal["track"])
-        if d.show_vol_percent:
+        if pw:
             P.put_text(img, (x1, (y0 + y1) / 2), d.vol_text, size, self.pal["lcd_fg"], mono=True, anchor="rm")
 
     def vis(self, img, box, d):
@@ -1206,6 +1241,7 @@ class BigX(Skin):
     frame = 4
     title_h = 14
     has_readout = True
+    readout_digits = (0.58, 0.42)
     vis_beside_readout = True
     time_inline = False
     marquee_loop = True
@@ -1247,7 +1283,7 @@ class BigX(Skin):
 
     def readout(self, img, box, d):
         super().readout(img, box, d)
-        # State lamps in the LCD: they light only for states the player really reports.
+        # State lamps under the digits: they light only for states the player really reports.
         x0, y0, x1, y1 = box
         h = y1 - y0
         lamps = [("MUTE", bool(d.vol_muted))]
@@ -1287,8 +1323,12 @@ class BigX(Skin):
                    rim_lo=(10, 12, 16))
         if d.fraction is not None:
             fx = x0 + 2 + (x1 - x0 - 4) * d.fraction
-            P.hgrad(img, (x0 + 2, y0 + h * 0.3, max(x0 + 3, fx), y1 - h * 0.3), (20, 70, 160), self.c("fill", d))
-            draw.rectangle((fx - 2, y0 + h * 0.1, fx + 2, y1 - h * 0.1), fill=(200, 236, 255))
+            end = x1 - 2 if d.panel else max(x0 + 3, fx)
+            P.hgrad(img, (x0 + 2, y0 + h * 0.3, end, y1 - h * 0.3), (20, 70, 160), self.c("fill", d))
+            if d.panel:                  # one picture, uncovered as the song goes on
+                draw.rectangle((fx, y0 + h * 0.3, end, y1 - h * 0.3), fill=self.pal["lcd_bg"])
+            else:
+                draw.rectangle((fx - 2, y0 + h * 0.1, fx + 2, y1 - h * 0.1), fill=(200, 236, 255))
         elif d.live:
             self.live_badge(img, box, d)
 

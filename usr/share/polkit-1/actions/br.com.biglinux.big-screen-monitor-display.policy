@@ -17,8 +17,9 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/big-screen-monitor-display/bsm-helper</annotate>
   </action>
-  <!-- Visual changes by the user sitting at the computer: no administrator password.
-       The helper validates every input; service control stays in "manage". -->
+  <!-- One action per verb that changes what the display shows; service control stays in
+       "manage". Only members of wheel in a local active session skip the password
+       (50-big-screen-monitor-display.rules). -->
   <action id="br.com.biglinux.big-screen-monitor-display.apply-settings">
     <description>Apply display settings</description>
     <description xml:lang="pt_BR">Aplicar as configurações do display</description>

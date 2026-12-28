@@ -11,6 +11,14 @@ GTK 4 + libadwaita 1.9, sessão gráfica real).
 | `tests/test_gui.py::test_window_flows` | janela real (via `tests/gui_driver.py`): as 9 seções constroem; sem foco a prévia mostra quadro estático e não anima; prévia visível anima e prévias fora da tela param; barra de pendências aparece/some; **Aplicar grava** o arquivo; **Descartar** volta ao salvo; controles da mesma chave sincronizados; **Restaurar padrões** carrega os padrões sem gravar; galeria com 7 miniaturas reais, abre as 7 páginas, "Usar este tema", busca; 14 histórias com miniatura e uma tocada na prévia; 15 skins e seleção; subpágina de opções do player; 2 displays simulados com cartão e página própria, sobrescrita por display; seletor de display no Início; Kojiro ativo só na própria seção; cartões de perfil; ao fechar, renderizadores parados e timers removidos |
 | `test_service_stopped_states` | serviço parado: cartão de estado no Início e no Diagnóstico, rodapé "Serviço parado" |
 | `test_narrow_window_collapses` | janela de 400 px: sidebar recolhida, layouts empilhados, cabe na largura |
+| `test_closing_with_changes_asks`, `test_closing_discards_when_told` | fechar com pendências: cancelar, descartar, aplicar e aplicar recusado |
+| `test_display_page_follows_its_display`, `test_home_keeps_the_choice_and_tells_states_apart` | a página e o Início seguem o display escolhido e o estado dele |
+| `test_pairing_asks_only_on_a_click_and_shows_the_result` | o código do Android só é pedido por clique; pedido, expiração e sucesso no diálogo |
+| `test_player_page_follows_the_player` | atalhos, falhas e nomes na página do player |
+| `test_diagnostic_tools_run_once_and_tell_the_result` | ferramentas do Diagnóstico: uma vez por clique, relatório salvo por GIO |
+| `test_window_out_of_sight_rests` | janela minimizada: sem leitura de estado, sensores nem player |
+| `test_options_reach_the_open_window` | `--page` e `--add-android` com a janela já aberta |
+| `test_icons_come_with_gtk` | todo ícone usado existe no tema Adwaita |
 | `test_polkit_cancel_is_reported` | `pkexec` retornando 126 → "Authorization was cancelled or denied." |
 | `test_helper_errors_and_success` | resposta JSON do helper, helper ausente |
 | `test_save_settings_validates_invalid_values` | valores inválidos corrigidos, arquivo 0644 |

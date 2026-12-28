@@ -1,7 +1,11 @@
 {
+ "app_code_nonce": "jI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqs",
  "auth_proof": "87lmKZ-xZRhtpnR8bobQTe0uAdBAqryw8et6v8PjgaA",
  "brightness": "425301520000000137",
+ "channel_proof": "PBHGC6Lwxy-S8yxDf4oT7mYnb9cwz36PC3BgBWNpqVE",
+ "channel_proof_cable": "Rn7737BENNWdIfYnTr0b2GpaQwrKHlw-xsxa8ES5Kmo",
  "client_nonce": "QEFCQ0RFRkdISUpLTE1OTw",
+ "commitment": "IyGHEWNtgTkbBUdvG1daYSq8UfntQLGej5UsezMQoxM",
  "device_id": "00112233445566778899aabbccddeeff",
  "display_id": "android-5947d7c33d78",
  "fingerprint": "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
@@ -54,8 +58,10 @@
    7
   ]
  ],
- "sas": "930992",
+ "sas": "866209",
+ "server_code_nonce": "tLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tM",
  "server_nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
  "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
- "touch": "425301060000000c0200020101040000075bcd15"
+ "touch": "425301060000000c0200020101040000075bcd15",
+ "welcome_proof": "eprtrIvdbC--hLL2OF9Hqln3HU57aYYYaOs9-RXnaoA"
 }

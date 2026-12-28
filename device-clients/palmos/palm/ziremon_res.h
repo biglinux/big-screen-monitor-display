@@ -7,7 +7,6 @@
 
 #define MenuConnect     1001
 #define MenuDisconnect  1002
-#define MenuPick        1003
 #define MenuAbout       1004
 #define MenuListen      1005
 #define MenuNextTheme   1006

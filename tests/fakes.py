@@ -25,8 +25,13 @@ class FakeAX206Device:
         self.faults = []          # exceptions raised by the next operations
         self.brightness = None
         self._pending = None
-        self._tag = 0
+        self.replies = []         # packets waiting on the IN endpoint
+        self.held = None          # a list: replies stay in the device until ``release``
         self.reset_called = False
+
+    def release(self):
+        self.replies += self.held
+        self.held = None
 
     def _maybe_fail(self):
         if self.faults:
@@ -48,8 +53,11 @@ class FakeAX206Device:
         data = bytes(data)
         self.writes.append((endpoint, data))
         if data[:4] == b"USBC":
-            self._tag = struct.unpack("<I", data[4:8])[0]
             cmd = data[15:31]
+            replies = self.replies if self.held is None else self.held
+            if data[12] & 0x80:
+                replies.append(struct.pack("<HHB", self.width, self.height, 0))
+            replies.append(b"USBS" + data[4:8] + b"\0\0\0\0" + b"\0")
             self._pending = cmd
             if cmd[5] == 6 and cmd[6] == 0x01:
                 self.brightness = cmd[9]
@@ -63,9 +71,12 @@ class FakeAX206Device:
 
     def read(self, endpoint, length, timeout=None):
         self._maybe_fail()
-        if length == 5:
-            return bytes([self.width & 255, self.width >> 8, self.height & 255, self.height >> 8, 0])
-        return b"USBS" + struct.pack("<I", self._tag) + b"\0\0\0\0" + b"\0"
+        if not self.replies:
+            raise ETIMEDOUT
+        packet = self.replies.pop(0)
+        if len(packet) > length:
+            raise USBError("Overflow", -8, errno.EOVERFLOW)
+        return packet
 
 
 def fake_usb(device):

@@ -25,19 +25,29 @@ Budget: 22 number widgets + 4 bars on 22 channels (panel limits: 28 numbers,
 40 widgets, 26 channels; see :mod:`.imgdat`).
 """
 
+import base64
 import datetime
 import hashlib
+import io
 import json
+import logging
 import os
+import subprocess
+import sys
+import tempfile
+import threading
 import time
 
 from PIL import Image, ImageDraw, ImageFont
 
 from ... import fonts
 from ...i18n import N_, _
-from . import imgdat
+from ..base import PROTOCOL, DisplayError
+from . import fields, imgdat, settled
 
-LAYOUT_VERSION = 1
+log = logging.getLogger("bsmd.smartmonitor")
+
+LAYOUT_VERSION = 2
 SIZE = (480, 320)
 
 CPU, CPU_TEMP, CPU_MHZ = 1, 2, 3
@@ -47,6 +57,10 @@ DISK, DOWN, DOWN_UNIT, UP, UP_UNIT = 10, 11, 12, 13, 14
 CLOCK = (15, 16, 17, 18)                  # h h : m m
 DATE = (19, 20, 21, 22)                   # d d / m m
 BARS = (CPU, GPU, RAM, DISK)
+# Figures a computer may not measure, by their field (see fields.missing).
+OPTIONAL = {CPU_TEMP: "cpu_temp", CPU_MHZ: "cpu_freq", SWAP: "swap_percent", DISK: "disk_percent"}
+OPTIONAL_GPU = {GPU: "gpu_percent", GPU_TEMP: "gpu_temp", GPU_MEM: "gpu_mem"}
+OPTIONAL_SYSTEM = {GPU_TEMP: "uptime"}
 
 FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
     __file__))))), "fonts")
@@ -71,11 +85,6 @@ def _palette(settings):
     return {key: tuple(scheme[key]) for key in keys} | {"border_w": scheme.get("border_w", 0)}
 
 
-def _has_gpu(stats):
-    gpus = [g for g in stats.get("gpus") or [] if g.get("path")]
-    return bool(gpus)
-
-
 def _gpu(stats):
     gpus = [g for g in stats.get("gpus") or [] if g.get("path")]
     if not gpus:
@@ -84,8 +93,15 @@ def _gpu(stats):
     return gpus[index] if 0 <= index < len(gpus) else gpus[0]
 
 
-def dashboard_spec(settings, stats):
+def _absent(theme_spec):
+    """Channels whose figure is not measured: a dash in the picture, no value."""
+    optional = OPTIONAL | (OPTIONAL_GPU if theme_spec["gpu"] else OPTIONAL_SYSTEM)
+    return {channel for channel, name in optional.items() if name in theme_spec["missing"]}
+
+
+def dashboard_spec(settings, stats, missing=None):
     """Inputs of the built-in dashboard's picture (a JSON-able dict)."""
+    missing = fields.missing(stats) if missing is None else missing
     total_gb = round((stats.get("ram_total_mb") or 0) / 1024)
     rotation = 180 if settings.get("orientation") in ("horizontal_flipped", "vertical_flipped") else 0
     gpu = _gpu(stats)
@@ -95,7 +111,7 @@ def dashboard_spec(settings, stats):
         "palette": _palette(settings),
         "fahrenheit": settings.get("std_temp_unit", "c") == "f",
         "gpu": bool(gpu),
-        "gpu_name": (gpu or {}).get("name", "")[:18],
+        "missing": sorted(set(missing) & set((OPTIONAL | (OPTIONAL_GPU if gpu else OPTIONAL_SYSTEM)).values())),
         "ram_total_gb": total_gb,
         "host": (stats.get("hostname") or "")[:22],
         "name": (settings.get("name") or "").strip()[:22],
@@ -153,15 +169,21 @@ def build(theme_spec):
     image = Image.new("RGB", SIZE, pal["bg"])
     draw = ImageDraw.Draw(image)
     numbers, bars = [], []
+    absent = _absent(theme_spec)
     big, mid, small = digit_atlas(34), digit_atlas(17), digit_atlas(14)
     units = word_atlas(UNITS, 12)
     caption = _font(SANS_BOLD, 11)
     title_font = _font(SANS_BOLD, 15)
 
     def number(channel, x, y, digits, color, atlas):
+        if channel in absent:
+            cell_w = atlas.widths[-1]              # the last cell of an atlas is "-"
+            dash = Image.frombytes("L", (cell_w, atlas.height), atlas.data[-cell_w * atlas.height:])
+            for place in range(2):
+                image.paste(color, (int(x) + place * cell_w, int(y)), dash)
+            return
         box = (int(x), int(y), atlas.widths[0] * digits, atlas.height)
         numbers.append(imgdat.Number(channel, box, color, atlas))
-        return box
 
     def text(x, y, value, font, color):
         draw.text((x, y), value, font=font, fill=color)
@@ -220,6 +242,9 @@ def build(theme_spec):
 
     def bar(channel, x0, y0, color):
         box = (x0 + 12, y0 + card_h - 20, card_w - 24, 9)
+        if channel in absent:
+            draw.rectangle((box[0], box[1], box[0] + box[2] - 1, box[1] + box[3] - 1), fill=pal["bar_bg"])
+            return
         bars.append(imgdat.Bar(channel, box, color, pal["bar_bg"], pal["bar_bg"]))
 
     def corner(x0, y0, label, channel, digits, color, suffix=""):
@@ -250,10 +275,11 @@ def build(theme_spec):
     bar(GPU, x0, y0, pal["gpu"] if theme_spec["gpu"] else pal["swap"])
     # Memory
     x0, y0 = card(0, 1, labels["memory"], pal["ram"])
-    metric_pair(x0, y0, (labels["usage"], RAM, 3), (labels["used"], RAM_GB, 3), pal["ram"])
-    corner(x0, y0, labels["swap"], SWAP, 3, pal["swap"])
     total = theme_spec["ram_total_gb"]
-    if total:
+    used_digits = max(3, len(str(total)))
+    metric_pair(x0, y0, (labels["usage"], RAM, 3), (labels["used"], RAM_GB, used_digits), pal["ram"])
+    corner(x0, y0, labels["swap"], SWAP, 3, pal["swap"])
+    if total and used_digits == 3:            # four digits take the room of the total
         text(x0 + card_w // 2 + 6 + big.widths[0] * 3 + 6, y0 + 66, f"/ {total}", caption, pal["muted"])
     bar(RAM, x0, y0, pal["ram"])
     # Network + disk
@@ -275,10 +301,12 @@ _CACHE = {}
 def dashboard_compiled(theme_spec):
     """``(key, img.dat bytes)`` of the built-in dashboard, cached."""
     theme_key = key(theme_spec)
-    if theme_key not in _CACHE:
+    data = _CACHE.get(theme_key)
+    if data is None:
+        data = imgdat.compile_theme(build(theme_spec))
         _CACHE.clear()
-        _CACHE[theme_key] = imgdat.compile_theme(build(theme_spec))
-    return theme_key, _CACHE[theme_key]
+        _CACHE[theme_key] = data
+    return theme_key, data
 
 
 # ---------------------------------------------------------------- live values
@@ -298,7 +326,7 @@ def _rate(mbps):
 
 
 def dashboard_values(theme_spec, stats, now=None):
-    """``{channel: int}`` for the built-in dashboard's live figures."""
+    """``{channel: int}`` for the built-in dashboard's live figures (those it measures)."""
     now = now or datetime.datetime.now()
     fahrenheit = theme_spec["fahrenheit"]
     result = {
@@ -329,7 +357,8 @@ def dashboard_values(theme_spec, stats, now=None):
         result[channels[0]], result[channels[1]] = divmod(number, 10)
     for channel in (CPU, RAM, DISK, GPU, SWAP) + ((GPU_MEM,) if theme_spec["gpu"] else ()):
         result[channel] = max(0, min(100, result[channel]))
-    return {channel: max(0, min(0xFFFF, round(value))) for channel, value in result.items()}
+    absent = _absent(theme_spec)
+    return {channel: max(0, min(0xFFFF, round(value))) for channel, value in result.items() if channel not in absent}
 
 
 # ---------------------------------------------------------------- previews (configuration window)
@@ -345,17 +374,17 @@ def dashboard_preview(settings, metrics=None, now=None):
     hints = metrics.get("hints") or {}
     stats = {"hostname": hints.get("host") or os.uname().nodename,
              "ram_total_mb": (hints.get("ram_total_gb") or 16) * 1024,
-             "gpus": [{"path": "gpu", "name": hints.get("gpu_name", "GPU")}] if hints.get("gpu", True) else []}
-    theme_spec = dashboard_spec(settings, stats)
+             "gpus": [{"path": "gpu", "name": "GPU"}] if hints.get("gpu", True) else []}
+    theme_spec = dashboard_spec(settings, stats, ())
     _key, data = dashboard_compiled(theme_spec)
-    fields = {int(k): v for k, v in (metrics.get("fields") or {}).items() if str(k).isdigit()}
-    if not fields:
+    figures = {int(k): v for k, v in (metrics.get("fields") or {}).items() if str(k).isdigit()}
+    if not figures:
         now = now or datetime.datetime.now()
-        fields = dict(DEMO)
+        figures = dict(DEMO)
         for channels, number in ((CLOCK[:2], now.hour), (CLOCK[2:], now.minute), (DATE[:2], now.day),
                                  (DATE[2:], now.month)):
-            fields[channels[0]], fields[channels[1]] = divmod(number, 10)
-    image = imgdat.render(data, fields)
+            figures[channels[0]], figures[channels[1]] = divmod(number, 10)
+    image = imgdat.render(data, figures)
     if theme_spec["rotation"] == 180:
         image = image.rotate(180)
     return image
@@ -363,7 +392,7 @@ def dashboard_preview(settings, metrics=None, now=None):
 
 # ---------------------------------------------------------------- every theme (capture)
 
-CAPTURE_VERSION = 13
+CAPTURE_VERSION = 17
 COMMON_KEYS = ("theme", "language", "name", "orientation", "std_temp_unit")
 THEME_KEYS = {"standard": ("std_", "sm_std_"), "gkrellm": ("gk_",), "planet": ("planet_", "sm_planet_"),
               "old_computer": ("oc_",),
@@ -374,6 +403,7 @@ THEME_KEYS = {"standard": ("std_", "sm_std_"), "gkrellm": ("gk_",), "planet": ("
 BROTHER_AWAY_PERIODS = ((4.5, 7), (11.0, 13), (17.5, 18), (20.5, 23))     # (from hour, captured at)
 PLANET_HOURS = (1, 4, 7, 10, 13, 16, 19, 22)
 CAPTURE_TIMEOUT = 150.0
+PROGRESS_EVERY = 1.0         # while waiting for another capture
 CACHE_KEEP = 12              # every theme adapted ahead of a switch (see driver PRECAPTURE_IDLE)
 
 
@@ -428,23 +458,15 @@ def brother_away_scene(settings, now):
     return {"story": stories[(slot // BA_PARTS) % len(stories)], "part": slot % BA_PARTS}
 
 
-def _hardware(stats):
-    """What themes print as fixed text (names, totals): a change means a new picture."""
-    gpus = [(g.get("name", ""), round((g.get("mem_total_mb") or 0) / 256)) for g in stats.get("gpus") or []]
-    return {"host": stats.get("hostname", ""), "kernel": stats.get("kernel", ""), "cpu": stats.get("cpu_model", ""),
-            "ram": round((stats.get("ram_total_mb") or 0) / 512),
-            "swap": round((stats.get("swap_total_mb") or 0) / 512),
-            "disk": round(stats.get("disk_total_gb") or 0), "gpus": gpus, "cores": list(stats.get("cpu_cores") or ())}
-
-
-def spec(settings, stats, now=None):
+def spec(settings, stats, now=None, missing=None):
     """Inputs of the picture for a display (a JSON-able dict): its key changes only
     when what the panel must show changes (theme, its options, hardware names,
-    time-of-day scene), never with the live values."""
+    time-of-day scene, ``missing``: the values this computer does not measure),
+    never with the live values."""
     from . import capture
     theme_id = settings.get("theme", "standard")
     if theme_id not in capture.THEME_OPTIONS:
-        return dashboard_spec(settings, stats)
+        return dashboard_spec(settings, stats, missing)
     prefixes = THEME_KEYS.get(theme_id, ())
     subset = {k: v for k, v in settings.items()
               if k in COMMON_KEYS or (prefixes and k.startswith(prefixes))}
@@ -453,8 +475,8 @@ def spec(settings, stats, now=None):
     # The date is drawn into the picture (it needs up to six number widgets live): a new
     # picture once a day, at midnight.
     result = {"v": CAPTURE_VERSION, "kind": "capture", "theme": theme_id, "settings": subset,
-              "hw": _hardware(stats), "hour": _epoch(theme_id, settings, now), "rotation": rotation,
-              "date": now.date().isoformat()}
+              "hw": fields.hardware(stats), "hour": _epoch(theme_id, settings, now), "rotation": rotation,
+              "date": now.date().isoformat(), "missing": fields.missing(stats) if missing is None else missing}
     if theme_id == "planet":
         # The globe at the real time, renewed every N minutes (a new picture each time).
         step = planet_minutes(settings) * 60
@@ -471,7 +493,8 @@ def spec(settings, stats, now=None):
             result["scene"] = scene
     if theme_id == "big_media_player":
         media = stats.get("media") if isinstance(stats.get("media"), dict) else {}
-        result["media"] = {"present": bool(media.get("present")), "length": bool(media.get("length_us"))}
+        result["media"] = {"present": bool(media.get("present")), "length": bool(media.get("length_us")),
+                           "hours": fields.track_hours(stats)}       # digits: 0 = under an hour
         if media.get("present") and settings.get("sm_bmp_track_refresh"):
             # Cover and title flashed with the picture: a new song is a new picture.
             result["media"]["track"] = [media.get("title", ""), media.get("artist", ""), media.get("album", ""),
@@ -486,6 +509,8 @@ class Compiled:
     def __init__(self, key_, data, bindings, theme_spec, report=None):
         self.key, self.data, self.bindings, self.spec = key_, data, bindings, theme_spec
         self.report = report or {}
+        # What it looks like: a change of ``key`` that no theme pixel shows is the same picture.
+        self.look = hashlib.sha256(data).hexdigest()[:16]
         self.source_key = None        # key of the spec it was made for (a fallback has another key)
         self.source_spec = None
 
@@ -540,14 +565,16 @@ def _jsonable(value):
 
 _MEMORY = {}
 _MEMORY_KEEP = 6
-_LOCK = __import__("threading").Lock()       # one capture at a time (window threads, several displays)
+_MEMORY_LOCK = threading.Lock()
+_LOCK = threading.Lock()       # one capture at a time (window threads, several displays)
 
 
 def _remember(key_, result):
-    _MEMORY.pop(key_, None)
-    _MEMORY[key_] = result
-    while len(_MEMORY) > _MEMORY_KEEP:
-        _MEMORY.pop(next(iter(_MEMORY)))
+    with _MEMORY_LOCK:
+        _MEMORY.pop(key_, None)
+        _MEMORY[key_] = result
+        while len(_MEMORY) > _MEMORY_KEEP:
+            _MEMORY.pop(next(iter(_MEMORY)))
 
 
 def is_cached(theme_spec):
@@ -559,104 +586,117 @@ def is_cached(theme_spec):
     return os.path.exists(base + ".json") and os.path.exists(base + ".dat")
 
 
-def compiled(theme_spec, settings, stats, progress=None):
-    with _LOCK:
-        return _compiled(theme_spec, settings, stats, progress)
-
-
-def _compiled(theme_spec, settings, stats, progress=None):
-    """The :class:`Compiled` picture for ``theme_spec``: memory cache, disk cache,
-    or a capture run in a worker process (``progress()`` is called while it runs
-    and may return True to stop). Falls back to the built-in dashboard."""
-    import logging
-    import subprocess
-    import sys
-    import tempfile
-    log = logging.getLogger("bsmd.smartmonitor")
+def _cached(theme_spec):
+    """The picture for ``theme_spec`` when it needs no capture, else None."""
     key_ = key(theme_spec)
-    if key_ in _MEMORY:
-        return _MEMORY[key_]
-    if theme_spec.get("kind") != "capture":
-        dash_key, data = dashboard_compiled(theme_spec)
-        result = Compiled(dash_key, data, None, theme_spec)
+    result = _MEMORY.get(key_)
+    if result is None:
+        if theme_spec.get("kind") != "capture":
+            dash_key, data = dashboard_compiled(theme_spec)
+            result = Compiled(dash_key, data, None, theme_spec)
+        else:
+            result = _from_cache(key_, theme_spec)
+        if result is not None:
+            _remember(key_, result)
+    return result
+
+
+def compiled(theme_spec, settings, stats, progress=None):
+    """The :class:`Compiled` picture for ``theme_spec``: memory cache, disk cache,
+    or a capture run in a worker process. Falls back to the built-in dashboard.
+
+    ``progress()`` is called while it waits or captures and may return True to stop."""
+    result = _cached(theme_spec)
+    if result is not None:
+        return result
+    while not _LOCK.acquire(timeout=PROGRESS_EVERY):
+        if progress is not None and progress():
+            raise DisplayError(PROTOCOL, "theme capture interrupted (service stopping)")
+    try:
+        # Another thread may have captured it meanwhile.
+        return _cached(theme_spec) or _capture(theme_spec, settings, stats, progress)
+    finally:
+        _LOCK.release()
+
+
+def _capture(theme_spec, settings, stats, progress):
+    """Run the capture worker for ``theme_spec`` (with ``_LOCK`` held)."""
+    key_ = key(theme_spec)
+    os.makedirs(cache_dir(), exist_ok=True)
+    out = os.path.join(cache_dir(), key_)
+    stats = dict(stats)
+    media = dict(stats.get("media") or {})
+    art = media.pop("art_image", None)
+    stats["media"] = media
+    hints_path = os.path.join(cache_dir(), "spectrum-hints.json")
+    base_key = _song_free_key(theme_spec)
+    try:
+        with open(hints_path, encoding="utf-8") as handle:
+            hints = json.load(handle)
+    except (OSError, ValueError):
+        hints = {}
+    request = {"theme": theme_spec["theme"], "settings": _jsonable(settings), "stats": _jsonable(stats),
+               "hour": theme_spec.get("hour"), "rotation": theme_spec.get("rotation", 0), "out": out,
+               "astronomy": theme_spec.get("astronomy"), "date": theme_spec.get("date"),
+               "scene": theme_spec.get("scene"), "spectrum": hints.get(base_key),
+               "missing": theme_spec.get("missing")}
+    if art is not None and settings.get("sm_bmp_track_refresh"):
+        buffer = io.BytesIO()
+        art.convert("RGB").save(buffer, "PNG")
+        request["art_png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
+    started = time.monotonic()
+    try:
+        # The result comes back through the disk cache. stderr goes to a file read at
+        # the end (a pipe read only after exit would fill up and stall the worker);
+        # nothing is left open, a killed worker is reaped and its temporary files go with ``scratch``.
+        with tempfile.TemporaryDirectory(prefix="bsmd-worker-", ignore_cleanup_errors=True) as scratch, \
+                tempfile.TemporaryFile("w+", encoding="utf-8") as errors, \
+                subprocess.Popen([sys.executable, "-I", worker], stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL, stderr=errors, text=True,
+                                 env={**os.environ, "TMPDIR": scratch}) as proc:
+            try:
+                proc.stdin.write(json.dumps(request))
+                proc.stdin.close()
+                while proc.poll() is None:
+                    if progress is not None and progress():
+                        raise DisplayError(PROTOCOL, "theme capture interrupted (service stopping)")
+                    if time.monotonic() - started > CAPTURE_TIMEOUT:
+                        raise TimeoutError("capture took too long")
+                    time.sleep(0.2)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+            errors.seek(0)
+            error = errors.read()
+        if proc.returncode != 0:
+            raise RuntimeError(error.strip().splitlines()[-1] if error.strip() else f"exit {proc.returncode}")
+    except (OSError, RuntimeError, TimeoutError) as error:
+        log.warning("SmartMonitor: theme %s could not be adapted (%s); showing the built-in dashboard",
+                    theme_spec["theme"], error)
+        dash = dashboard_spec(settings, stats, theme_spec.get("missing"))
+        dash_key, data = dashboard_compiled(dash)
+        result = Compiled(dash_key, data, None, dash, {"fallback": str(error)})
         _remember(key_, result)
         return result
     result = _from_cache(key_, theme_spec)
     if result is None:
-        os.makedirs(cache_dir(), exist_ok=True)
-        out = os.path.join(cache_dir(), key_)
-        stats = dict(stats)
-        media = dict(stats.get("media") or {})
-        art = media.pop("art_image", None)
-        stats["media"] = media
-        hints_path = os.path.join(cache_dir(), "spectrum-hints.json")
-        base_key = _song_free_key(theme_spec)
+        dash = dashboard_spec(settings, stats, theme_spec.get("missing"))
+        dash_key, data = dashboard_compiled(dash)
+        return Compiled(dash_key, data, None, dash, {"fallback": "capture wrote nothing"})
+    if result.report.get("spectrum") is not None:
+        hints[base_key] = result.report["spectrum"]      # the next song: one capture, not two
         try:
-            with open(hints_path, encoding="utf-8") as handle:
-                hints = json.load(handle)
-        except (OSError, ValueError):
-            hints = {}
-        request = {"theme": theme_spec["theme"], "settings": _jsonable(settings), "stats": _jsonable(stats),
-                   "hour": theme_spec.get("hour"), "rotation": theme_spec.get("rotation", 0), "out": out,
-                   "astronomy": theme_spec.get("astronomy"), "date": theme_spec.get("date"),
-                   "scene": theme_spec.get("scene"), "spectrum": hints.get(base_key)}
-        if art is not None and settings.get("sm_bmp_track_refresh"):
-            import base64
-            import io
-            buffer = io.BytesIO()
-            art.convert("RGB").save(buffer, "PNG")
-            request["art_png"] = base64.b64encode(buffer.getvalue()).decode("ascii")
-        worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
-        started = time.monotonic()
-        try:
-            # The result comes back through the disk cache. stderr goes to a file read at
-            # the end (a pipe read only after exit would fill up and stall the worker);
-            # nothing is left open and a killed worker is reaped.
-            with tempfile.TemporaryFile("w+", encoding="utf-8") as errors, \
-                    subprocess.Popen([sys.executable, "-I", worker], stdin=subprocess.PIPE,
-                                     stdout=subprocess.DEVNULL, stderr=errors, text=True) as proc:
-                try:
-                    proc.stdin.write(json.dumps(request))
-                    proc.stdin.close()
-                    while proc.poll() is None:
-                        if progress is not None and progress():
-                            raise TimeoutError("capture stopped")
-                        if time.monotonic() - started > CAPTURE_TIMEOUT:
-                            raise TimeoutError("capture took too long")
-                        time.sleep(0.2)
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-                        proc.wait()
-                errors.seek(0)
-                error = errors.read()
-            if proc.returncode != 0:
-                raise RuntimeError(error.strip().splitlines()[-1] if error.strip() else f"exit {proc.returncode}")
-        except (OSError, RuntimeError, TimeoutError) as error:
-            log.warning("SmartMonitor: theme %s could not be adapted (%s); showing the built-in dashboard",
-                        theme_spec["theme"], error)
-            dash = dashboard_spec(settings, stats)
-            dash_key, data = dashboard_compiled(dash)
-            result = Compiled(dash_key, data, None, dash, {"fallback": str(error)})
-            _remember(key_, result)
-            return result
-        result = _from_cache(key_, theme_spec)
-        if result is None:
-            dash = dashboard_spec(settings, stats)
-            dash_key, data = dashboard_compiled(dash)
-            return Compiled(dash_key, data, None, dash, {"fallback": "capture wrote nothing"})
-        if result.report.get("spectrum") is not None:
-            hints[base_key] = result.report["spectrum"]      # the next song: one capture, not two
-            try:
-                with open(hints_path + ".tmp", "w", encoding="utf-8") as handle:
-                    json.dump(dict(list(hints.items())[-20:]), handle)
-                os.replace(hints_path + ".tmp", hints_path)
-            except OSError:
-                pass
-        log.info("SmartMonitor: theme %s adapted in %.1f s (%d values, %d bars, %d frames, %d bytes)",
-                 theme_spec["theme"], time.monotonic() - started, result.report.get("numbers", 0),
-                 result.report.get("bars", 0), result.report.get("frames", 1), len(result.data))
-        _prune_cache()
+            with open(hints_path + ".tmp", "w", encoding="utf-8") as handle:
+                json.dump(dict(list(hints.items())[-20:]), handle)
+            os.replace(hints_path + ".tmp", hints_path)
+        except OSError:
+            pass
+    log.info("SmartMonitor: theme %s adapted in %.1f s (%d values, %d bars, %d frames, %d bytes)",
+             theme_spec["theme"], time.monotonic() - started, result.report.get("numbers", 0),
+             result.report.get("bars", 0), result.report.get("frames", 1), len(result.data))
+    _prune_cache()
     _remember(key_, result)
     return result
 
@@ -665,7 +705,6 @@ def values(picture, stats, now=None):
     """``{channel: int}`` for a :class:`Compiled` picture."""
     if picture.bindings is None:
         return dashboard_values(picture.spec, stats, now)
-    from . import fields
     stamp = now.timestamp() if isinstance(now, datetime.datetime) else now
     return {int(channel): fields.binding_value(binding, stats, stamp) for channel, binding in picture.bindings.items()}
 
@@ -674,7 +713,8 @@ def preview(settings, metrics=None, stats=None, now=None):
     """What the panel shows, for the configuration window, decoded from the same
     compiled picture the service flashes (sample values without the service)."""
     from ... import telemetry
-    stats = stats or telemetry.snapshot()
+    stats = settled.Settled({}, settings.get("theme")).view(stats or telemetry.snapshot(),
+                                                            fields.chosen_card(settings), 0.0)
     theme_spec = spec(settings, stats, now)
     picture = compiled(theme_spec, settings, stats)
     metrics = metrics or {}

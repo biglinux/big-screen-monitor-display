@@ -8,7 +8,6 @@ BEGIN
     BEGIN
         MENUITEM "Listen (PC->Palm)" ID MenuListen     "L"
         MENUITEM "Connect BT"        ID MenuConnect    "C"
-        MENUITEM "Pick Device"       ID MenuPick       "P"
         MENUITEM SEPARATOR
         MENUITEM "Disconnect"        ID MenuDisconnect "D"
     END

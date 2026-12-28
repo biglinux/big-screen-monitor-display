@@ -21,7 +21,6 @@ from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 from bsmd.i18n import _  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SPACING = 12
 THUMB_SIZE = (240, 150)
 # Rendered thumbnails: 1.5x the card, sharp on scaled screens without holding 2x pixels.
 THUMB_RENDER = (360, 225)
@@ -66,7 +65,7 @@ def caption(text, wrap=True, dim=True, xalign=0.0):
 
 
 def pill(text, kind=None):
-    label = Gtk.Label(label=text, valign=Gtk.Align.CENTER)
+    label = Gtk.Label(label=text, tooltip_text=text, valign=Gtk.Align.CENTER, ellipsize=Pango.EllipsizeMode.END)
     label.add_css_class("status-pill")
     if kind:
         label.add_css_class(kind)
@@ -79,6 +78,71 @@ def set_pill(label, text, kind=None):
     if kind:
         label.add_css_class(kind)
     label.set_label(text)
+    label.set_tooltip_text(text)
+
+
+def plain_row(title, subtitle="", **properties):
+    """Row that shows text from outside (devices, players, files) as it is, never as markup."""
+    row = Adw.ActionRow(use_markup=False, **properties)
+    row.set_title(title)            # a property of the constructor would still be read as markup once
+    row.set_subtitle(subtitle)
+    return row
+
+
+def info_row(title, subtitle="—", lines=0):
+    """Read-only :func:`plain_row` whose text can be copied."""
+    row = plain_row(title, subtitle, subtitle_selectable=True)
+    row.add_css_class("property")
+    if lines:
+        row.set_subtitle_lines(lines)
+    return row
+
+
+def slider(low, high, step=1):
+    """Horizontal scale. The wheel over it scrolls the page, as over any other row."""
+    scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+    scale.set_hexpand(True)
+    for controller in scale.observe_controllers():
+        if isinstance(controller, Gtk.EventControllerScroll):
+            controller.set_propagation_phase(Gtk.PropagationPhase.NONE)
+    return scale
+
+
+def group_column(*groups):
+    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+    for group in groups:
+        column.append(group)
+    return column
+
+
+def set_busy(widget, busy):
+    """Hold a control back while what it started runs, with a spinner in a row or button."""
+    if busy:
+        widget.had_focus = widget.is_focus()
+        widget.busy = Adw.Spinner()
+        if isinstance(widget, Adw.ActionRow):
+            widget.add_suffix(widget.busy)
+        elif isinstance(widget, Gtk.Button):
+            widget.idle_label = widget.get_label()
+            content = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+            content.append(widget.busy)
+            content.append(Gtk.Label(label=widget.idle_label))
+            widget.set_child(content)
+    else:
+        if isinstance(widget, Adw.ActionRow):
+            widget.remove(widget.busy)
+        elif isinstance(widget, Gtk.Button):
+            widget.set_label(widget.idle_label)
+        widget.busy = None
+    widget.set_sensitive(not busy)
+    root = widget.get_root()
+    if not busy and widget.had_focus and root is not None and root.get_focus() is None:
+        widget.grab_focus()
+
+
+def set_usable(widget, usable):
+    """Sensitivity of a control that :func:`set_busy` may be holding."""
+    widget.set_sensitive(usable and getattr(widget, "busy", None) is None)
 
 
 def page_layout(*children, maximum=1000, spacing=24):
@@ -94,22 +158,34 @@ def page_layout(*children, maximum=1000, spacing=24):
     return scroller
 
 
-def navigation_page(title, content, tag=None, header_start=(), header_end=(), bottom=None):
-    """Adw.NavigationPage with a header bar, like every AshyWall page."""
+def navigation_page(title, content, tag=None, header_end=(), main_action=None):
+    """Adw.NavigationPage with a header bar, like every AshyWall page.
+
+    ``main_action``: button of the header that has no room beside the title in a narrow
+    window, where it opens the content (a :func:`page_layout`)."""
     header = Adw.HeaderBar()
-    for widget in header_start:
-        header.pack_start(widget)
     for widget in reversed(list(header_end)):
         header.pack_end(widget)
     toolbar = Adw.ToolbarView(content=content)
     toolbar.add_top_bar(header)
-    if bottom is not None:
-        toolbar.add_bottom_bar(bottom)
     page = Adw.NavigationPage(child=toolbar, title=title, tag=tag) if tag else \
         Adw.NavigationPage(child=toolbar, title=title)
     page.header = header
     page.toolbar = toolbar
+    if main_action is not None:
+        ADAPTIVE.add_action(main_action, header, content.content_box)
     return page
+
+
+def open_page(nav, root, page):
+    """Show ``page`` right after ``root``: one page of a section is open at a time."""
+    current = nav.get_visible_page()
+    if current is page:
+        return
+    if current is root:
+        nav.push(page)
+    else:
+        nav.replace([root, page])
 
 
 class Adaptive:
@@ -122,7 +198,9 @@ class Adaptive:
 
     def __init__(self):
         self.narrow = False
-        self.boxes = []
+        self.compact = False
+        self.boxes = []             # on screen; the others take the layout when they are shown
+        self.actions = []           # (button, header, content) of pages kept as long as the window
 
     def attach(self, window, collapse_targets=(), wide="max-width: 1100sp", narrow="max-width: 640sp"):
         """Two window breakpoints (libadwaita applies only the last matching one):
@@ -135,15 +213,34 @@ class Adaptive:
         window.add_breakpoint(medium)
         window.add_breakpoint(small)
         window.connect("notify::current-breakpoint",
-                       lambda w, _p: self.set_narrow(w.get_current_breakpoint() is not None))
+                       lambda w, _p: self.set_narrow(w.get_current_breakpoint() is not None,
+                                                     w.get_current_breakpoint() is small))
 
-    def set_narrow(self, narrow):
-        self.narrow = narrow
-        self.boxes = [box for box in self.boxes if True]
+    def set_narrow(self, narrow, compact=False):
+        self.narrow, self.compact = narrow, compact
         for box in self.boxes:
             self._apply(box)
+        for action in self.actions:
+            self._place(*action)
+
+    def add_action(self, button, header, content):
+        header.pack_end(button)
+        self.actions.append((button, header, content))
+        self._place(button, header, content)
+
+    def _place(self, button, header, content):
+        in_content = button.get_parent() is content
+        if self.compact and not in_content:
+            header.remove(button)
+            content.prepend(button)
+        elif not self.compact and in_content:
+            content.remove(button)
+            header.pack_end(button)
 
     def _apply(self, box):
+        if isinstance(box, CompactBox):
+            box.set_compact(self.compact)
+            return
         box.set_orientation(Gtk.Orientation.VERTICAL if self.narrow else Gtk.Orientation.HORIZONTAL)
         if isinstance(box, Gtk.Paned):
             return
@@ -154,15 +251,20 @@ class Adaptive:
                 child.set_valign(Gtk.Align.FILL if self.narrow else Gtk.Align.START)
 
     def add(self, box):
+        self._apply(box)
+        box.connect("map", self._mapped)
+        box.connect("unmap", self.boxes.remove)
+        return box
+
+    def _mapped(self, box):
         self.boxes.append(box)
         self._apply(box)
-        return box
 
 
 ADAPTIVE = Adaptive()
 
 
-def adaptive_split(first, second, threshold=None, ratio=None):
+def adaptive_split(first, second):
     """Side by side when the window is wide, stacked when narrow (see :class:`Adaptive`)."""
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24, homogeneous=True)
     first.set_hexpand(True)
@@ -197,9 +299,9 @@ class DisplayPreview(Gtk.Box):
         self.badge = Gtk.Label(halign=Gtk.Align.START, valign=Gtk.Align.START, visible=False)
         self.badge.add_css_class("preview-badge")
         overlay.add_overlay(self.badge)
-        self.spinner = Adw.Spinner(width_request=28, height_request=28, halign=Gtk.Align.CENTER,
-                                   valign=Gtk.Align.CENTER)
-        overlay.add_overlay(self.spinner)
+        spinner = Adw.Spinner(width_request=28, height_request=28, halign=Gtk.Align.CENTER,
+                              valign=Gtk.Align.CENTER)
+        overlay.add_overlay(spinner)
         bezel = Gtk.Box()
         bezel.add_css_class("display-bezel")
         overlay.set_hexpand(True)
@@ -218,12 +320,12 @@ class DisplayPreview(Gtk.Box):
                                 tooltip_text=_("Enlarge preview"), halign=Gtk.Align.END)
             button.add_css_class("flat")
             set_label(button, _("Enlarge preview"))
-            button.connect("clicked", lambda _b: self.open_viewer())
+            button.connect("clicked", lambda b: b.get_ancestor(DisplayPreview).open_viewer())
             footer.append(button)
         self.append(footer)
-        self.picture.connect("map", lambda _w: self.emit("visible-changed", True))
-        self.picture.connect("unmap", lambda _w: self.emit("visible-changed", False))
-        self.picture.connect("notify::paintable", lambda p, _x: self.spinner.set_visible(p.get_paintable() is None))
+        self.connect("map", lambda preview: preview.emit("visible-changed", True))
+        self.connect("unmap", lambda preview: preview.emit("visible-changed", False))
+        self.picture.connect("notify::paintable", lambda p, _x: spinner.set_visible(p.get_paintable() is None))
 
     def set_ratio(self, width, height):
         if width and height:
@@ -388,16 +490,29 @@ def action_tile(icon, title, callback, tooltip=None):
     return button
 
 
-class StateCard(Gtk.Box):
+class CompactBox(Gtk.Box):
+    """Row of widgets that is a column in a narrow window."""
+
+    __gtype_name__ = "BsmdCompactBox"
+
+    def __init__(self, **properties):
+        super().__init__(**properties)
+        ADAPTIVE.add(self)
+
+    def set_compact(self, compact):
+        self.set_orientation(Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
+
+
+class StateCard(CompactBox):
     """Problem or onboarding card: icon, title, explanation and up to two actions."""
 
     __gtype_name__ = "BsmdStateCard"
 
     def __init__(self):
+        self.icon = Gtk.Image(valign=Gtk.Align.START)
         super().__init__(spacing=18, visible=False)
         self.add_css_class("state-card")
         self.add_css_class("card")
-        self.icon = Gtk.Image(valign=Gtk.Align.START)
         self.icon.add_css_class("state-icon")
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
         self.title = Gtk.Label(xalign=0, wrap=True)
@@ -406,13 +521,22 @@ class StateCard(Gtk.Box):
         self.body.add_css_class("dim-label")
         text.append(self.title)
         text.append(self.body)
-        self.buttons = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        self.buttons = CompactBox(spacing=8, valign=Gtk.Align.CENTER)
         self.append(self.icon)
         self.append(text)
         self.append(self.buttons)
+        self.pressed = None         # the button whose action runs, for ui.set_busy
         self._kind = None
+        self._labels = []
+        self._callbacks = []
+
+    def set_compact(self, compact):
+        super().set_compact(compact)
+        self.icon.set_halign(Gtk.Align.START if compact else Gtk.Align.FILL)
 
     def show(self, kind, icon, title, body, actions=()):
+        """``actions``: (label, callback). A status that says the same again leaves the buttons,
+        and the focus on them, alone."""
         if self._kind:
             self.remove_css_class(self._kind)
         self._kind = kind
@@ -421,16 +545,27 @@ class StateCard(Gtk.Box):
         self.icon.set_from_icon_name(icon)
         self.title.set_label(title)
         self.body.set_label(body)
+        self._callbacks = [callback for _label, callback in actions]
+        labels = [label for label, _callback in actions]
+        if labels != self._labels:
+            self._labels = labels
+            self._build_buttons()
+        self.set_visible(True)
+
+    def _build_buttons(self):
         while (child := self.buttons.get_first_child()) is not None:
             self.buttons.remove(child)
-        for index, (label, callback) in enumerate(actions):
+        for index, label in enumerate(self._labels):
             button = Gtk.Button(label=label)
             button.add_css_class("pill")
             if index == 0:
                 button.add_css_class("suggested-action")
-            button.connect("clicked", lambda _b, cb=callback: cb())
+            button.connect("clicked", self._clicked, index)
             self.buttons.append(button)
-        self.set_visible(True)
+
+    def _clicked(self, button, index):
+        self.pressed = button
+        self._callbacks[index]()
 
     def hide(self):
         self.set_visible(False)
@@ -443,18 +578,18 @@ class Thumbnailer:
 
     ``request(key, work, callback)`` runs ``work()`` (returns a PIL image or a
     texture) in the worker and calls ``callback(texture)`` on the main loop.
-    Results are kept in a small LRU, so returning to a gallery is free;
-    ``invalidate()`` drops them after the settings change.
+    Results are kept in a small LRU, so returning to a gallery is free.
+    ``ready``: event set while there are readings to draw; the work waits for it.
     """
 
-    def __init__(self, capacity=64):
+    def __init__(self, ready, capacity=64):
+        self.ready = ready
         self.capacity = capacity
         self.cache = collections.OrderedDict()
         self.pending = collections.OrderedDict()
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stop_event = threading.Event()
-        self.generation = 0
         self.thread = threading.Thread(target=self._loop, name="thumbnails", daemon=True)
         self.thread.start()
 
@@ -477,15 +612,6 @@ class Thumbnailer:
             self.pending.move_to_end(key, last=False)          # newest first
         self.wake.set()
 
-    def invalidate(self, prefix=None):
-        with self.lock:
-            self.generation += 1
-            if prefix is None:
-                self.cache.clear()
-            else:
-                for key in [k for k in self.cache if k[0] == prefix]:
-                    del self.cache[key]
-
     def stop(self):
         self.stop_event.set()
         self.wake.set()
@@ -499,7 +625,7 @@ class Thumbnailer:
                     if not self.pending:
                         break
                     key, (work, callbacks) = self.pending.popitem(last=False)
-                    generation = self.generation
+                self.ready.wait()
                 try:
                     result = work()
                     texture = result if isinstance(result, Gdk.Texture) else (
@@ -509,10 +635,9 @@ class Thumbnailer:
                     texture = None
                 if texture is not None:
                     with self.lock:
-                        if generation == self.generation:
-                            self.cache[key] = texture
-                            while len(self.cache) > self.capacity:
-                                self.cache.popitem(last=False)
+                        self.cache[key] = texture
+                        while len(self.cache) > self.capacity:
+                            self.cache.popitem(last=False)
                 for callback in callbacks:
                     GLib.idle_add(lambda cb=callback, t=texture: cb(t) and False)
 

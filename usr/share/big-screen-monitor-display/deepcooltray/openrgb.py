@@ -66,8 +66,9 @@ def _run(args):
 
 
 def _tokens(text):
-    """Mode names: ``[Current]``, ``'Two Words'`` or plain words."""
-    return [next(group for group in match if group) for match in re.findall(r"\[([^\]]+)\]|'([^']+)'|(\S+)", text)]
+    """Mode names: ``'Two Words'`` or plain words, the current one in brackets (``['Two Words']``)."""
+    return [next(group for group in match if group).strip("'")
+            for match in re.findall(r"\[([^\]]+)\]|'([^']+)'|(\S+)", text)]
 
 
 def parse_devices(text):
@@ -90,23 +91,12 @@ def parse_devices(text):
 
 
 def list_devices():
+    """(devices, error): why OpenRGB gave no list, or None."""
     ok, output = _run(["--list-devices"])
     if not ok:
         log.warning("openrgb --list-devices failed: %s", output)
-        return []
-    return parse_devices(output)
-
-
-def resolve(name, index=None):
-    """The device called ``name`` now (``index`` only breaks ties)."""
-    devices = [d for d in list_devices() if d.name == name]
-    if not devices:
-        return None
-    if index is not None:
-        for device in devices:
-            if device.index == index:
-                return device
-    return devices[0]
+        return [], output
+    return parse_devices(output), None
 
 
 def apply(colour, name, index=None):
@@ -116,9 +106,13 @@ def apply(colour, name, index=None):
         return False, "no OpenRGB device chosen"
     if colour not in (RAINBOW, OFF) and not HEX.match(colour or ""):
         return False, f"invalid colour {colour!r}"
-    device = resolve(name, index)
-    if device is None:
+    devices, error = list_devices()
+    if error is not None:
+        return False, error
+    same_name = [device for device in devices if device.name == name]
+    if not same_name:
         return False, f"OpenRGB device {name!r} not found"
+    device = next((device for device in same_name if device.index == index), same_name[0])
     args = ["--device", str(device.index)]
     if colour == RAINBOW:
         mode = device.mode(RAINBOW_MODES)

@@ -11,15 +11,17 @@ Runs as the logged-in user (XDG autostart), never as root:
                   (single instance, commands from the window, keyboard
                   shortcuts through ``main.py --media ACTION``).
 
-The agent goes dormant when no display uses the Big Media Player theme (no
-MPRIS, no socket, no D-Bus name; only a settings check every few seconds) and
-wakes up by itself when the theme is applied again; it exits when the session
-bus goes away (logout).
+The media part goes dormant when no display shows the media (Big Media Player, or
+GKrellM with its Media module): no MPRIS, no socket, no D-Bus name, only a
+settings check every few seconds. It wakes up by itself when such a theme is applied.
+Apart from it, :mod:`bsmd.presence` tells the displays that rest whether the computer
+is being used. The agent exits when the session bus goes away (logout).
 """
 
 import collections
 import json
 import logging
+import math
 import os
 import time
 
@@ -27,7 +29,7 @@ import gi
 from gi.repository import Gio, GLib
 
 
-from .. import __version__, settings as settings_mod
+from .. import __version__, presence, settings as settings_mod
 from . import artwork, ipc, model, mpris, selection, volume
 
 
@@ -71,7 +73,6 @@ INTROSPECTION = f"""
   </interface>
 </node>
 """
-THEME_ID = "big_media_player"
 HEARTBEAT = 5
 PUBLISH_DEBOUNCE_MS = 80
 SETTINGS_EVERY = 3
@@ -81,10 +82,16 @@ ACTIONS = ("play_pause", "play", "pause", "next", "previous", "stop", "seek_to",
 
 
 def theme_in_use(values):
-    if values.get("theme") == THEME_ID:
-        return True
-    return any(isinstance(entry, dict) and entry.get("theme") == THEME_ID and entry.get("enabled", True)
-               for entry in (values.get("displays") or {}).values())
+    """A theme that shows the media is chosen for every display or for one of them."""
+    return settings_mod.shows_media(values) or any(
+        isinstance(entry, dict) and entry.get("enabled", True) and settings_mod.shows_media({**values, **entry})
+        for entry in (values.get("displays") or {}).values())
+
+
+def needed(values):
+    """Whether the session has something to tell the service: what is playing, or since when
+    the computer is not used."""
+    return theme_in_use(values) or presence.shortest_delay(values) is not None
 
 
 def wants_spectrum(values):
@@ -106,7 +113,7 @@ class MediaCore:
         self.manual = None            # player chosen at runtime from the window ("follow this one")
         self.art = {}                 # bus -> (url, id, state)
         self.images = {}              # art id -> PIL image (latest per player)
-        self.sent_art = set()
+        self.sent_art = set()         # covers of the last snapshot, which the service keeps while it names them
         self._publish_source = None
         self._takeover_source = None
         self.dbus_state = "connected"
@@ -116,6 +123,7 @@ class MediaCore:
         self.loader = artwork.ArtLoader(self._on_art)
         self.spectrum = None          # created on first use: NumPy is only loaded for the real spectrum
         self._heartbeat = None
+        self._stopped = False         # answers and covers still on their way change nothing any more
         self._closed_handler = connection.connect("closed", self._on_closed)
 
     # ------------------------------------------------------------ lifecycle
@@ -125,6 +133,7 @@ class MediaCore:
         self.schedule_publish()
 
     def stop(self):
+        self._stopped = True
         self.watcher.stop()
         self.volume.stop()
         if self.spectrum is not None:
@@ -169,53 +178,48 @@ class MediaCore:
             if self.manual == bus:
                 self.manual = None
         elif player is not None:
-            self._update_art(bus, player)
+            self._update_art(bus, player, "track" in areas)
         self._update_spectrum()
         self.schedule_publish()
 
     def _on_volume(self):
         self.schedule_publish()
 
-    def _update_art(self, bus, player):
+    def _update_art(self, bus, player, new_track=False):
         url = player.meta["art_url"]
-        old = self.art.get(bus)
-        if old and old[0] == url:
+        old_url, _old_id, state = self.art.get(bus, (None, None, "none"))
+        if url == old_url:
+            # The same address may hold another picture by the next track, or answer by then.
+            if url and new_track and (artwork.is_local(url) or state == "error"):
+                self.loader.request(url)
             return
-        if not url:
-            self.art[bus] = ("", None, "none")
-            return
-        identifier = artwork.art_id(url)
-        state = "ok" if identifier in self.images else "loading"
-        self.art[bus] = (url, identifier, state)
-        if state == "loading":
+        self.art[bus] = (url, None, "loading" if url else "none")
+        self.loader.keep({used for used, _id, _state in self.art.values()})
+        if url:
             self.loader.request(url)
 
-    def _on_art(self, identifier, image, error):
-        for bus, (url, art_id, _state) in list(self.art.items()):
-            if art_id == identifier:
-                self.art[bus] = (url, art_id, "ok" if image is not None else "error")
-        if image is not None:
+    def _on_art(self, url, identifier, image, error):
+        for bus, (art_url, _id, _state) in list(self.art.items()):
+            if art_url == url:
+                self.art[bus] = (url, identifier, "ok" if image is not None else "error")
+        used = {art_id for _url, art_id, _state in self.art.values()}
+        if image is not None and identifier in used:
             self.images[identifier] = image
-            used = {art_id for _url, art_id, _s in self.art.values()}
-            for stale in [key for key in self.images if key not in used]:
-                del self.images[stale]
-            self._send_art(identifier)
-        elif error:
+        for stale in self.images.keys() - used:
+            del self.images[stale]
+        if error:
             self._error(f"album art: {error}")
         self.schedule_publish()
 
-    def _send_art(self, identifier):
-        image = self.images.get(identifier)
-        if image is None or identifier in self.sent_art:
-            return
-        self.sent_art.add(identifier)
-        self.sink(artwork.to_message(identifier, image))
+    def _send_covers(self, snapshot):
+        named = {player["art"] for player in snapshot["players"][:model.MAX_PLAYERS]} & self.images.keys()
+        for identifier in named - self.sent_art:
+            self.sink(artwork.to_message(identifier, self.images[identifier]))
+        self.sent_art = named
 
     def resend_all(self):
         """A service (re)connected: it has nothing yet."""
-        self.sent_art.clear()
-        for identifier in list(self.images):
-            self._send_art(identifier)
+        self.sent_art = set()
         self.schedule_publish()
 
     def _on_bands(self, bands, mono):
@@ -230,8 +234,7 @@ class MediaCore:
         if self.spectrum is None:
             return
         if need and not self.spectrum.running:
-            if self.spectrum.state != "unavailable":
-                self.spectrum.start()
+            self.spectrum.start()
         elif not need and self.spectrum.running:
             self.spectrum.stop()
 
@@ -264,7 +267,7 @@ class MediaCore:
                 "sent_mono": self.clock()}
 
     def schedule_publish(self):
-        if self._publish_source is None:
+        if self._publish_source is None and not self._stopped:
             self._publish_source = GLib.timeout_add(PUBLISH_DEBOUNCE_MS, self._debounced)
 
     def _debounced(self):
@@ -274,6 +277,7 @@ class MediaCore:
 
     def publish(self):
         snapshot = self.snapshot()
+        self._send_covers(snapshot)
         self.sink(snapshot, coalesce="snapshot")
         self.on_state()
         self._schedule_takeover(snapshot)
@@ -301,6 +305,9 @@ class MediaCore:
         reply = reply or (lambda ok, message: None)
         if action not in ACTIONS:
             reply(False, f"unknown action {action}")
+            return
+        if not math.isfinite(value):
+            reply(False, "not a number")
             return
         if action in ("volume_set", "volume_up", "volume_down", "mute"):
             step = int(self.values.get("bmp_volume_step", 5))
@@ -368,12 +375,11 @@ class MediaCore:
 # ---------------------------------------------------------------- agent process
 
 class Agent:
-    """One per session. *Active* while a display uses the theme: owns the D-Bus
+    """One per session. *Active* while a display shows the media: owns the D-Bus
     name, watches MPRIS and feeds the service. *Dormant* otherwise: no D-Bus
     name, no MPRIS, no socket, only a cheap settings check every few seconds,
     so the display gets the music again as soon as the theme is applied, from
-    the window or any other way (the agent used to exit here, and nothing
-    brought it back until the next login)."""
+    the window or any other way: nothing would start it again before the next login."""
 
     def __init__(self, keep=False):
         self.keep = keep
@@ -383,6 +389,7 @@ class Agent:
         self.core = None
         self.conn = None
         self.registration = None
+        self.presence = None
         self.unused_since = None
         self.exit_code = 0
 
@@ -396,22 +403,33 @@ class Agent:
         except GLib.Error as error:
             log.error("no session bus: %s", error.message)
             return 1
-        if agent_running(self.conn):
+        values = self.store.get()
+        # The agent that watches the use of the computer follows the media too. One from
+        # before the screen rest does not watch it: this one does, beside it.
+        rests = presence.shortest_delay(values) is not None
+        if agent_running(self.conn, presence.BUS_NAME if rests else BUS_NAME):
             log.info("media agent already running")
             return 0
-        if self.keep or theme_in_use(self.store.get()):
-            if not self._activate():
+        if self.keep or theme_in_use(values):
+            if not self._activate() and not rests:
                 log.info("media agent already running")
                 return 0
         else:
-            log.info("media agent %s dormant: Big Media Player is not in use", __version__)
+            log.info("media agent %s dormant: no theme shows the media", __version__)
+        self._watch_presence()
         self.conn.connect("closed", lambda *_: self.loop.quit())
         GLib.timeout_add_seconds(SETTINGS_EVERY, self._check_settings)
         for signum in (2, 15):
             unix_signal_add(signum, self._quit)
         self.loop.run()
+        self.presence.stop()
         self._deactivate()
         return self.exit_code
+
+    def _watch_presence(self):
+        if self.presence is None:
+            self.presence = presence.Watcher(self.conn)
+        self.presence.apply(self.store.get())
 
     def _activate(self):
         """Take the D-Bus name and start feeding the display. False when another
@@ -459,8 +477,8 @@ class Agent:
                 pass
 
     def _remote_command(self, action):
-        """A Big Media Player control touched on a display (checked again here)."""
-        if self.core is not None and action in ipc.REMOTE_ACTIONS:
+        """A Big Media Player control touched on a display; ``Publisher`` lets only those pass."""
+        if self.core is not None:
             log.info("media agent: %s from a touch display", action)
             self.core.command(action)
         return False
@@ -477,9 +495,11 @@ class Agent:
     def _check_settings(self):
         changed = self.store.refresh()
         values = self.store.get()
+        if changed:
+            self._watch_presence()
         in_use = self.keep or theme_in_use(values)
         if not self.active:
-            if in_use and not self._activate():
+            if in_use and not self._activate() and not self.presence.watching:
                 # Another agent took over (started by the window): one is enough.
                 log.info("another media agent is active; this one exits")
                 self.loop.quit()
@@ -493,7 +513,7 @@ class Agent:
         now = time.monotonic()
         self.unused_since = self.unused_since or now
         if now - self.unused_since > IDLE_EXIT_AFTER:
-            log.info("Big Media Player no longer in use; media agent dormant")
+            log.info("no theme shows the media any more; media agent dormant")
             self._deactivate()
             self.unused_since = None
         return True
@@ -529,10 +549,10 @@ def run_agent(keep=False):
 
 # ---------------------------------------------------------------- one-shot commands (keyboard shortcuts)
 
-def agent_running(conn):
+def agent_running(conn, name=BUS_NAME):
     try:
         reply = conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                               "NameHasOwner", GLib.Variant("(s)", (BUS_NAME,)), GLib.VariantType("(b)"),
+                               "NameHasOwner", GLib.Variant("(s)", (name,)), GLib.VariantType("(b)"),
                                Gio.DBusCallFlags.NONE, 2000, None)
         return reply.unpack()[0]
     except GLib.Error:

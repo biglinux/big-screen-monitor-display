@@ -174,7 +174,7 @@ object Bsdp {
             var done = 0
             while (done < raw.size) {
                 val n = inflater.inflate(raw, done, raw.size - done)
-                if (n == 0 && (inflater.finished() || inflater.needsInput())) break
+                if (n == 0) break              // finished, cut short or in need of a dictionary
                 done += n
             }
             if (done != raw.size) throw ProtocolException("short pixel data")
@@ -214,6 +214,11 @@ object Bsdp {
     fun authProof(token: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String): ByteArray =
         mac(token, "bsmd-auth-v1", serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII))
 
+    /** Sent beside [authProof]: covers the certificate this phone sees, none on the USB cable. */
+    fun channelProof(token: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String,
+                     fingerprint: ByteArray): ByteArray =
+        mac(token, "bsmd-channel-v1", serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII), fingerprint)
+
     fun pairProof(secret: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String): ByteArray =
         mac(secret, "bsmd-pair-v1", serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII))
 
@@ -223,10 +228,27 @@ object Bsdp {
         return digest.digest()
     }
 
-    /** Six digits shown on both screens when pairing by confirmation (covers the certificate seen). */
-    fun sas(fingerprint: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String): String {
-        val d = sha256("bsmd-sas-v1".toByteArray(Charsets.US_ASCII), fingerprint, serverNonce, clientNonce,
-            deviceId.toByteArray(Charsets.US_ASCII))
+    /** What only the computer that holds [token] can answer; covers what it asks this phone to store. */
+    fun welcomeProof(token: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String,
+                     newToken: String, fingerprint: String): ByteArray =
+        mac(token, "bsmd-welcome-v1", serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII),
+            newToken.toByteArray(Charsets.US_ASCII), fingerprint.toByteArray(Charsets.US_ASCII))
+
+    /** Sent before the other side's code nonce is known; the nonce itself is revealed later. */
+    fun commitment(codeNonce: ByteArray): ByteArray =
+        sha256("bsmd-commit-v1".toByteArray(Charsets.US_ASCII), codeNonce)
+
+    /**
+     * Six digits shown on both screens when pairing by confirmation. They cover the certificate
+     * seen and both code nonces, each committed to before the other is revealed: a machine in the
+     * middle can neither show the same code nor look for nonces that give it.
+     */
+    fun sas(fingerprint: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, deviceId: String,
+            appCodeNonce: ByteArray, serverCodeNonce: ByteArray): String {
+        val parts = listOf(fingerprint, serverNonce, clientNonce, deviceId.toByteArray(Charsets.US_ASCII),
+            appCodeNonce, serverCodeNonce)
+        val sized = parts.flatMap { listOf(ByteBuffer.allocate(4).putInt(it.size).array(), it) }
+        val d = sha256("bsmd-sas-v2".toByteArray(Charsets.US_ASCII), *sized.toTypedArray())
         val value = ((d[0].toLong() and 0xFF) shl 24) or ((d[1].toLong() and 0xFF) shl 16) or
             ((d[2].toLong() and 0xFF) shl 8) or (d[3].toLong() and 0xFF)
         return String.format(java.util.Locale.ROOT, "%06d", value % 1_000_000L)

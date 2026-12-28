@@ -10,14 +10,14 @@
   rotation, screen options, touch, media controls, remove pairing).
 
 The pairing secret is generated here and reaches the service only through
-the root-owned command spool (bsm-helper display-command); it is never
-written to the world-readable status file.
+the private command spool of the service (bsm-helper display-command); it is
+never written to the world-readable status file.
 """
 
 import secrets
-import threading
 import time
 import urllib.parse
+import weakref
 
 import gi  # noqa: E402
 
@@ -25,7 +25,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
 
-from bsmd.displays.android import protocol as bsdp  # noqa: E402
+from bsmd.displays.android import aoa, protocol as bsdp  # noqa: E402
+from bsmd.displays.base import DisplayError  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 from gui import components as ui  # noqa: E402
 
@@ -85,6 +86,70 @@ def ago(timestamp):
     return ngettext("{days} day ago", "{days} days ago", days).format(days=days)
 
 
+def request_text(request):
+    return "\n".join((
+        _("Code {code} · {model} · {transport} {address}").format(
+            code=f"{request['code'][:3]} {request['code'][3:]}", model=request.get("model") or "",
+            transport=transport_label(request.get("transport")), address=request.get("address") or ""),
+        # The code leaves this window as soon as it is allowed.
+        _("If the phone shows the same code, confirm it there first, then allow it here.")))
+
+
+class RequestRows:
+    """The phones that ask to connect, in ``group``: a row each, with Refuse and Allow."""
+
+    def __init__(self, page, group):
+        self.page = page
+        self.group = group
+        self.rows = {}
+
+    def update(self, requests):
+        """Rows stay while their request waits, so that the focus on a button does too."""
+        waiting = {request["request"]: request for request in requests}
+        for request_id in [key for key in self.rows if key not in waiting]:
+            self.group.remove(self.rows.pop(request_id))
+        added = [request for key, request in waiting.items() if key not in self.rows]
+        for request in added:
+            row = self._row(request)
+            self.rows[request["request"]] = row
+            self.group.add(row)
+        return added
+
+    def focus(self):
+        for row in self.rows.values():
+            row.refuse.grab_focus()         # never on Allow: Enter must not accept a phone unread
+            return
+
+    def _row(self, request):
+        row = ui.plain_row(_("{name} wants to connect").format(name=request["name"]), request_text(request))
+        row.add_prefix(Gtk.Image.new_from_icon_name("phone-symbolic"))
+        row.add_css_class("android-request")
+        row.refuse = Gtk.Button(label=_("Refuse"), valign=Gtk.Align.CENTER)
+        row.allow = Gtk.Button(label=_("Allow"), valign=Gtk.Align.CENTER)
+        row.allow.add_css_class("suggested-action")
+        row.allow.set_tooltip_text(_("Only if the phone shows the same code"))
+        this = weakref.proxy(self)      # the rows are kept here: they must not keep this in turn
+        buttons = ui.CompactBox(spacing=6, valign=Gtk.Align.CENTER)
+        for button, approved in ((row.refuse, False), (row.allow, True)):
+            button.connect("clicked", lambda b, a=approved: this._decide(b, request["request"], a))
+            buttons.append(button)
+        row.add_suffix(buttons)
+        return row
+
+    def _decide(self, button, request_id, approved):
+        row = self.rows[request_id]
+        other = row.refuse if approved else row.allow
+        other.set_sensitive(False)
+
+        def answered(ok, message):
+            other.set_sensitive(not ok)
+            button.set_sensitive(not ok)
+            if not ok:
+                self.page.window._error(_("The answer did not reach the phone"), message)
+        self.page.command({"action": "android_approve" if approved else "android_deny", "display": "*",
+                           "request": request_id}, button, answered)
+
+
 class AndroidGroup:
     """The "Android phones and tablets" group of My Displays."""
 
@@ -96,10 +161,10 @@ class AndroidGroup:
             title=_("Android phones and tablets"),
             description=_("Install the Big Screen Monitor Display app on the phone and add it here: it becomes one "
                           "more display, with its own theme and settings, and its touchscreen controls the theme."))
-        add = Gtk.Button(label=_("Add Android…"), valign=Gtk.Align.CENTER)
+        add = Adw.ButtonRow(title=_("Add Android…"), start_icon_name="list-add-symbolic")
         add.add_css_class("suggested-action")
-        add.connect("clicked", lambda *_: self.open_pairing())
-        self.group.set_header_suffix(add)
+        add.connect("activated", lambda *_: self.open_pairing())
+        self.group.add(add)
         window = self.window
         self.network = window._switch("android_network", _("Connect over the network (Wi-Fi or Ethernet)"),
                                       _("The computer accepts paired phones on the local network (encrypted, "
@@ -109,144 +174,119 @@ class AndroidGroup:
                                     "debugging needed). USB tethering and USB debugging also work."))
         self.group.add(self.network)
         self.group.add(self.usb)
-        self.state_row = Adw.ActionRow(title=_("Status"), subtitle="—", subtitle_selectable=True)
-        self.state_row.add_css_class("property")
+        self.state_row = ui.info_row(_("Status"))
         self.group.add(self.state_row)
-        self.dynamic = []
-        self._signature = None
+        self.requests = RequestRows(page, self.group)
+        self.paired_rows = {}
+        self._paired = None
         self._usb_signature = None
         self.usb_rows = []
 
     # ------------------------------------------------------------ refresh
-    def update(self):
-        status = (self.window.status or {}).get("android") if self.window.status else None
+    def update(self, phones):
+        """``phones``: those on a USB cable, from the scan in the worker."""
+        status = (self.window.status or {}).get("android")
         self._update_state(status)
-        requests = (status or {}).get("requests") or []
-        paired = (status or {}).get("paired") or []
-        connected = {entry["display_id"]: entry for entry in (status or {}).get("connected") or []}
-        signature = (tuple((r["request"], r["code"]) for r in requests),
-                     tuple((p["display_id"], p.get("name"), p.get("last_transport"),
-                            p["display_id"] in connected) for p in paired))
-        if signature != self._signature:
-            self._signature = signature
-            self._rebuild(requests, paired, connected)
-        self._update_usb(status)
+        self.requests.update((status or {}).get("requests") or [])
+        self._update_paired((status or {}).get("paired") or [],
+                            {entry["display_id"]: entry for entry in (status or {}).get("connected") or []})
+        self._update_usb(phones, status)
         if self.dialog is not None:
-            self.dialog.update(status)
+            self.dialog.update(status or {})
 
-    def _update_usb(self, status):
-        """Phones on a USB cable right now (sysfs, read-only): offer to use one as a display."""
-        from bsmd.displays.android import aoa
-        try:
-            phones = aoa.android_phones()
-        except OSError:
-            phones = []
+    def focus_request(self):
+        self.requests.focus()
+
+    def _update_usb(self, phones, status):
+        """Offer to use a phone on a USB cable as a display."""
         if not self.window.values.get("android_usb", True):
             phones = []
-        signature = tuple((p["path"], p["serial"]) for p in phones)
+        known = {entry.get("usb") for entry in (status or {}).get("paired") or [] if entry.get("usb")}
+        phones = [(phone, aoa.serial_hash(phone["serial"]) in known) for phone in phones]
+        signature = [(phone["path"], phone["serial"], paired) for phone, paired in phones]
         if signature == self._usb_signature:
             return
         self._usb_signature = signature
         for row in self.usb_rows:
             self.group.remove(row)
         self.usb_rows = []
-        known = {entry.get("usb") for entry in (status or {}).get("paired") or [] if entry.get("usb")}
-        for phone in phones:
+        for phone, paired in phones:
             name = " ".join(part for part in (phone.get("manufacturer"), phone.get("product")) if part) or _("Phone")
-            paired = aoa.serial_hash(phone["serial"]) in known
-            row = Adw.ActionRow(title=GLib.markup_escape_text(name),
-                                subtitle=_("On the USB cable · paired") if paired else _("On the USB cable"))
+            row = ui.plain_row(name, _("On the USB cable · paired") if paired else _("On the USB cable"))
             row.add_prefix(Gtk.Image.new_from_icon_name("drive-removable-media-symbolic"))
             button = Gtk.Button(label=_("Use as Display"), valign=Gtk.Align.CENTER)
             button.set_tooltip_text(_("Asks the phone to open the Big Screen Monitor Display app (USB accessory, "
                                       "no debugging)"))
-            button.connect("clicked", lambda _b, p=phone: self._use_usb(p))
+            button.connect("clicked", self._use_usb, phone)
             row.add_suffix(button)
             self.group.add(row)
             self.usb_rows.append(row)
 
-    def _use_usb(self, phone):
-        from bsmd.displays.android import aoa
-        from bsmd.displays.base import DisplayError
-
+    def _use_usb(self, button, phone):
         def work():
             try:
                 aoa.switch_to_accessory(phone)
-                message = _("Confirm on the phone: open Big Screen Monitor Display (tick \"Always\" to make it a "
-                            "permanent display). The first time, allow the code shown here.")
+                return _("Confirm on the phone"), \
+                    _("Open Big Screen Monitor Display there (tick \"Always\" to make it a permanent display). "
+                      "The first time, allow the code shown here.")
             except DisplayError as error:
-                message = _("The phone did not switch: {error}. On the phone, choose \"File transfer\" for USB "
-                            "and make sure the app is installed.").format(error=error)
+                reason = _("{error}. On the phone, choose \"File transfer\" for USB and make sure the app is "
+                           "installed.").format(error=error)
             except Exception as error:  # noqa: BLE001 - permission (no uaccess) and the like
-                message = _("No access to the phone ({error}). Choose \"File transfer\" for USB on the phone "
-                            "and try again.").format(error=error)
-            GLib.idle_add(lambda: self.window.toast(message) and False)
-        threading.Thread(target=work, daemon=True).start()
+                reason = _("No access to the phone ({error}). Choose \"File transfer\" for USB on the phone "
+                           "and try again.").format(error=error)
+            return _("The phone did not switch"), reason
+        # A dialog: the row goes away as the phone changes its USB mode.
+        self.window.run_busy(work, self.window._error, button)
 
     def _update_state(self, status):
         if self.window.status is None:
-            self.state_row.set_subtitle(_("The service is not running."))
+            text = _("The service is not running.")
         elif status is None:
-            self.state_row.set_subtitle(_("This version of the service has no Android support yet; restart it."))
+            text = _("This version of the service has no Android support yet; restart it.")
         elif status.get("error"):
-            self.state_row.set_subtitle(GLib.markup_escape_text(status["error"]))
+            text = status["error"]
         elif status.get("network"):
             addresses = ", ".join(f"{a['address']} ({a['iface']})" if a.get("kind") == "vpn" else a["address"]
                                   for a in status.get("addresses") or []) or "—"
-            self.state_row.set_subtitle(_("Waiting for phones at {addresses} (port {port})").format(
-                addresses=addresses, port=status.get("port")))
+            text = _("Waiting for phones at {addresses} (port {port})").format(
+                addresses=addresses, port=status.get("port"))
         elif status.get("listening"):
-            self.state_row.set_subtitle(_("Network off: only phones on a USB cable can connect."))
+            text = _("Network off: only phones on a USB cable can connect.")
         else:
-            self.state_row.set_subtitle(_("Off: no phone can connect."))
+            text = _("Off: no phone can connect.")
+        self.state_row.set_subtitle(text)
 
-    def _rebuild(self, requests, paired, connected):
-        for row in self.dynamic:
-            self.group.remove(row)
-        self.dynamic = []
-        for request in requests:
-            row = Adw.ActionRow(
-                title=GLib.markup_escape_text(_("{name} wants to connect").format(name=request["name"])),
-                subtitle=GLib.markup_escape_text(_("Code {code} · {model} · {transport} {address}").format(
-                    code=f"{request['code'][:3]} {request['code'][3:]}", model=request.get("model") or "",
-                    transport=transport_label(request.get("transport")), address=request.get("address") or "")))
-            row.add_prefix(Gtk.Image.new_from_icon_name("phone-symbolic"))
-            row.add_css_class("android-request")
-            deny = Gtk.Button(label=_("Refuse"), valign=Gtk.Align.CENTER)
-            deny.connect("clicked", lambda _b, r=request["request"]: self._decide(r, False))
-            allow = Gtk.Button(label=_("Allow"), valign=Gtk.Align.CENTER)
-            allow.add_css_class("suggested-action")
-            allow.set_tooltip_text(_("Only if the phone shows the same code"))
-            allow.connect("clicked", lambda _b, r=request["request"]: self._decide(r, True))
-            row.add_suffix(deny)
-            row.add_suffix(allow)
-            self.group.add(row)
-            self.dynamic.append(row)
+    def _update_paired(self, paired, connected):
+        rows = [(device["display_id"], device.get("name"), device["display_id"] in connected) for device in paired]
+        if rows != self._paired:
+            self._paired = rows
+            for row in self.paired_rows.values():
+                self.group.remove(row)
+            self.paired_rows = {device["display_id"]: self._paired_row(device, device["display_id"] in connected)
+                                for device in paired}
         for device in paired:
             live = connected.get(device["display_id"])
-            where = transport_label(live["transport"]) if live else _("not connected")
-            row = Adw.ActionRow(title=GLib.markup_escape_text(device.get("name") or _("Android")),
-                                subtitle=GLib.markup_escape_text(" · ".join(part for part in (
-                                    " ".join(p for p in (device.get("manufacturer"), device.get("model")) if p),
-                                    where, _("last seen {when}").format(when=ago(device.get("last_seen"))))
-                                    if part)))
-            row.add_prefix(Gtk.Image.new_from_icon_name("phone-symbolic"))
-            if live:
-                row.add_prefix(ui.pill(_("Connected"), "success"))
-            remove = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
-                                tooltip_text=_("Remove pairing"))
-            remove.add_css_class("flat")
-            ui.set_label(remove, _("Remove pairing"))
-            remove.connect("clicked", lambda _b, d=device: self.confirm_revoke(d["display_id"], d.get("name")))
-            row.add_suffix(remove)
-            self.group.add(row)
-            self.dynamic.append(row)
+            self.paired_rows[device["display_id"]].set_subtitle(" · ".join(part for part in (
+                " ".join(p for p in (device.get("manufacturer"), device.get("model")) if p),
+                transport_label(live["transport"]) if live else _("not connected"),
+                _("last seen {when}").format(when=ago(device.get("last_seen")))) if part))
+
+    def _paired_row(self, device, live):
+        row = ui.plain_row(device.get("name") or _("Android"))
+        row.add_prefix(Gtk.Image.new_from_icon_name("phone-symbolic"))
+        if live:
+            row.add_prefix(ui.pill(_("Connected"), "success"))
+        remove = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                            tooltip_text=_("Remove pairing"))
+        remove.add_css_class("flat")
+        ui.set_label(remove, _("Remove pairing"))
+        remove.connect("clicked", lambda _b: self.confirm_revoke(device["display_id"], device.get("name")))
+        row.add_suffix(remove)
+        self.group.add(row)
+        return row
 
     # ------------------------------------------------------------ actions
-    def _decide(self, request_id, approved):
-        self.page.command({"action": "android_approve" if approved else "android_deny", "display": "*",
-                           "request": request_id})
-
     def confirm_revoke(self, display_id, name):
         dialog = Adw.AlertDialog(
             heading=_("Remove {name}?").format(name=name or _("this phone")),
@@ -265,92 +305,134 @@ class AndroidGroup:
             self.window._error(_("The service is not running"),
                                _("Start the monitoring service, then add the phone."))
             return
-        self.dialog = PairDialog(self)
-        self.dialog.present()
+        if self.dialog is None:
+            self.dialog = PairDialog(self)
+            self.dialog.present()
 
 
 class PairDialog:
-    """QR code + instructions while a single-use pairing ticket is open."""
+    """Adds a phone: the QR code of a single-use ticket, or a code to compare without it.
+
+    A ticket is asked from the service (which may need a password) only when the person
+    opens the dialog or presses its button, never by a timer."""
 
     def __init__(self, group):
         self.group = group
         self.window = group.window
-        self.ticket = None
-        self.secret = None
+        self.ticket = None              # (id, secret) the service accepted
         self.expires = 0.0
-        self.paired_before = None
+        self.asking = False
+        self.error = None
+        self.added = None               # name of the phone that was just paired
+        self.paired = None              # display ids already seen as paired
+        self.status = {}
+        self._qr_text = None
+        self._timer = None
+        this = weakref.proxy(self)      # the widgets are kept here: they must not keep this in turn
         self.dialog = Adw.Dialog(title=_("Add Android"), content_width=560)
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(Adw.HeaderBar())
+        # Outside the scrolled part: a request is seen wherever the person is reading.
+        self.requests_group = Adw.PreferencesGroup(margin_start=24, margin_end=24, margin_bottom=12, visible=False)
+        self.requests = RequestRows(group.page, self.requests_group)
+        toolbar.add_top_bar(self.requests_group)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=12, margin_bottom=24,
                       margin_start=24, margin_end=24)
-        self.steps = ui.caption(
+        self.steps = ui.caption("", dim=False)
+        self.steps.set_markup(
             _("1. Install the Big Screen Monitor Display app on the phone ({url}).\n"
               "2. Connect the phone to the same network as this computer.\n"
               "3. Point the phone's camera at this code and open the link, or open the app and tap "
-              "\"Scan the code\".").format(url=APP_URL), dim=False)
-        # the long download URL must wrap inside the dialog, and can be copied
+              "\"Scan the code\".").format(url=f'<a href="{APP_URL}">{APP_URL}</a>'))
+        # the long download URL must wrap inside the dialog
         self.steps.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self.steps.set_selectable(True)
         box.append(self.steps)
+        self.stack = Gtk.Stack(vhomogeneous=False)
+        self.stack.add_named(Adw.StatusPage(title=_("Waiting for authorization…"),
+                                            child=Adw.Spinner(height_request=32)), "asking")
+        code = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN, height_request=280,
                                    halign=Gtk.Align.CENTER, width_request=280)
         self.picture.update_property([Gtk.AccessibleProperty.LABEL], [_("Pairing QR code")])
-        box.append(self.picture)
+        code.append(self.picture)
         self.countdown = ui.caption("", xalign=0.5)
-        box.append(self.countdown)
+        code.append(self.countdown)
+        self.stack.add_named(code, "code")
+        self.message = Adw.StatusPage()
+        self.message.add_css_class("compact")
+        self.button = Gtk.Button(halign=Gtk.Align.CENTER)
+        self.button.add_css_class("pill")
+        self.button.add_css_class("suggested-action")
+        self.button.connect("clicked", lambda _b: this._pressed())
+        self.message.set_child(self.button)
+        self.stack.add_named(self.message, "message")
+        box.append(self.stack)
         self.network_banner = Adw.Banner(title=_("Connections over the network are off."),
                                          button_label=_("Switch on"), revealed=False)
-        self.network_banner.connect("button-clicked", lambda *_: self._enable_network())
+        self.network_banner.connect("button-clicked", lambda _b: this._enable_network())
         box.append(self.network_banner)
-        manual = Adw.PreferencesGroup(
+        self.manual = Adw.PreferencesGroup(
             title=_("Without the camera"),
             description=_("In the app, choose this computer in the list (or add it by address). This window then "
                           "shows a code: allow it only if the phone shows the same code."))
-        self.address_row = Adw.ActionRow(title=_("Address of this computer"), subtitle="—", subtitle_selectable=True)
-        self.address_row.add_css_class("property")
-        manual.add(self.address_row)
-        self.fp_row = Adw.ActionRow(title=_("Certificate fingerprint"), subtitle="—", subtitle_selectable=True)
-        self.fp_row.add_css_class("property")
-        manual.add(self.fp_row)
-        box.append(manual)
-        self.result = Adw.StatusPage(icon_name="emblem-ok-symbolic", visible=False)
-        box.append(self.result)
-        scroll = Gtk.ScrolledWindow(child=box, propagate_natural_height=True,
-                                    hscrollbar_policy=Gtk.PolicyType.NEVER)
-        toolbar.set_content(scroll)
+        self.address_row = ui.info_row(_("Address of this computer"))
+        self.manual.add(self.address_row)
+        self.fp_row = ui.info_row(_("Certificate fingerprint"))
+        self.manual.add(self.fp_row)
+        box.append(self.manual)
+        toolbar.set_content(Gtk.ScrolledWindow(child=box, propagate_natural_height=True,
+                                               hscrollbar_policy=Gtk.PolicyType.NEVER))
         self.dialog.set_child(toolbar)
-        self.dialog.connect("closed", lambda *_: self._closed())
-        self._timer = None
+        self.dialog.connect("closed", lambda _d: this._closed())
 
     def present(self):
-        self._new_ticket()
+        self.update((self.window.status or {}).get("android") or {})
+        if self.status.get("network"):
+            self._ask()
         self.dialog.present(self.window)
-        self._timer = GLib.timeout_add_seconds(1, self._tick)
 
-    def _new_ticket(self):
-        self.ticket = secrets.token_hex(8)
-        self.secret = bsdp.b64e(secrets.token_bytes(18))
-        self.expires = time.monotonic() + PAIR_SECONDS
-        self.group.page.command({"action": "android_pair_open", "display": "*", "ticket": self.ticket,
-                                 "secret": self.secret, "seconds": PAIR_SECONDS}, quiet=True)
-        self.update((self.window.status or {}).get("android"))
+    # ------------------------------------------------------------ the ticket
+    def _pressed(self):
+        self.added = None
+        if self._remaining() > 0:
+            self._show()                # another phone can still use the code on screen before
+        else:
+            self._ask()
 
+    def _ask(self):
+        ticket = (secrets.token_hex(8), bsdp.b64e(secrets.token_bytes(18)))
+        self.asking, self.error, self.ticket = True, None, None
+        self._show()
+
+        def answered(ok, message):
+            if self.group.dialog is not self:
+                return                  # closed meanwhile: nobody has the secret, and the ticket expires
+            self.asking = False
+            if ok:
+                self.ticket, self.expires = ticket, time.monotonic() + PAIR_SECONDS
+            else:
+                self.error = message or _("Unknown error")
+            self._show()
+        self.group.page.command({"action": "android_pair_open", "display": "*", "ticket": ticket[0],
+                                 "secret": ticket[1], "seconds": PAIR_SECONDS}, done=answered)
+
+    def _remaining(self):
+        return max(0, int(self.expires - time.monotonic())) if self.ticket else 0
+
+    # ------------------------------------------------------------ what is shown
     def update(self, status):
-        status = status or {}
-        paired = {p["display_id"]: p for p in status.get("paired") or []}
-        if self.paired_before is None:
-            self.paired_before = set(paired)
-        new = [p for key, p in paired.items() if key not in self.paired_before]
+        self.status = status
+        for request in self.requests.update(status.get("requests") or []):
+            self.dialog.announce(_("{name} wants to connect").format(name=request["name"]) + ". " +
+                                 request_text(request), Gtk.AccessibleAnnouncementPriority.HIGH)
+        self.requests_group.set_visible(bool(self.requests.rows))
+        paired = {device["display_id"]: device for device in status.get("paired") or []}
+        new = [device for key, device in paired.items() if self.paired is not None and key not in self.paired]
+        self.paired = set(paired)
         if new:
-            self.paired_before = set(paired)
-            self.result.set_title(_("{name} added").format(name=new[0].get("name") or _("Phone")))
-            self.result.set_description(_("It now appears in My Displays. Another phone can use the new code."))
-            self.result.set_visible(True)
-            self._new_ticket()
-            return
-        network = bool(status.get("network"))
-        self.network_banner.set_revealed(not network)
+            self.added = new[0].get("name") or _("Phone")
+            if not status.get("pairing_open"):
+                self.ticket = None      # that phone used it
         addresses = [entry["address"] for entry in status.get("addresses") or []]
         port = status.get("port") or 7717
         self.address_row.set_subtitle(", ".join(f"{a}:{port}" for a in addresses) or
@@ -358,49 +440,88 @@ class PairDialog:
         fingerprint = status.get("fingerprint") or ""
         self.fp_row.set_subtitle(" ".join(fingerprint[i:i + 4] for i in range(0, min(len(fingerprint), 24), 4))
                                  or "—")
-        if status.get("server_id") and network:
-            texture = qr_texture(pairing_url(status, self.ticket, self.secret))
-            if texture is not None:
-                self.picture.set_paintable(texture)
-                self.picture.set_visible(True)
-            else:
-                self.picture.set_visible(False)
-                self.countdown.set_label(_("Install python-qrcode to see the QR code; the manual way below works "
-                                           "without it."))
-                return
+        self._show()
+
+    def _show(self):
+        network = bool(self.status.get("network"))
+        self.network_banner.set_revealed(not network and not self.added)
+        self.steps.set_visible(not self.added)
+        self.manual.set_visible(not self.added)
+        self.stack.set_visible(network or self.added is not None)
+        if self.added:
+            self._say("object-select-symbolic", _("{name} added").format(name=self.added),
+                      _("It now appears in My Displays."), _("Add Another"))
+        elif self.asking:
+            self.stack.set_visible_child_name("asking")
+        elif self.error:
+            self._say("dialog-error-symbolic", _("The pairing code could not be created"), self.error,
+                      _("Try Again"))
+        elif self._remaining():
+            self._draw_code()
+        elif self.ticket:
+            self._say("dialog-information-symbolic", _("This code expired"), "", _("Show a New Code"))
         else:
-            self.picture.set_visible(False)
+            self._say("phone-symbolic", _("Pair with a QR code"), "", _("Show the Code"))
+
+    def _say(self, icon, title, description, action):
+        self.message.set_icon_name(icon)
+        self.message.set_title(GLib.markup_escape_text(title))
+        self.message.set_description(GLib.markup_escape_text(description))
+        self.button.set_label(action)
+        self.stack.set_visible_child_name("message")
+
+    def _draw_code(self):
+        self.stack.set_visible_child_name("code")
+        text = pairing_url(self.status, *self.ticket)
+        if text != self._qr_text:
+            self._qr_text = text
+            texture = qr_texture(text)
+            self.picture.set_paintable(texture)
+            self.picture.set_visible(texture is not None)
+        if not self.picture.get_visible():
+            self.countdown.set_label(_("Install python-qrcode to see the QR code; the manual way below works "
+                                       "without it."))
+            return
+        self._count_down()
+        if self._timer is None:
+            self._timer = GLib.timeout_add_seconds(1, self._tick)
+
+    def _count_down(self):
+        remaining = self._remaining()
+        self.countdown.set_label(_("This code expires in {minutes}:{seconds:02d}").format(
+            minutes=remaining // 60, seconds=remaining % 60))
 
     def _tick(self):
-        remaining = int(self.expires - time.monotonic())
-        if remaining <= 0:
-            self._new_ticket()
-            remaining = PAIR_SECONDS
-        if self.picture.get_visible():
-            self.countdown.set_label(_("This code changes in {minutes}:{seconds:02d}").format(
-                minutes=remaining // 60, seconds=remaining % 60))
-        return True
+        if self._remaining() and self.stack.get_visible_child_name() == "code":
+            self._count_down()
+            return GLib.SOURCE_CONTINUE
+        self._timer = None
+        self._show()
+        return GLib.SOURCE_REMOVE
 
+    # ------------------------------------------------------------ end
     def _enable_network(self):
         self.window._set("android_network", True)
-        self.window.toast(_("Press Apply to let phones connect over the network."))
+        self.dialog.close()
+        self.window.toast(_("Press Apply to let phones connect over the network, then add the phone again."))
 
     def _closed(self):
         if self._timer is not None:
             GLib.source_remove(self._timer)
-            self._timer = None
-        self.group.page.command({"action": "android_pair_close", "display": "*"}, quiet=True)
+        if self._remaining():
+            # If this one is refused the ticket still ends by itself, in minutes.
+            self.group.page.command({"action": "android_pair_close", "display": "*"}, done=lambda *_: None)
         self.group.dialog = None
 
 
 def detail_rows(page, group, display_id, own):
     """Rows of an Android display's own page."""
     group.add(page._combo(_("Picture quality"), [(k, _(v)) for k, v in QUALITY], own.get("android_quality", "auto"),
-                          lambda value: page._set(display_id, "android_quality", None if value == "auto" else value),
+                          lambda value: page.edit(display_id, "android_quality", None if value == "auto" else value),
                           _("Charts and text are always sent without loss; this affects photos and wallpapers.")))
     group.add(page._combo(_("Drawing size"), [(k, _(v)) for k, v in RESOLUTION],
                           own.get("android_resolution", "auto"),
-                          lambda value: page._set(display_id, "android_resolution",
+                          lambda value: page.edit(display_id, "android_resolution",
                                                   None if value == "auto" else value),
                           _("Themes are drawn at this size and scaled to the screen: smaller is lighter for the "
                             "computer and the network.")))
@@ -416,7 +537,7 @@ def detail_rows(page, group, display_id, own):
             ("touch_media", _("Media controls on the touchscreen"),
              _("Big Media Player: play, pause, next and volume on the phone (only what the player offers)."), True)):
         row = Adw.SwitchRow(title=title, subtitle=subtitle, active=own.get(key, default))
-        row.connect("notify::active", lambda r, _p, k=key, d=default: page._set(
+        row.connect("notify::active", lambda r, _p, k=key, d=default: page.edit(
             display_id, k, None if r.get_active() == d else r.get_active()))
         group.add(row)
     remove = Adw.ActionRow(title=_("Remove pairing"), subtitle=_("The phone has to be added again"),

@@ -9,11 +9,12 @@ import threading
 import time
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from bsmd import frames
 from bsmd.displays import discovery, registry
-from bsmd.displays.base import DisplayError, NOT_FOUND
+from bsmd.displays.base import DISCONNECTED, DisplayError, NOT_FOUND
 from bsmd.displays.foston import protocol as fsp
 from bsmd.displays.foston.driver import LINUX_MODEL, FostonLinuxDisplay
 from bsmd.displays.foston.emulator import EmulatedDevice
@@ -116,6 +117,37 @@ def test_tcp_transport_reports_missing_app():
         assert error.kind == NOT_FOUND
     else:
         raise AssertionError("connecting to a closed port must fail")
+
+
+def test_goodbye_never_waits_for_a_full_socket():
+    ours, theirs = socket.socketpair()
+    ours.setblocking(False)
+    with pytest.raises(BlockingIOError):
+        while True:
+            ours.send(bytes(65536))
+    ours.settimeout(5.0)
+    link = TcpTransport("127.0.0.1", 1)
+    link.sock = ours
+    started = time.monotonic()
+    link.write_now(b"bye")
+    assert time.monotonic() - started < 1.0
+    ours.close()
+    theirs.close()
+
+
+def test_connection_closed_by_the_device_is_reported():
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    transport = TcpTransport("127.0.0.1", server.getsockname()[1]).open()
+    server.accept()[0].close()
+    server.close()
+    try:
+        with pytest.raises(DisplayError) as error:
+            transport.read(1)
+        assert error.value.kind == DISCONNECTED
+    finally:
+        transport.close()
 
 
 def test_bigfoston_gadget_is_recognised_only_by_its_serial():

@@ -29,7 +29,6 @@ Classe no registro: **A** (vídeo, toque e reconexão comprovados no aparelho).
 | GUI (Meus Displays) | `displays_page.py`: toque, teste, calibração, instalador do cliente |
 | Regra udev restrita | `usr/lib/udev/rules.d/70-big-screen-monitor-display.rules` |
 | Testes | `tests/test_foston.py` (37) |
-| Laboratório | `foston-monitor/` (backup, toolchain, bancadas, logs) |
 
 ## Decisões principais
 

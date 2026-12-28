@@ -4,48 +4,57 @@ Sources
     file://  local files the user can read (players write covers to caches);
              regular files only, size limited.
     data:    inline base64 images (some browsers).
-    http(s): fetched with a timeout, a byte limit and at most 3 redirects;
-             every hop must be http(s) and must not resolve to a loopback,
-             private, link-local or multicast address (a player cannot make the
-             agent probe the local network).
+    http(s): fetched with a byte limit, a time limit for the whole download and
+             at most 3 redirects; every hop must be http(s), and the connection
+             goes to an address that was checked: never loopback, private,
+             shared (100.64.0.0/10), link-local or multicast, so a player cannot
+             make the agent probe the local network. Proxies are not used: they
+             would resolve the name themselves. The system resolver keeps its own
+             time limit: a lookup in course is not interrupted by ours.
 Processing
     Decoded with Pillow under a pixel limit, only common still-image formats,
     reduced to ``MAX_SIDE`` and converted to raw RGB. The service receives
     those pixels, never a file, so it never runs an image decoder on data
     coming from the session.
 Cache
-    Processed PNGs in ``$XDG_CACHE_HOME/big-screen-monitor-display/art``
-    (bounded by count and size) plus a small in-memory LRU.
+    Processed PNGs of remote covers in
+    ``$XDG_CACHE_HOME/big-screen-monitor-display/art`` (bounded by count and
+    size) plus a small in-memory LRU. A local file stays out of the disk and is
+    identified by its time and size too: players write each cover over the last.
 
 Loading runs in worker threads; results return through ``GLib.idle_add``.
 """
 
 import base64
 import collections
+import contextlib
 import hashlib
 import io
 import ipaddress
 import logging
 import os
 import socket
-import threading
 import stat
-import urllib.error
+import threading
+import time
 import urllib.parse
-import urllib.request
 
 from PIL import Image
-
-from . import model
 
 log = logging.getLogger("bsmd.media")
 
 MAX_SIDE = 240
 MAX_BYTES = 6 * 1024 * 1024
+MAX_URL = MAX_BYTES * 4 // 3 + 200     # a data: URL carries the image itself
+MAX_ADDRESS = 16384                    # a file or http(s) URL; the longest path, percent-encoded, fits
 MAX_PIXELS = 40_000_000
-TIMEOUT = 6.0
+MAX_WEBP_PIXELS = 4096 * 4096          # its decoder holds four copies of the image
+TIMEOUT = 6.0             # one answer of the server
+DEADLINE = 20.0           # the whole download, redirects included, except the name lookups
+FAILED_FOR = 60.0         # a cover that failed is asked for again after this
 MAX_REDIRECTS = 3
-FORMATS = {"JPEG", "PNG", "WEBP", "GIF", "BMP"}
+MAX_ERROR = 200           # an error may quote the address, up to MAX_URL long
+FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP")
 DISK_FILES = 300
 DISK_BYTES = 40 * 1024 * 1024
 MEMORY = 24
@@ -57,7 +66,7 @@ class ArtError(Exception):
 
 
 def art_id(url):
-    return hashlib.sha1(url.encode("utf-8", "replace")).hexdigest()[:20]
+    return hashlib.sha1(url.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:20]
 
 
 def cache_dir():
@@ -67,80 +76,167 @@ def cache_dir():
 
 # ---------------------------------------------------------------- fetching
 
-def _public_host(host):
-    """True when every address of ``host`` is a public unicast address."""
+def is_public(address):
+    """True for a unicast address of the internet, also when IPv6 only wraps an IPv4 one."""
+    address = getattr(address, "ipv4_mapped", None) or address
+    if (address.is_multicast or address.is_reserved or getattr(address, "is_site_local", False)
+            or getattr(address, "sixtofour", None) is not None):
+        return False
+    return address.is_global
+
+
+def public_addresses(host):
+    """The addresses of ``host``; ArtError unless every one of them is public."""
     try:
-        infos = socket.getaddrinfo(host, None)
-    except (OSError, UnicodeError):
-        return False
-    if not infos:
-        return False
-    for info in infos:
-        try:
-            address = ipaddress.ip_address(info[4][0].split("%")[0])
-        except ValueError:
-            return False
-        if (address.is_private or address.is_loopback or address.is_link_local or address.is_multicast
-                or address.is_reserved or address.is_unspecified):
-            return False
-    return True
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as error:
+        raise ArtError(f"cannot resolve {host}: {error}") from None
+    addresses = list(dict.fromkeys(info[4][0] for info in infos))
+    if not addresses or not all(is_public(ipaddress.ip_address(address)) for address in addresses):
+        raise ArtError("address not allowed")
+    return addresses
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+def split_address(url):
+    if len(url) > MAX_ADDRESS:             # urlsplit remembers the last 128 addresses whole
+        raise ArtError("address too long")
+    return urllib.parse.urlsplit(url)
 
 
-def check_remote_url(url, resolve=_public_host):
-    parsed = urllib.parse.urlsplit(url)
+def check_remote_url(url):
+    try:
+        parsed = split_address(url)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as error:
+        raise ArtError(f"bad URL: {error}") from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ArtError("only http(s) URLs are fetched")
     if parsed.username or parsed.password:
         raise ArtError("credentials in URL")
-    if not resolve(parsed.hostname):
-        raise ArtError("address not allowed")
-    return parsed
+    return parsed, port
 
 
-def fetch_remote(url, resolve=_public_host, opener=None):
-    opener = opener or urllib.request.build_opener(_NoRedirect)
-    for _hop in range(MAX_REDIRECTS + 1):
-        check_remote_url(url, resolve)
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "image/*"})
+class _Wire(io.RawIOBase):
+    """The connected socket as http.client uses it, with one deadline over every read."""
+
+    def __init__(self, sock, deadline):
+        self.sock = sock
+        self.deadline = deadline
+
+    def makefile(self, _mode):
+        return io.BufferedReader(_Wire(self.sock, self.deadline))
+
+    def sendall(self, data):
+        self.sock.sendall(data)
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        self.sock.settimeout(_time_left(self.deadline))
+        return self.sock.recv_into(buffer)
+
+
+def _time_left(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("the server is too slow")
+    return min(TIMEOUT, left)
+
+
+def _tls_context():
+    import ssl
+    return ssl.create_default_context()
+
+
+def _connect(addresses, port, deadline):
+    problem = None
+    for address in addresses:
         try:
-            response = opener.open(request, timeout=TIMEOUT)
-        except urllib.error.HTTPError as error:
-            if error.code in (301, 302, 303, 307, 308) and error.headers.get("Location"):
-                url = urllib.parse.urljoin(url, error.headers["Location"])
-                continue
-            raise ArtError(f"HTTP {error.code}") from None
-        except (urllib.error.URLError, OSError, ValueError) as error:
-            raise ArtError(f"download failed: {error}") from None
-        with response:
+            return socket.create_connection((address, port), timeout=_time_left(deadline))
+        except OSError as error:
+            problem = error
+    raise problem
+
+
+def _get(parsed, port, addresses, deadline):
+    """(status, Location, body) of one hop. Only ``addresses`` are connected to; the
+    name serves for the Host header and for the certificate."""
+    import http.client            # loaded with the first remote cover only
+    connection = http.client.HTTPConnection(parsed.hostname, port)
+    if parsed.scheme == "https":
+        connection.default_port = http.client.HTTPS_PORT
+    sock = _connect(addresses, port, deadline)
+    try:
+        if parsed.scheme == "https":
+            sock.settimeout(_time_left(deadline))
+            sock = _tls_context().wrap_socket(sock, server_hostname=parsed.hostname)
+        connection.sock = _Wire(sock, deadline)
+        target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+        connection.request("GET", urllib.parse.quote(target, safe="/?&=%:@!$'()*+,;~[]"),
+                           headers={"User-Agent": USER_AGENT, "Accept": "image/*", "Connection": "close"})
+        with connection.getresponse() as response:
+            if response.status != 200:
+                return response.status, response.headers.get("Location"), b""
             length = response.headers.get("Content-Length")
             if length and length.isdigit() and int(length) > MAX_BYTES:
                 raise ArtError("image too large")
             data = response.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES:
-            raise ArtError("image too large")
-        return data
+            if len(data) > MAX_BYTES:
+                raise ArtError("image too large")
+            return response.status, None, data
+    except http.client.HTTPException as error:
+        raise ArtError(f"download failed: {error!r}") from None
+    finally:
+        sock.close()
+
+
+def fetch_remote(url, resolve=public_addresses):
+    deadline = time.monotonic() + DEADLINE
+    for _hop in range(MAX_REDIRECTS + 1):
+        parsed, port = check_remote_url(url)
+        try:
+            status, location, data = _get(parsed, port, resolve(parsed.hostname), deadline)
+        except (OSError, ValueError) as error:
+            raise ArtError(f"download failed: {error}") from None
+        if status == 200:
+            return data
+        if status not in (301, 302, 303, 307, 308) or not location:
+            raise ArtError(f"HTTP {status}")
+        url = urllib.parse.urljoin(url, location)
     raise ArtError("too many redirects")
 
 
-def read_local(url):
-    path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+def local_file(url):
+    """(path, identifier) of a ``file://`` cover."""
+    parsed = split_address(url)
+    if parsed.netloc not in ("", "localhost"):
+        raise ArtError("the file is on another computer")
+    path = urllib.parse.unquote(parsed.path)
     if not os.path.isabs(path):
         raise ArtError("relative path")
     try:
         info = os.stat(path)
     except OSError as error:
         raise ArtError(f"cannot read {path}: {error.strerror}") from None
+    except ValueError:
+        raise ArtError("bad path") from None
     if not stat.S_ISREG(info.st_mode):
         raise ArtError("not a regular file")
     if info.st_size > MAX_BYTES:
         raise ArtError("image too large")
-    with open(path, "rb") as handle:
-        return handle.read(MAX_BYTES + 1)
+    return path, art_id(f"{url}\n{info.st_mtime_ns}\n{info.st_size}")
+
+
+def read_local(path):
+    try:
+        # Without blocking: the file may have become a pipe since local_file looked at it.
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ArtError("not a regular file")
+            return handle.read(MAX_BYTES)
+    except OSError as error:
+        raise ArtError(f"cannot read {path}: {error.strerror}") from None
 
 
 def read_data_url(url):
@@ -155,41 +251,44 @@ def read_data_url(url):
         raise ArtError("bad base64") from None
 
 
-def fetch(url, resolve=_public_host):
-    scheme = urllib.parse.urlsplit(url).scheme.lower()
+def is_local(url):
+    return url[:5].lower() == "file:"
+
+
+def fetch(url):
+    scheme = url.partition(":")[0][:20].lower()
     if scheme == "file":
-        return read_local(url)
+        return read_local(local_file(url)[0])
     if scheme == "data":
         return read_data_url(url)
     if scheme in ("http", "https"):
-        return fetch_remote(url, resolve)
+        return fetch_remote(url)
     raise ArtError(f"unsupported scheme {scheme!r}")
+
+
+_DECODING = threading.Lock()       # a cover near MAX_PIXELS takes 160 MB: one at a time
 
 
 def normalize(data, max_side=MAX_SIDE):
     """Validated, reduced RGB image from encoded bytes."""
     try:
-        with Image.open(io.BytesIO(data)) as image:
-            if image.format not in FORMATS:
-                raise ArtError(f"format {image.format} not accepted")
-            if image.width * image.height > MAX_PIXELS:
+        with _DECODING, Image.open(io.BytesIO(data), formats=FORMATS) as image:
+            if image.width * image.height > (MAX_WEBP_PIXELS if image.format == "WEBP" else MAX_PIXELS):
                 raise ArtError("image too large")
             image.draft("RGB", (max_side * 2, max_side * 2))
-            image = image.convert("RGBA")
-            background = Image.new("RGBA", image.size, (0, 0, 0, 255))
-            image = Image.alpha_composite(background, image).convert("RGB")
+            if image.mode not in ("RGB", "L"):
+                # Pillow converts the whole image to weigh transparency: sample it down first.
+                image.thumbnail((max_side * 4, max_side * 4), Image.Resampling.NEAREST)
+                image = image.convert("RGBA")
             image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-            return image
-    except ArtError:
-        raise
+            if image.mode == "RGBA":
+                image = Image.alpha_composite(Image.new("RGBA", image.size, (0, 0, 0, 255)), image)
+            return image.convert("RGB")
     except (OSError, ValueError, Image.DecompressionBombError, SyntaxError) as error:
         raise ArtError(f"invalid image: {error}") from None
 
 
 def to_message(identifier, image):
-    image = image.convert("RGB")
-    if max(image.size) > model.MAX_ART_SIDE:
-        image.thumbnail((model.MAX_ART_SIDE, model.MAX_ART_SIDE))
     return {"type": "art", "id": identifier, "w": image.width, "h": image.height,
             "rgb": base64.b64encode(image.tobytes()).decode("ascii")}
 
@@ -202,24 +301,35 @@ class ArtCache:
         self.memory = collections.OrderedDict()
         self.lock = threading.Lock()
 
-    def get(self, identifier):
+    def recall(self, identifier):
+        """The image if it is in memory."""
         with self.lock:
             image = self.memory.get(identifier)
             if image is not None:
                 self.memory.move_to_end(identifier)
-                return image
+            return image
+
+    def get(self, identifier):
+        image = self.recall(identifier)
+        if image is not None:
+            return image
         path = os.path.join(self.directory, f"{identifier}.png")
         try:
-            with Image.open(path) as cached:
+            with Image.open(path, formats=("PNG",)) as cached:
                 image = cached.convert("RGB")
             os.utime(path)
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return None
-        self._remember(identifier, image)
+        except (OSError, ValueError, SyntaxError) as error:       # damaged: downloaded again
+            log.debug("art cache file %s dropped: %s", identifier, error)
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            return None
+        self.remember(identifier, image)
         return image
 
     def put(self, identifier, image):
-        self._remember(identifier, image)
+        self.remember(identifier, image)
         try:
             os.makedirs(self.directory, mode=0o700, exist_ok=True)
             tmp = os.path.join(self.directory, f".{identifier}.tmp")
@@ -229,7 +339,7 @@ class ArtCache:
         except OSError as error:
             log.debug("art cache write failed: %s", error)
 
-    def _remember(self, identifier, image):
+    def remember(self, identifier, image):
         with self.lock:
             self.memory[identifier] = image
             self.memory.move_to_end(identifier)
@@ -273,7 +383,8 @@ class ArtCache:
 class ArtLoader:
     """Loads URLs in background threads (at most ``WORKERS`` at once, newest first).
 
-    ``on_done(identifier, image_or_None, error)`` is called on the GLib main loop.
+    ``on_done(url, identifier, image_or_None, error)`` is called on the GLib main
+    loop after every ``request``; two for a cover being loaded share one answer.
     """
 
     WORKERS = 2
@@ -282,9 +393,9 @@ class ArtLoader:
         self.on_done = on_done
         self.cache = cache or ArtCache()
         self.schedule = schedule
-        self.pending = collections.OrderedDict()
+        self.pending = collections.OrderedDict()      # url -> None
         self.running = set()
-        self.failed = {}
+        self.failed = {}                              # id of a remote cover -> (error, when)
         self.lock = threading.Lock()
 
     def _post(self, *args):
@@ -294,48 +405,75 @@ class ArtLoader:
             from gi.repository import GLib
             GLib.idle_add(lambda: self.on_done(*args) and False)
 
-    def request(self, url):
-        """Identifier for ``url``; the image arrives through ``on_done`` (maybe at once)."""
-        identifier = art_id(url)
-        image = self.cache.get(identifier)
-        if image is not None:
-            self._post(identifier, image, "")
-            return identifier
+    def keep(self, urls):
+        """Forget the covers that wait for a worker and are not in ``urls``: nobody
+        shows them any more, and each address may carry the image itself."""
         with self.lock:
-            if identifier in self.running or identifier in self.pending:
-                return identifier
-            if identifier in self.failed:
-                return identifier
-            self.pending[identifier] = url
-            self.pending.move_to_end(identifier, last=False)
-            self._start_workers()
-        return identifier
+            for url in self.pending.keys() - urls:
+                del self.pending[url]
+
+    def request(self, url):
+        identifier = art_id(url)
+        with self.lock:
+            error, when = self.failed.get(identifier, ("", 0.0))
+            if error and time.monotonic() - when > FAILED_FOR:
+                del self.failed[identifier]
+                error = ""
+            if not error:
+                # A local file may have changed since the read in course began: read it once more.
+                if url not in self.running or is_local(url):
+                    self.pending[url] = None
+                    self.pending.move_to_end(url, last=False)
+                    self._start_workers()
+                return
+        self._post(url, identifier, None, error)
 
     def _start_workers(self):
-        while self.pending and len(self.running) < self.WORKERS:
-            identifier, url = self.pending.popitem(last=False)
-            self.running.add(identifier)
-            threading.Thread(target=self._work, args=(identifier, url), name="art", daemon=True).start()
+        for url in list(self.pending):
+            if len(self.running) >= self.WORKERS:
+                return
+            if url in self.running:
+                continue
+            del self.pending[url]
+            self.running.add(url)
+            threading.Thread(target=self._work, args=(url,), name="art", daemon=True).start()
 
-    def _work(self, identifier, url):
-        image, error = None, ""
-        try:
+    def _load(self, url):
+        """(identifier, image) of ``url``, from the cache when it is there."""
+        if is_local(url):
+            path, identifier = local_file(url)
+            image = self.cache.recall(identifier)
+            if image is None:
+                image = normalize(read_local(path))
+                self.cache.remember(identifier, image)
+            return identifier, image
+        identifier = art_id(url)
+        image = self.cache.get(identifier)
+        if image is None:
             image = normalize(fetch(url))
             self.cache.put(identifier, image)
+        return identifier, image
+
+    def _work(self, url):
+        identifier, image, error = art_id(url), None, ""
+        try:
+            identifier, image = self._load(url)
         except ArtError as problem:
             error = str(problem)
         except Exception as problem:  # noqa: BLE001 - a broken image must not kill the agent
             error = repr(problem)
-        with self.lock:
-            self.running.discard(identifier)
-            if error:
-                self.failed[identifier] = error
-                if len(self.failed) > 200:
-                    self.failed.clear()
-            self._start_workers()
+        error = error[:MAX_ERROR]
         if error:
             log.info("album art unavailable (%s): %s", url[:120], error)
-        self._post(identifier, image, error)
+        with self.lock:
+            self.running.discard(url)
+            if error and not is_local(url):
+                self.failed[identifier] = (error, time.monotonic())
+                if len(self.failed) > 200:
+                    self.failed.pop(next(iter(self.failed)))
+            # Before the next worker starts: a newer read of the same file must answer last.
+            self._post(url, identifier, image, error)
+            self._start_workers()
 
     def retry_failed(self):
         with self.lock:

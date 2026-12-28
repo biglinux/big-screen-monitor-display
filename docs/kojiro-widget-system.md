@@ -5,7 +5,7 @@
 | Tipo | Estilos | Dados (de onde vêm) |
 | --- | --- | --- |
 | `cpu` | anel, semicírculo, arco, anel duplo, medidor, barras, gráficos, texto, HUD | uso total, temperatura (pacote ou sensor escolhido), frequência, modelo |
-| `gpu` | idem | uso, temperatura, frequência, VRAM, potência, nome; GPU automática = a de maior VRAM (dedicada) ou índice fixo |
+| `gpu` | idem | uso, temperatura, frequência, VRAM, potência, nome; GPU automática = a de maior VRAM (dedicada) ou índice fixo; o SmartMonitor mostra uma placa só, a do display, em todos os elementos |
 | `ram` / `swap` / `vram` | barras, segmentada, degradê, vertical, termômetro, anel, semicírculo, gráfico, texto | usado/total e %; RAM = memória não recuperável (psutil `used`); sem swap → "sem swap" ou oculto |
 | `fan` | ícone girando, anel, texto | RPM; % só pelo PWM (0–255) do mesmo chip — nunca estimada a partir do RPM |
 | `encdec` | texto, barra, anel | AMD VCN (codificação+decodificação em um valor); em placas sem esse dado, "—" |
@@ -14,7 +14,7 @@
 | `clock` | moldura futurista, simples, digital | 12/24 h, segundos, data (formato automático pelo idioma ou escolhido), dia da semana, dois-pontos piscando (sem deslocar os dígitos) |
 | `distro` | logotipo e nome, só logotipo, só nome | `/etc/os-release` (NAME, ID, LOGO) + ícones instalados; nome curto ("BigLinux"); fallback genérico |
 | `cores` | barras, grade de calor | uso por núcleo |
-| `processes` | lista | mais ativos por CPU ou memória |
+| `processes` | lista | mais ativos por CPU (parte do processador inteiro, como no elemento CPU) ou memória |
 | `uptime`, `hostname`, `kernel`, `ip`, `power`, `battery` | texto (bateria: barra/anel) | sistema |
 | `text`, `separator`, `frame` | decorativos | texto livre, linha/linha luminosa/pontos, cantoneiras/caixa/HUD |
 
@@ -32,8 +32,10 @@ unidade, painel de fundo (cor, opacidade, vidro fosco, borda, cantos),
 intervalo de atualização, transições suaves, alertas (aviso/crítico,
 piscar).
 
-Texto nunca fica abaixo de 8 px: se a caixa é pequena demais, linhas
-secundárias são omitidas. Indicadores circulares usam sempre o menor lado da
+Títulos nunca ficam abaixo de 8 px e são cortados com "…" quando não cabem; se a
+caixa é pequena demais, linhas secundárias são omitidas. Valores, datas e nomes
+encolhem até 5 px antes disso, porque cortados diriam outra coisa. Abaixo de 22 px,
+o estilo pixel usa a fonte comum. Indicadores circulares usam sempre o menor lado da
 caixa — não ficam ovais.
 
 ## Criar um novo tipo de elemento

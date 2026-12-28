@@ -3,7 +3,7 @@
 MPRIS carries no audio, so a real spectrum needs the sound itself: the agent
 records the *monitor* of the default output (what the speakers play, mixed)
 with ``parec`` at 16 kHz mono, 16-bit, and computes a log-spaced band FFT
-with NumPy, ~12 times per second. The stream is named "Big Screen Monitor
+with NumPy, ~8 times per second. The stream is named "Big Screen Monitor
 visualizer" so it is visible in the desktop's sound settings. Capture runs
 only while the visualizer is set to the real spectrum *and* something plays;
 samples never leave the process — only band levels (0..1) are sent.
@@ -24,7 +24,8 @@ CHUNK = 1024              # 64 ms
 BANDS = 24
 LOW_HZ, HIGH_HZ = 50.0, 7500.0
 FLOOR_DB, CEIL_DB = -72.0, -12.0
-SEND_EVERY = 1 / 12
+SEND_EVERY = 1 / 12       # s, at least: every second chunk
+RETRY_DELAYS = (5, 10, 30, 60)      # s after a capture that ended by itself
 
 
 def band_edges(bands=BANDS, rate=RATE, size=CHUNK):
@@ -65,9 +66,10 @@ class SpectrumCapture:
         self.sensitivity = sensitivity
         self.proc = None
         self.thread = None
-        self.stop_event = threading.Event()
         self.state = "off"
         self.error = ""
+        self.failures = 0
+        self.retry_at = 0.0
 
     @staticmethod
     def available():
@@ -78,8 +80,11 @@ class SpectrumCapture:
         return self.proc is not None and self.proc.poll() is None
 
     def start(self):
+        """Record, unless parec is missing or the last capture ended a moment ago."""
         if self.running:
             return True
+        if time.monotonic() < self.retry_at:
+            return False
         if not self.available():
             self.state, self.error = "unavailable", "parec not installed"
             return False
@@ -92,14 +97,12 @@ class SpectrumCapture:
         except OSError as error:
             self.state, self.error = "unavailable", str(error)
             return False
-        self.stop_event.clear()
         self.state = "running"
-        self.thread = threading.Thread(target=self._read, name="spectrum", daemon=True)
+        self.thread = threading.Thread(target=self._read, args=(self.proc,), name="spectrum", daemon=True)
         self.thread.start()
         return True
 
     def stop(self):
-        self.stop_event.set()
         proc, self.proc = self.proc, None
         if proc is not None:
             proc.terminate()
@@ -110,14 +113,14 @@ class SpectrumCapture:
         if self.state == "running":
             self.state = "off"
 
-    def _read(self):
-        proc = self.proc
+    def _read(self, proc):
         smooth = np.zeros(BANDS)
         last_sent = 0.0
-        while not self.stop_event.is_set() and proc is not None:
+        while self.proc is proc:
             data = proc.stdout.read(CHUNK * 2)
-            if not data or len(data) < CHUNK * 2:
+            if len(data) < CHUNK * 2:
                 break
+            self.failures = 0
             levels = np.array(compute_bands(np.frombuffer(data, dtype="<i2"), self.sensitivity))
             # Fast attack, slow release, like a hardware analyser.
             smooth = np.where(levels > smooth, levels, smooth * 0.78 + levels * 0.22)
@@ -125,6 +128,9 @@ class SpectrumCapture:
             if now - last_sent >= SEND_EVERY:
                 last_sent = now
                 self.on_bands([round(float(v), 3) for v in smooth], now)
-        if not self.stop_event.is_set():
-            self.state, self.error = "unavailable", "audio capture ended"
+        proc.stdout.close()
+        if self.proc is proc:           # not stopped: the audio server restarted or the output is gone
+            self.retry_at = time.monotonic() + RETRY_DELAYS[min(self.failures, len(RETRY_DELAYS) - 1)]
+            self.failures += 1
+            self.state, self.error = "off", "audio capture ended"
             log.info("spectrum capture ended")

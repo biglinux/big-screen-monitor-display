@@ -1,7 +1,10 @@
 """Tray of the USB screens: symbolic icon, four-colour status dot and the display that receives the changes."""
 
+import json
 import os
 import re
+
+import pytest
 
 from conftest import APP_DIR
 from test_trays import AX206, SCREEN, make, qt_env  # noqa: F401 (qt_env is a fixture)
@@ -10,15 +13,15 @@ from test_trays import AX206, SCREEN, make, qt_env  # noqa: F401 (qt_env is a fi
 # ------------------------------------------------------------------ rules (no Qt)
 
 def test_display_states_and_dot_rules():
-    from screentray import states as S
+    from traykit import states as S
     healthy = {"id": "a", "name": "A", "state": "healthy", "capabilities": {"brightness": True}}
     assert S.classify(healthy).state == S.CONNECTED and S.classify(healthy).colour == S.GREEN
     assert S.classify(healthy, {"brightness": 0}).state == S.SWITCHED_OFF                   # backlight off: red
     assert S.classify(dict(healthy, capabilities={}), {"brightness": 0}).state == S.CONNECTED  # cannot be off
     assert S.classify(dict(healthy, enabled=False)).state == S.SWITCHED_OFF
     for link, state in (("degraded", S.PROBLEM), ("recovering", S.RECONNECTING), ("retrying", S.RECONNECTING),
-                        ("starting", S.RECONNECTING), ("disconnected", S.DISCONNECTED),
-                        ("failed", S.DISCONNECTED)):
+                        ("starting", S.STARTING), ("disconnected", S.DISCONNECTED),
+                        ("failed", S.NOT_RESPONDING)):
         assert S.classify(dict(healthy, state=link)).state == state, link
     assert S.classify(dict(healthy, state="retrying", attention="replug")).colour == S.RED
     assert S.classify({"id": "gone", "_absent": True}).state == S.UNAVAILABLE
@@ -29,6 +32,7 @@ def test_display_states_and_dot_rules():
     ok = S.classify(healthy)
     bad = S.classify(dict(healthy, state="disconnected"))
     flaky = S.classify(dict(healthy, state="degraded"))
+    assert S.classify(dict(healthy, state="degraded", upload_retry_s=600)).detail == S.DETAIL["upload"]
     assert S.aggregate([ok, flaky]) == S.YELLOW and S.aggregate([ok, flaky, bad]) == S.RED      # worst wins
     assert S.summary([ok, ok])[1] == "All displays working"
     assert S.summary([ok, bad])[1] == "Attention needed on a display"
@@ -89,7 +93,8 @@ def _submenu(tray, prefix):
 
 
 def test_menu_selects_a_display_and_remembers_it(qt_env):  # noqa: F811
-    from screentray.app import ScreenTray, _load_state
+    from bsmd import userstate
+    from screentray.app import STATE, ScreenTray
     qt_env.status([SCREEN, AX206])
     qt_env.settings()
     tray = make(qt_env, ScreenTray)
@@ -97,7 +102,7 @@ def test_menu_selects_a_display_and_remembers_it(qt_env):  # noqa: F811
     choices = {a.text(): a for a in _submenu(tray, "Display:").actions() if a.isCheckable()}
     assert choices["All displays"].isChecked()
     choices["AX206 DPF — Connected"].trigger()
-    assert tray.target_id == "usb-1-4" and _load_state()["target"] == "usb-1-4"
+    assert tray.target_id == "usb-1-4" and userstate.load(STATE)["target"] == "usb-1-4"
     tray.set_orientation("vertical")
     qt_env.wait(tray)
     assert qt_env.saved()["displays"] == {"usb-1-4": {"orientation": "vertical"}}    # only the chosen one
@@ -177,3 +182,136 @@ def test_stopped_service_is_grey_with_the_service_line_first(qt_env):  # noqa: F
     assert tray._icon_state() == "grey"
     assert tray.menu.actions()[0].text() == "Service stopped"
     assert "Turing 3.5\" — Service stopped" in [a.text() for a in tray.menu.actions()]
+
+
+def test_failed_display_says_why_in_window_and_menu(qt_env):  # noqa: F811
+    from screentray.app import ScreenTray
+    qt_env.status([dict(SCREEN, state="failed", attention="replug")])
+    qt_env.settings()
+    tray = make(qt_env, ScreenTray)
+    advice = "Unplug the display's cable and plug it in again."
+    assert tray._state_text() == ("error", "Not responding")
+    assert tray.window.empty.text() == advice
+    assert advice in [action.text() for action in tray.menu.actions()]
+
+
+def test_switched_off_display_is_not_a_missing_one(qt_env):  # noqa: F811
+    from screentray.app import ScreenTray
+    qt_env.settings(displays={"usb-1-2": {"enabled": False, "name": "Desk"}})
+    path = qt_env.path / "status.json"
+    status = {"state": "retrying", "displays": [],
+              "disabled": [{"id": "usb-1-2", "name": "Turing", "source": {"profile": "turing_rev_a"}},
+                           {"id": "usb-1-3", "name": "AK620", "source": {"profile": "deepcool_ak"}}]}
+    path.write_text(json.dumps(status))
+    tray = make(qt_env, ScreenTray)
+    assert tray._state_text() == ("error", "Switched off")
+    assert tray.window.empty.text() == "Turned off in the configuration window."
+    assert "Desk — Switched off" in [action.text() for action in tray.menu.actions()]
+    path.write_text(json.dumps(dict(status, displays=[AX206])))
+    tray.poll(force=True)
+    assert tray._icon_state() == "green"                            # the one in use has no problem
+
+
+def test_unplugged_target_is_not_said_to_lack_a_backlight(qt_env):  # noqa: F811
+    from screentray.app import ScreenTray
+    qt_env.status([SCREEN, AX206])
+    qt_env.settings()
+    tray = make(qt_env, ScreenTray)
+    tray.select_target("usb-1-2")
+    qt_env.status([AX206])
+    tray.poll()
+    assert "not connected now" in tray.window.empty.text() and not tray.window.slider.isEnabled()
+    assert tray.window.bright_note.text() == ""
+
+
+def test_single_screen_leaves_the_choices_of_absent_displays(qt_env, monkeypatch):  # noqa: F811
+    from screentray.app import ScreenTray
+    qt_env.status([SCREEN])
+    own = {"usb-9-9": {"theme": "gkrellm"}, "usb-1-3": {"theme": "planet"}}
+    qt_env.settings(displays=own)
+    tray = make(qt_env, ScreenTray)
+    monkeypatch.setattr(tray, "confirm", lambda *_question: pytest.fail("nothing is replaced: nothing to ask"))
+    tray.choose_theme("old_computer")
+    qt_env.wait(tray)
+    saved = qt_env.saved()["displays"]
+    assert {key: saved[key] for key in own} == own and saved["usb-1-2"]["theme"] == "old_computer"
+    assert tray.effective()["theme"] == "old_computer"
+
+
+def test_replacing_is_not_the_default_answer(qt_env):  # noqa: F811
+    from screentray.app import ScreenTray
+    qt_env.status([SCREEN, AX206])
+    qt_env.settings()
+    tray = make(qt_env, ScreenTray)
+    seen = []
+
+    def answer(label):
+        def look():
+            box = qt_env.app.activeModalWidget()
+            seen.append(([button.text().replace("&", "") for button in box.buttons()],
+                         box.defaultButton().text().replace("&", "")))
+            next(button for button in box.buttons() if button.text().replace("&", "") == label).click()
+        qt_env.qt.QTimer.singleShot(100, look)
+        return tray.confirm("Apply to all displays?", "A <b>name</b>")
+    assert answer("Replace") is True and answer("Cancel") is False
+    assert sorted(seen[0][0]) == ["Cancel", "Replace"] and seen[0][1] == "Cancel"
+
+
+def test_thumbnail_that_fails_is_not_drawn_again(qt_env, monkeypatch):  # noqa: F811
+    from screentray import app
+    cache = qt_env.path / "pictures"
+    monkeypatch.setattr(app, "CACHE_DIR", str(cache))
+    jobs = []
+
+    class Renderer:
+        """The child process, answered by the test."""
+        def __init__(self, tray, job):
+            self.tray, self.lines = tray, []
+            jobs.append([item["theme"] for item in job["items"]])
+            self.items = job["items"]
+
+        def canReadLine(self):
+            return bool(self.lines)
+
+        def readLine(self):
+            return self.lines.pop(0).encode()
+
+        def deleteLater(self):
+            pass
+
+        def end(self, failing):
+            cache.mkdir(exist_ok=True)
+            for item in self.items:
+                if item["theme"] in failing:
+                    self.lines.append(f"fail {item['key']} broken")
+                    continue
+                image = qt_env.qt.QImage(24, 16, qt_env.qt.QImage.Format.Format_RGB32)
+                assert image.save(str(cache / f"{item['key']}.png"))
+                self.lines.append(f"done {item['key']}")
+            self.tray._thumbs_finished(self)
+    monkeypatch.setattr(app.ScreenTray, "_start_thumbs",
+                        lambda self, job: setattr(self, "_thumbs", Renderer(self, job)))
+    qt_env.status([SCREEN])
+    qt_env.settings()
+    tray = make(qt_env, app.ScreenTray)
+    tray.show_window()
+    tray.poll(force=True)
+    assert len(jobs) == 1 and len(jobs[0]) == 8
+    tray.choose_theme("planet")                                     # asked again while the first one draws
+    tray._thumbs.end(failing=["kojiro"])
+    for _poll in range(3):
+        tray.poll(force=True)
+    assert len(jobs) == 1 and tray._thumbs is None
+    tray.set_orientation("vertical")
+    assert len(jobs) == 2 and len(jobs[1]) == 8                    # other pictures: all wanted again
+    tray._thumbs = None
+
+
+def test_old_thumbnails_are_removed(tmp_path):
+    from traykit import thumbs
+    for number in range(thumbs.KEEP + 5):
+        picture = tmp_path / f"{number}.png"
+        picture.write_bytes(b"")
+        os.utime(picture, (number, number))
+    thumbs.prune(tmp_path)
+    assert sorted(int(path.stem) for path in tmp_path.iterdir()) == list(range(5, thumbs.KEEP + 5))

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from bsmd import dashboard, gkrellm, legacy_themes, runtime, settings, telemetry, themes
+from bsmd.i18n import _
+from bsmd.media import hub, model
 
 SIZES = [(320, 240), (480, 320), (800, 480), (240, 320), (320, 480), (480, 800), (1024, 600)]
 
@@ -20,12 +22,12 @@ def sampled():
     collector._sample_processes()
 
 
-def render(theme, size, **options):
+def render(theme, size, ctx=None, **options):
     values = settings.defaults()
     values.update(theme=theme, **options)
     values, problems = settings.validate(values)
     assert not problems
-    image = themes.create(values["theme"], runtime.RenderContext(preview=True)).render(*size, values, None)
+    image = themes.create(values["theme"], runtime.RenderContext(preview=True)).render(*size, values, ctx)
     assert image.size == size and image.mode == "RGB"
     return image
 
@@ -72,7 +74,7 @@ def test_legacy_theme_ids_still_render():
 def test_gkrellm_columns_and_sizes(columns):
     for size in ((320, 240), (800, 480)):
         render("gkrellm", size, gk_columns=columns, gk_text_size="large", gk_chart_height="large",
-               gk_show_cores=True, gk_show_inet=True, gk_show_battery=True, gk_show_docker=True)
+               gk_show_cores=True, gk_show_inet=True, gk_show_battery=True)
 
 
 def test_gkrellm_meters_at_zero_percent(monkeypatch):
@@ -81,6 +83,36 @@ def test_gkrellm_meters_at_zero_percent(monkeypatch):
         monkeypatch.setitem(telemetry.SYSTEM_STATS, key, value)
     for size in ((320, 240), (800, 480)):
         render("gkrellm", size)
+
+
+@pytest.mark.parametrize("columns", ["auto", "4"])
+def test_gkrellm_draws_any_number_of_cores(monkeypatch, columns):
+    for cores in (1, 16, 64, 96, 192, 512):
+        monkeypatch.setitem(telemetry.SYSTEM_STATS, "cpu_cores_percent", [5.0] * (cores - 1) + [100.0])
+        for size in ((320, 240), (480, 320), (320, 480)):
+            render("gkrellm", size, gk_columns=columns, gk_show_cores=True)
+
+
+def _gkrellm_texts(monkeypatch, ctx):
+    texts = []
+    monkeypatch.setattr(gkrellm.Canvas, "pair", lambda self, x, y, w, left, right, *args, **kwargs: (
+        texts.append((left, right)), y)[1])
+    values = {key: key == "gk_show_media" for key in settings.GK_KEYS}
+    render("gkrellm", (480, 320), ctx=ctx, **values)
+    return texts
+
+
+@pytest.mark.parametrize("status,mark", [("Playing", "(>)"), ("Paused", "(II)")])
+def test_gkrellm_media_comes_from_the_agent(monkeypatch, status, mark):
+    """The service has no session bus: only the agent knows what is playing there."""
+    players = [model.clean_player({"bus": f"org.mpris.MediaPlayer2.{name}", "identity": name, "title": title,
+                                   "status": status}) for name, title in (("vlc", "A film"), ("mpv", "A Song"))]
+    snapshot = {"players": players, "active": players[1]["bus"], "volume": None, "agent": None}
+    state = hub.MediaState(snapshot, connected=True)
+    assert _gkrellm_texts(monkeypatch, SimpleNamespace(media=lambda: state)) == [("A Song", mark)]
+    nothing = hub.MediaState(dict(snapshot, players=[], active=None), connected=True)
+    assert _gkrellm_texts(monkeypatch, SimpleNamespace(media=lambda: nothing)) == [(_("no player"), "")]
+    assert _gkrellm_texts(monkeypatch, SimpleNamespace(media=hub.MediaState)) == [(_("unavailable"), "")]
 
 
 def _fake_mounts(monkeypatch, mounts):
@@ -132,7 +164,7 @@ def _gk_layout(size, values, stats):
 def _gk_everything(**extra):
     values = dict(settings.defaults(), theme="gkrellm", gk_disk_count="4")
     values.update({key: True for key, _m, _d in gkrellm.MODULES if key.startswith("gk_show_")})
-    values.update(gk_show_cores=False, gk_show_inet=False, gk_show_docker=False, gk_show_battery=False, **extra)
+    values.update(gk_show_cores=False, gk_show_inet=False, gk_show_battery=False, **extra)
     return values
 
 
@@ -192,6 +224,14 @@ def test_static_themes_follow_the_performance_profile(monkeypatch, profile, base
     ctx.target_fps = 2.0                                            # a slow panel still wins
     assert themes.static_interval({"performance_profile": profile}, ctx, base) == pytest.approx(
         max(expected, 0.5) + 0.01)
+
+
+@pytest.mark.parametrize("theme", ["standard", "planet", "old_computer", "gkrellm"])
+def test_static_themes_are_drawn_once_per_sample(monkeypatch, theme):
+    """The sampler and the clock advance once a second: a second frame would be the same."""
+    monkeypatch.setattr(themes.time, "time", lambda: 1000.4)
+    interval = themes.create(theme).frame_interval(settings.defaults(), None)
+    assert interval == pytest.approx(0.61)
 
 
 def test_link_stats_without_sockets(tmp_path):
