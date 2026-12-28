@@ -21,8 +21,8 @@ android {
         applicationId = "br.com.biglinux.bigscreen"
         minSdk = 21
         targetSdk = 36
-        versionCode = 50601
-        versionName = "5.6.1"
+        versionCode = 50700
+        versionName = "5.7.0"
     }
 
     signingConfigs {

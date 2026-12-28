@@ -5,7 +5,13 @@ mais antiga. As versões seguem [SemVer](https://semver.org/lang/pt-BR/); cada
 `## [x.y.z]` tem uma tag `vx.y.z` e uma release com o APK do app Android a partir
 da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.md)).
 
-## [Não lançado]
+## [5.7.0] — Relógio SegmentCrew, descanso de tela e revisão geral
+
+Um tema novo, os displays que descansam quando você sai do computador e uma revisão de
+todo o programa: serviço, janela, bandejas, temas, drivers e app Android. Melhorias de 2026
+por **Rafael Ruscher** (rruscher@gmail.com).
+
+**Ao atualizar:** saia da sessão e entre de novo, e atualize o app Android junto.
 
 - **Tema SegmentCrew:** relógio digital grande cujos algarismos são desmontados e
   remontados por uma pequena equipe a cada minuto, com a faixa de telemetria do Big Media
@@ -264,6 +270,11 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   usa o brilho máximo certo.
 - **Linha de comando:** `--render --set` aceita qualquer texto, como `ba_humor=family`,
   em vez de terminar com erro.
+- **Pacote e instalador:** passam a pedir `qt6-svg` (sem ele os ícones das bandejas
+  ficavam vazios), `libx11`, `libxext` e `pango`; no Debian e no Ubuntu, o plugin SVG do
+  Qt com o nome que cada versão usa. No PKGBUILD do AUR, a versão é a do programa.
+- **Créditos e README:** Rafael Ruscher na autoria das melhorias de 2026, também na janela
+  *Sobre*; README refeito, com telas atuais, dados gerais, dependências e uso.
 - **Desinstalação manual:** apaga também o `.new` que uma atualização deixou ao lado de
   um arquivo que você mudou.
 

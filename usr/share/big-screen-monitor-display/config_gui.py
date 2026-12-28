@@ -1601,7 +1601,7 @@ class ConfigApp(Adw.Application):
     def _about(self, *_args):
         about = Adw.AboutDialog(
             application_name=_("Big Screen Monitor Display"), application_icon=APP_ID, version=__version__,
-            developers=["Rafael Ruscher", "BigLinux Team"], copyright="© 2026 BigLinux Team",
+            developers=["Rafael Ruscher <rruscher@gmail.com>", "BigLinux Team"], copyright="© 2026 BigLinux Team",
             license_type=Gtk.License.GPL_3_0, website=PROJECT_URL,
             issue_url=ISSUES_NEW_URL,
             comments=_("Free hardware monitor for small USB displays, with themes, the Brother Away island, "
@@ -1609,6 +1609,7 @@ class ConfigApp(Adw.Application):
         about.add_acknowledgement_section(_("Testing"), [
             "Cristian Philipe <cristianphilipe1234@hotmail.com>",
             "Reinaldo Nunes Rodrigues Junior <reinaldodeuseamor8@gmail.com>",
+            "Leandro Silva <leandroruizbrabo@ig.com>",
         ])
         about.present(self.props.active_window)
 
