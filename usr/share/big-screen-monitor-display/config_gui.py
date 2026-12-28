@@ -877,7 +877,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         for key in ("auto", "economy", "balanced", "fluid"):
             effect = _(PROFILE_EFFECT[key]).format(
                 fps=runtime.FPS_PROFILES[key], telemetry=runtime.TELEMETRY_INTERVAL[key],
-                period=min(1.0, 0.5 * themes.STATIC_PERIOD_FACTOR[key]))
+                period=themes.static_period({"performance_profile": key}, None))
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             head = Gtk.Box(spacing=8)
             head.append(Gtk.Image(icon_name=PROFILE_ICON[key]))
