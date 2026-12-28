@@ -152,6 +152,10 @@ try:
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
+    from gi.repository import Adw
+    if (Adw.MAJOR_VERSION, Adw.MINOR_VERSION) < (1, 6):
+        print(f"   note: libadwaita {Adw.MAJOR_VERSION}.{Adw.MINOR_VERSION} found and the settings window needs 1.6:"
+              " the service and the tray apps work, the window does not open", file=sys.stderr)
 except (ImportError, ValueError) as error:
     missing.append(f"GTK 4 / libadwaita ({error})")
 if missing:
