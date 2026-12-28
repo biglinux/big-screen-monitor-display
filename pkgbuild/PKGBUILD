@@ -1,5 +1,7 @@
+# Maintainer: Rafael Ruscher <rruscher@gmail.com>
+# Contributor: BigLinux Team
 pkgname=big-screen-monitor-display
-pkgdesc="Big Screen Monitor Display - hardware monitor, animated themes and the Big Media Player (MPRIS, 15 classic and modern skins) for USB LCD displays (AX206, Turing, XuanFang, Kipye, WeAct, SmartMonitor 3.5\" HID, FOSTON FS-707DC touch on Windows CE or BigFoston OS), Android phones and tablets over Wi-Fi or USB and DeepCool digital coolers (AK, AG, LS, AK PRO, LD, MYSTIQUE), with tray apps for both"
+pkgdesc="Big Screen Monitor Display - hardware monitor, animated themes, screen rest and the Big Media Player (MPRIS, 15 classic and modern skins) for USB LCD displays (AX206, Turing, XuanFang, Kipye, WeAct, SmartMonitor 3.5\" HID, FOSTON FS-707DC touch on Windows CE or BigFoston OS), Android phones and tablets over Wi-Fi or USB and DeepCool digital coolers (AK, AG, LS, AK PRO, LD, MYSTIQUE), with tray apps for both"
 depends=(
     # runtime
     'bash'                # /usr/bin launchers
@@ -16,15 +18,19 @@ depends=(
     'systemd'             # service, watchdog, sysusers, udev
     'polkit'              # pkexec + bsm-helper authorization
     'openssl'             # certificate of this computer for Android displays (TLS)
+    'libx11'              # screen rest on X11: idle time of the X server
+    'libxext'             # screen rest on X11: IDLETIME counter (XSync)
     # configuration window
     'python-gobject'
     'python-cairo'        # Kojiro Design Studio canvas
     'glib2>=2.80'         # GLibUnix (signals of the window and the tray apps)
     'gtk4'
     'libadwaita>=1.6'     # Adw.Spinner; Adw.InlineViewSwitcher used when present (1.7+)
+    'pango'
     'hicolor-icon-theme'
     # tray apps (USB screens and DeepCool coolers; switched on/off in Preferences)
     'python-pyqt6'
+    'qt6-svg'             # Qt draws no SVG icon without its plugin
 )
 optdepends=(
     'nvidia-utils: NVIDIA GPU usage, temperature, VRAM, clock and power (NVML; the proprietary driver has no sysfs usage)'
@@ -32,7 +38,7 @@ optdepends=(
     'python-pystray: tray icon when running the monitor manually'
     'libcanberra: sound after applying settings'
     'pipewire-audio: Brother Away sound effects (pw-play)'
-    'alsa-utils: sound effects (aplay)'
+    'alsa-utils: Brother Away sound effects (aplay) and Big Media Player volume without PulseAudio or PipeWire (amixer)'
     'adwaita-fonts: font used by the GKrellM theme'
     'playerctl: music and media keys of the lite and Palm OS clients'
     'libpulse: Big Media Player system volume (pactl), optional real spectrum (parec) and Brother Away sound effects (paplay)'

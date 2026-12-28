@@ -10,7 +10,8 @@ from conftest import pixels
 from PIL import Image
 
 from bsmd import runtime, settings, telemetry, themes
-from bsmd.bigmedia import BigMediaPlayerTheme, layout, logo_candidates, paint, skins
+from bsmd.bigmedia import BigMediaPlayerTheme, layout, paint, skins
+from bsmd.bigmedia.surface import logo_candidates, tele_items
 from bsmd.media import hub, ipc, model
 
 SIZES = [(480, 320), (320, 480), (320, 240), (800, 480), (160, 80), (80, 160), (1920, 480), (480, 480),
@@ -285,10 +286,9 @@ def test_telemetry_visibility_rules():
 
 
 def test_telemetry_items_never_invent_sensors():
-    theme = BigMediaPlayerTheme(themes.REGISTRY["big_media_player"])
-    items = theme._tele_items(values(), {"valid": True, "cpu_percent": 12.0, "cpu_temp_value": None,
-                                         "ram_used_mb": 2048, "swap_total_mb": 0, "disk_percent": 40,
-                                         "gpus": [{"path": None, "name": "GPU"}]}, 0)
+    items = tele_items(values(), {"valid": True, "cpu_percent": 12.0, "cpu_temp_value": None,
+                                  "ram_used_mb": 2048, "swap_total_mb": 0, "disk_percent": 40,
+                                  "gpus": [{"path": None, "name": "GPU"}]}, "11:14")
     labels = {label for _i, label, _v, _a in items}
     assert labels == {"", "CPU", "RAM", "DISK"}                     # no swap device, no real GPU
     cpu = next(v for _i, label, v, _a in items if label == "CPU")

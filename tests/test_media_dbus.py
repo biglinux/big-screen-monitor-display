@@ -8,6 +8,7 @@ Skipped when PyGObject or dbus-daemon are missing (minimal CI images).
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -368,7 +369,7 @@ def test_agent_goes_dormant_and_wakes_up_with_the_theme(bus_address, monkeypatch
     monkeypatch.setattr(ipc, "socket_candidates", lambda: [str(tmp_path / "media.sock")])
     config = tmp_path / "settings.json"
     monkeypatch.setenv("BSM_CONFIG", str(config))
-    settings.save(dict(settings.defaults(), theme="standard"), str(config))
+    settings.save(dict(settings.defaults(), rest_enabled=False, theme="standard"), str(config))
     probe = connect(bus_address)
     first = agent.Agent()
     first.conn = connect(bus_address)
@@ -377,22 +378,61 @@ def test_agent_goes_dormant_and_wakes_up_with_the_theme(bus_address, monkeypatch
     try:
         assert first._check_settings() is True and not first.active      # dormant, but alive
         assert not agent.agent_running(probe)
-        settings.save(dict(settings.defaults(), theme="big_media_player", bmp_skin="bigamp"), str(config))
+        settings.save(dict(settings.defaults(), rest_enabled=False, theme="big_media_player",
+                           bmp_skin="bigamp"), str(config))
         assert first._check_settings() is True and first.active
         assert spin(lambda: agent.agent_running(probe))
         # Theme switched away for longer than the grace period: back to sleep, name released.
         monkeypatch.setattr(agent, "IDLE_EXIT_AFTER", -1.0)
-        settings.save(dict(settings.defaults(), theme="standard"), str(config))
+        settings.save(dict(settings.defaults(), rest_enabled=False, theme="standard"), str(config))
         assert first._check_settings() is True and not first.active
         assert spin(lambda: not agent.agent_running(probe))
         # Another agent became active meanwhile (the window started one): the dormant one leaves.
         assert second._activate()
-        settings.save(dict(settings.defaults(), theme="big_media_player"), str(config))
+        settings.save(dict(settings.defaults(), rest_enabled=False, theme="big_media_player"), str(config))
         assert first._check_settings() is False and not first.active
         assert agent.agent_running(probe) and second.active
     finally:
         first._deactivate()
         second._deactivate()
+
+
+def test_one_agent_per_session_also_for_the_rest(bus_address, monkeypatch, tmp_path):
+    """The window starts an agent at every Apply that needs one: a second leaves at once, unless
+    the first comes from before the screen rest and only follows the media."""
+    monkeypatch.setattr(volume, "BACKENDS", ())
+    config = tmp_path / "settings.json"
+    env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=bus_address, BSM_CONFIG=str(config), XDG_CACHE_HOME=str(tmp_path),
+               XDG_RUNTIME_DIR=str(tmp_path))
+    for name in ("WAYLAND_DISPLAY", "DISPLAY"):
+        env.pop(name, None)
+    app = os.path.join(os.path.dirname(__file__), "..", "usr", "share", "big-screen-monitor-display")
+    command = [sys.executable, "-c", f"""
+import sys
+sys.path.insert(0, {app!r})
+from bsmd.media import agent, ipc, volume
+volume.BACKENDS, ipc.SYSTEM_SOCKET = (), {str(tmp_path / "media.sock")!r}
+sys.exit(agent.run_agent())
+"""]
+    settings.save(dict(settings.defaults(), theme="big_media_player", rest_enabled=False), str(config))
+    media_only = subprocess.Popen(command, env=env)
+    both = None
+    try:
+        probe = connect(bus_address)
+        assert spin(lambda: agent.agent_running(probe), 8)
+        assert not agent.agent_running(probe, agent.presence.BUS_NAME)
+        # What an agent from before the rest does: the setting is on, and it does not know it.
+        os.kill(media_only.pid, signal.SIGSTOP)
+        settings.save(dict(settings.defaults(), theme="big_media_player", rest_enabled=True), str(config))
+        both = subprocess.Popen(command, env=env)
+        assert spin(lambda: agent.agent_running(probe, agent.presence.BUS_NAME), 8)
+        assert subprocess.run(command, env=env, timeout=15).returncode == 0
+        assert both.poll() is None
+    finally:
+        os.kill(media_only.pid, signal.SIGCONT)
+        for process in filter(None, (media_only, both)):
+            process.terminate()
+            process.wait(timeout=5)
 
 
 # ---------------------------------------------------------------- covers of a whole list

@@ -5,49 +5,58 @@ mais antiga. As versões seguem [SemVer](https://semver.org/lang/pt-BR/); cada
 `## [x.y.z]` tem uma tag `vx.y.z` e uma release com o APK do app Android a partir
 da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.md)).
 
-## [Não lançado]
+## [5.7.0] — Relógio SegmentCrew, descanso de tela e revisão geral
 
-- **Configurações:** a janela e as bandejas gravam só o que você mudou; uma não
-  desfaz mais o que a outra salvou no meio-tempo, nem em cada display.
-- **Arquivo de configurações danificado:** a janela avisa e oferece a última
-  cópia boa ou os valores padrão; o arquivo com defeito fica guardado como
-  `settings.json.damaged`. Um arquivo que não pode ser aberto não é tratado como
-  danificado: a janela e as bandejas avisam, nada é gravado por cima dele, e a
-  janela repara a permissão quando é ela que falta.
-- **Configurações da série 3.x:** a importação na instalação só lê o arquivo de
-  quem a iniciou, do root ou de um administrador (grupos `wheel` e `sudo`), e só se
-  for um arquivo comum daquela conta.
-- **Janela, fechar com alterações:** pergunta se você quer aplicar, descartar ou
+Um tema novo, os displays que descansam quando você sai do computador e uma revisão de
+todo o programa: serviço, janela, bandejas, temas, drivers e app Android. Melhorias de 2026
+por **Rafael Ruscher** (rruscher@gmail.com).
+
+**Ao atualizar:** saia da sessão e entre de novo, e atualize o app Android junto.
+
+### ✨ Novidades
+
+- **Tema SegmentCrew:** relógio digital grande cujos algarismos são desmontados e
+  remontados por uma pequena equipe a cada minuto, com a faixa de telemetria do Big Media
+  Player embaixo. Aceita 12 ou 24 horas, movimento reduzido e telas redondas.
+- **Descanso de tela:** depois de um tempo sem usar o computador, os displays mostram esse
+  relógio com menos brilho, e o tema volta no primeiro uso do teclado, do mouse ou do
+  próprio display. O ajuste vale para todos ou para cada um, com teste na hora. Funciona em
+  Wayland, X11 e GNOME; ao atualizar começa desligado, na nova seção *Descanso de tela*.
+
+### 🪟 Janela
+
+- **Fechar com alterações:** pergunta se você quer aplicar, descartar ou
   cancelar, em vez de perdê-las; se aplicar falhar, a janela fica aberta com elas.
-- **Janela, página do display:** mostra sempre o display que você abriu e acompanha o
+- **Página do display:** mostra sempre o display que você abriu e acompanha o
   que muda nele (modelo escolhido, valores, desconexão), e *Esquecer este display*
   apaga o que foi guardado de um que você não usa mais. As opções do SmartMonitor
   mostram e guardam os valores daquele painel.
-- **Janela, Início:** guarda o display escolhido, distingue conectado, sem resposta e
+- **Início:** guarda o display escolhido, distingue conectado, sem resposta e
   desconectado, diz quando a prévia não é o que o display mostra, e os botões não
   perdem mais o foco do teclado a cada dois segundos.
-- **Janela, adicionar Android:** o código só é criado quando você pede, então a senha
+- **Adicionar Android:** o código só é criado quando você pede, então a senha
   de administrador não aparece mais sozinha; o pedido do celular chega no mesmo
   diálogo, que diz quando ele foi adicionado, quando o código expirou e o que falhou.
-- **Janela, Big Media Player:** os atalhos do teclado funcionam em toda a página, um
+- **Big Media Player:** os atalhos do teclado funcionam em toda a página, um
   comando que falha diz por quê ao lado dos botões, e um player de nome longo não
   alarga mais a janela.
-- **Janela, Diagnóstico:** *Recuperar o display agora* e *Reiniciar o serviço*, na
+- **Diagnóstico:** *Recuperar o display agora* e *Reiniciar o serviço*, na
   lista de ferramentas, não faziam nada; funcionam, e uma ação em andamento não é
   pedida duas vezes. O relatório pode ser salvo no celular ou numa pasta de rede, e os
   estados aparecem no idioma da janela.
-- **Janela, cooler DeepCool:** outro programa que controla o cooler aparece no alto da
+- **Cooler DeepCool:** outro programa que controla o cooler aparece no alto da
   página, e o aviso some quando ele é fechado.
-- **Janela, avisos:** uma falha abre um aviso que espera você ler, em vez de sumir em
+- **Avisos:** uma falha abre um aviso que espera você ler, em vez de sumir em
   quatro segundos, e nomes com `&` ou `<` (celular, música, arquivo) aparecem inteiros.
-- **Janela, roda do mouse:** rola a página também sobre os controles deslizantes, sem
+- **Roda do mouse:** rola a página também sobre os controles deslizantes, sem
   mudar o volume ou o brilho no caminho.
-- **Janela, ícones:** quatro que faltavam no tema Adwaita aparecem.
-- **Janela estreita:** cabe em 360 px em todas as páginas, com os botões principais
+- **Ícones:** quatro que faltavam no tema Adwaita aparecem.
+- **Janelas estreitas:** a janela cabe em 360 px em todas as páginas, com os botões principais
   dentro da página.
-- **Janela, linha de comando:** `--page` e `--add-android` valem também com a janela já
+- **Desempenho:** a página anuncia a frequência em que os temas são mesmo desenhados.
+- **Linha de comando:** `--page` e `--add-android` valem também com a janela já
   aberta, e uma seção que não existe dá erro no terminal.
-- **Janela mais leve:** minimizada, ela para de trabalhar (de 1 % ou mais para cerca de
+- **Mais leve:** minimizada, ela para de trabalhar (de 1 % ou mais para cerca de
   0,1 % de um núcleo), e em Desempenho também quase não gasta. Abrir muitas vezes o
   diálogo do Android não acumula mais memória, e a página de um display acumula menos.
 - **Kojiro, layout de cada display:** criar um layout próprio não altera mais o de todos
@@ -60,47 +69,110 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **Kojiro, arquivos:** remover um papel de parede ou substituir uma predefinição pergunta
   antes, excluir uma predefinição pode ser desfeito, e uma falha ao importar ou exportar
   é avisada, em vez de sumir.
-- **Bandejas, estados:** as duas usam as mesmas palavras. Um display desligado na
+
+### 📌 Bandejas
+
+- **Estados:** as duas usam as mesmas palavras. Um display desligado na
   configuração aparece como *Desligado*, e um que não responde diz o que fazer, na
   janela e no menu.
-- **Bandejas, escolhas:** *Sair* espera gravar o que você acabou de mudar; negar a senha
+- **Escolhas:** *Sair* espera gravar o que você acabou de mudar; negar a senha
   não faz pedi-la de novo; o controle de brilho não volta para trás enquanto é movido; e
   com uma só tela conectada, os ajustes das que estão guardadas não são trocados. A bandeja
   dos coolers lembra qual deles você escolheu.
-- **Bandejas mais leves:** o painel só é avisado quando o ícone ou o texto muda, o menu
+- **Mais leves:** o painel só é avisado quando o ícone ou o texto muda, o menu
   não acumula memória, e uma miniatura que falha não é desenhada de novo a cada dois segundos.
-- **Bandejas, uma de cada:** abrir duas vezes ao mesmo tempo não deixa dois ícones, e os
+- **Uma de cada:** abrir duas vezes ao mesmo tempo não deixa dois ícones, e os
   comandos aceitam `--help`.
 - **LEDs dos coolers:** modos do OpenRGB com nome de duas palavras são reconhecidos, e uma
   falha dele não é mais mostrada como dispositivo ausente.
-- **Volume:** aumentar ou baixar pelo display mantém o equilíbrio entre os lados, e aumentar
-  não abaixa um som que já passou do limite.
+
+### 🎨 Temas
+
+- **Tema Padrão:** sem placa de vídeo ou sem swap, o texto da rede não sai mais do
+  painel nem cobre o ícone; com duas placas, o gráfico é o da placa cujo número
+  aparece; e antes da primeira medição aparece um traço no lugar de zero.
+- **GKrellM, núcleos:** os gráficos dos núcleos aparecem inteiros em processadores com muitas
+  threads.
+- **GKrellM, música e letras:** o módulo *Reprodutor de mídia* mostra a música que está tocando (antes
+  dizia sempre "nenhum reprodutor"): o agente de mídia da sua sessão passa a servir
+  também este tema. O módulo do Docker saiu, porque o serviço não tem, de propósito,
+  acesso ao Docker e ele nunca mostrava nada. As letras ficam maiores nas telas em que
+  a última coluna sobrava vazia, e o que ainda não foi medido aparece como traço.
+- **Planet:** nada mais se sobrepõe em 480x320, 320x240 e painéis redondos, e em
+  240x320 a última linha não fica mais fora da tela; os cartões mostram a potência
+  medida no lugar de `V --  P --`.
+- **Old Computer:** o modelo da peça não é mais cortado pelo gráfico, e o relógio não
+  fica por cima do texto; sem medição aparece um traço, não 0 %.
+- **Kojiro, elementos:** títulos, valores e detalhes não se cobrem nem saem da caixa
+  em elementos pequenos ou estreitos; aparecem todos os detalhes escolhidos que
+  cabem, também nas barras e nos gráficos, "sem swap" e a ventoinha parada (0 RPM);
+  o negrito desligado vale em todos os textos, e o estilo pixel fica legível em
+  letras pequenas. Os processos mostram a parte do processador inteiro, o perfil de
+  energia sai no seu idioma, e antes da primeira medição há um traço no lugar de zero.
+- **Kojiro, papel de parede:** o zoom vale também para as artes incluídas, uma imagem
+  danificada dá lugar a uma delas sem parar o tema, e o zoom alto deixou de usar
+  centenas de MB.
+- **Kojiro, predefinições:** duas com nomes parecidos (que só mudam em acentos ou
+  símbolos) não se apagam mais, e um pacote danificado é recusado com uma mensagem. Um
+  pacote que mente sobre o próprio tamanho não ocupa mais gigabytes de memória.
+- **Kojiro, elementos fora da tela:** um muito pequeno ou fora da tela não derruba mais o tema.
+- **Kojiro, mais leve:** só as partes do painel que mudaram são redesenhadas, menos da
+  metade do processador com valores que mudam sempre, e o tema dorme até a próxima
+  mudança. Um acerto do relógio do sistema não congela mais os valores.
+- **Brother Away:** as falas cabem sempre no painel, também no WeAct de 0,96"; ele
+  dorme com a cabeça à sombra da palmeira e dentro da tela; os números continuam
+  legíveis sobre nuvens e areia; sol, lua e estrelas somem com a chuva e a neblina; e
+  caranguejos e cocos não se acumulam mais com os dias.
+- **Brother Away, sons:** continuam depois que o tema ou o serviço reinicia.
+- **Tema padrão de volta:** só falhas seguidas do tema escolhido fazem o painel
+  voltar ao Padrão; falhas isoladas ao longo de dias, não.
+- **Temas de painel mais leves:** Padrão, Planet, Old Computer e GKrellM são desenhados uma vez por
+  segundo, logo depois de cada medição, e não duas; o globo do Planet só é refeito
+  quando o minuto muda.
+- **Telas minúsculas (160×80 e 80×160):** o tema Padrão respeita a unidade de
+  temperatura, o relógio de 12 h e as métricas desligadas; textos e barras não se
+  encostam mais, a placa de vídeo é a mesma das telas maiores e o que ainda não foi
+  medido aparece como traço.
 - **Opções removidas:** interface de rede e os módulos PPP e VLAN do GKrellM, que
   não tinham efeito. Arquivos antigos continuam abrindo.
-- **Mais leve:** sem display conectado o serviço para de medir o sistema (de
-  0,8 % para menos de 0,1 % de um núcleo), e a lista de processos custa cinco vezes
-  menos CPU. Uma tela ou um celular novo é percebido pelo aviso do udev, e não mais
-  por uma varredura do USB a cada segundo (0,7 % de um núcleo).
-- **Recuperação:** o serviço não cai mais depois de horas tentando um display que
-  não responde, com um histórico de incidentes cortado por disco cheio, nem quando
-  o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa
-  continua contando depois que o display some.
-- **Diagnóstico:** as telas HID (SmartMonitor e coolers DeepCool) não aparecem mais
-  com problema de permissão quando está tudo certo.
-- **Abre mais rápido:** os módulos Python vão compilados no pacote e no instalador
-  manual (cerca de 1 s de CPU a menos a cada início do serviço, da janela e das
-  bandejas).
-- **Suspensão:** o serviço e o painel SmartMonitor voltam ao acordar mesmo quando a
-  preparação para suspender falha ou demora demais.
-- **Instalação manual:** a atualização apaga o que a versão nova não traz mais, os
-  arquivos ficam legíveis com qualquer `umask`, e `--purge` apaga também os
-  celulares pareados e o histórico.
-- **Depois de atualizar:** feche e abra de novo os aplicativos da bandeja (ou saia
-  da sessão e entre): os que já estavam abertos continuam na versão anterior. O
-  pacote passa a trazer os módulos compilados; se o gerenciador de pacotes reclamar
-  de arquivos `__pycache__` já existentes em
-  `/usr/share/big-screen-monitor-display`, são sobras de uma execução como root:
-  apague essas pastas e atualize de novo.
+
+### 🎵 Big Media Player e som
+
+- **Big Media Player:** a transição e o fundo usam a capa certa ao trocar de música,
+  e as cores da capa não se perdem depois de muitas músicas.
+- **Big Media Player, capas:** voltam a aparecer numa lista com mais de 16 álbuns; a
+  capa certa aparece quando o player grava todas no mesmo arquivo; uma que falhou
+  com a rede fora do ar é tentada de novo; e a de um player pausado continua lá
+  depois de muitas de outro. Capas com defeito não acumulam mais memória no agente.
+- **Big Media Player, músicas e vídeos longos:** acima de uma hora o tempo aparece
+  inteiro (o mostrador digital não corta mais os segundos), sem a barra nem o
+  volume por cima, em todas as skins e tamanhos.
+- **Big Media Player, opções que não faziam nada:** o layout Cinema, *Mostrar as
+  teclas* e *Mostrar volume* no Big Ember e no Big Groove, o tempo restante no Big
+  Lounge e no Big Stage (que agora mostram a duração total, como as outras skins,
+  até você escolher o restante) e a porcentagem no Bigamp, no Bigative e no BigX. A
+  janela diz quais skins não têm lugar para a descrição, a origem e a saída de áudio.
+- **Big Media Player, textos:** a data do relógio de espera sai no idioma escolhido;
+  o título do Bigamp fica legível em qualquer alfabeto; "sem som" não passa mais por
+  cima do volume; o Big Stage diz quando a música está pausada; as barras da tela de
+  espera seguem a placa de vídeo mostrada; e os painéis minúsculos mostram a
+  temperatura.
+- **Big Media Player, som:** o volume volta com o nome da saída quando o PipeWire
+  demora a iniciar ou a tela com som é desligada, e o espectro real volta depois que
+  o som reinicia. Com o WirePlumber parado, o volume vem do ALSA.
+- **Volume:** aumentar ou baixar pelo display mantém o equilíbrio entre os lados, e aumentar
+  não abaixa um som que já passou do limite.
+- **Troca de usuário:** a música, a capa e os botões do outro usuário saem do painel
+  na hora, em vez de até 20 s depois, também na tela de espera que mostra a última
+  faixa.
+- **Agente de mídia:** acorda o processador cerca de quatro vezes menos quando nada
+  muda, usa menos de um quarto da memória ao abrir capas enormes e não é mais derrubado por valores
+  estranhos de um player; um programa da sessão não consegue mais parar a recepção
+  de mídia do serviço. As capas da internet só são baixadas de endereços públicos
+  conferidos na conexão, sem passar por proxy.
+
+### 🖥️ Displays e coolers
+
 - **SmartMonitor, números certos em todos os temas:** 100 % não aparece mais como
   10 %, nem 104 °C como 10 °C; as velocidades de rede trocam de unidade no painel
   como no tema (1,5 MB/s, 940 Mb/s); e o que o computador não mede (sensor que não
@@ -122,7 +194,7 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **SmartMonitor, Kojiro:** mostra a placa de vídeo escolhida no layout (apareciam
   traços) e a ventoinha escolhida, mesmo parada na hora da gravação; a que não informa
   a porcentagem mostra a rotação, não 0%.
-- **SmartMonitor, gravações:** uma gravação interrompida é refeita (o painel podia
+- **SmartMonitor, gravações interrompidas:** uma gravação interrompida é refeita (o painel podia
   ficar sem tema até a próxima troca); um painel que falha em toda gravação espera
   de 1 min até 1 h entre tentativas, em vez de ser regravado sem parar: a janela e a
   bandeja mostram que o tema não foi enviado e a janela diz quando tenta de novo.
@@ -133,6 +205,8 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
 - **SmartMonitor, player de música:** a posição da música, o volume, o mudo e o botão
   de tocar ou pausar se movem no painel nas 15 aparências; antes algumas ficavam
   paradas no momento em que o tema foi gravado.
+- **AX206:** depois de um comando sem resposta, o display não fica mais lendo a
+  resposta do comando anterior, nem deixa de abrir por causa dela.
 - **FOSTON FS-707DC:** depois de reparar um quadro danificado o envio volta a
   respeitar o ritmo do navegador (podia danificar o quadro de novo e derrubar a
   sessão), e o painel não congela mais 5 s a cada 4 GB enviados. Fechar uma porta
@@ -142,10 +216,11 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   impossíveis, e somem quando o painel para de enviá-las.
 - **Coolers DeepCool:** um cooler LS sem nenhum valor disponível mostra 0 e avisa na
   janela, em vez de manter a última temperatura como se fosse atual.
-- **AX206:** depois de um comando sem resposta, o display não fica mais lendo a
-  resposta do comando anterior, nem deixa de abrir por causa dela.
 - **NVIDIA:** a placa aparece mesmo se o driver carregar depois do serviço, e uma
   placa suspensa (notebook híbrido) não é acordada pela leitura.
+
+### 📱 Android
+
 - **Pareamento do celular Android por código:** o código de 6 dígitos passa a
   impedir um intermediário na rede, e é confirmado no computador **e no celular**:
   sem os dois, nada é guardado, e cancelar ou sair da tela do código no celular
@@ -165,81 +240,58 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   computador falso no cabo não consegue mais repassar a resposta de um celular com
   o app novo; certificado ou lista de celulares danificados não impedem mais o
   serviço de aceitar conexões, e uma cópia deles é guardada.
-- **Big Media Player:** a transição e o fundo usam a capa certa ao trocar de música,
-  e as cores da capa não se perdem depois de muitas músicas.
-- **Big Media Player, capas:** voltam a aparecer numa lista com mais de 16 álbuns; a
-  capa certa aparece quando o player grava todas no mesmo arquivo; uma que falhou
-  com a rede fora do ar é tentada de novo; e a de um player pausado continua lá
-  depois de muitas de outro. Capas com defeito não acumulam mais memória no agente.
-- **Big Media Player, som:** o volume volta com o nome da saída quando o PipeWire
-  demora a iniciar ou a tela com som é desligada, e o espectro real volta depois que
-  o som reinicia. Com o WirePlumber parado, o volume vem do ALSA.
-- **Troca de usuário:** a música, a capa e os botões do outro usuário saem do painel
-  na hora, em vez de até 20 s depois, também na tela de espera que mostra a última
-  faixa.
-- **Agente de mídia:** acorda o processador cerca de quatro vezes menos quando nada
-  muda, usa menos de um quarto da memória ao abrir capas enormes e não é mais derrubado por valores
-  estranhos de um player; um programa da sessão não consegue mais parar a recepção
-  de mídia do serviço. As capas da internet só são baixadas de endereços públicos
-  conferidos na conexão, sem passar por proxy.
-- **Brother Away, sons:** continuam depois que o tema ou o serviço reinicia.
-- **GKrellM:** os gráficos dos núcleos aparecem inteiros em processadores com muitas
-  threads.
-- **Tema padrão de volta:** só falhas seguidas do tema escolhido fazem o painel
-  voltar ao Padrão; falhas isoladas ao longo de dias, não.
-- **Brother Away:** as falas cabem sempre no painel, também no WeAct de 0,96"; ele
-  dorme com a cabeça à sombra da palmeira e dentro da tela; os números continuam
-  legíveis sobre nuvens e areia; sol, lua e estrelas somem com a chuva e a neblina; e
-  caranguejos e cocos não se acumulam mais com os dias.
-- **Tema Padrão:** sem placa de vídeo ou sem swap, o texto da rede não sai mais do
-  painel nem cobre o ícone; com duas placas, o gráfico é o da placa cujo número
-  aparece; e antes da primeira medição aparece um traço no lugar de zero.
-- **Planet:** nada mais se sobrepõe em 480x320, 320x240 e painéis redondos, e em
-  240x320 a última linha não fica mais fora da tela; os cartões mostram a potência
-  medida no lugar de `V --  P --`.
-- **Old Computer:** o modelo da peça não é mais cortado pelo gráfico, e o relógio não
-  fica por cima do texto; sem medição aparece um traço, não 0 %.
-- **Kojiro, elementos:** títulos, valores e detalhes não se cobrem nem saem da caixa
-  em elementos pequenos ou estreitos; aparecem todos os detalhes escolhidos que
-  cabem, também nas barras e nos gráficos, "sem swap" e a ventoinha parada (0 RPM);
-  o negrito desligado vale em todos os textos, e o estilo pixel fica legível em
-  letras pequenas. Os processos mostram a parte do processador inteiro, o perfil de
-  energia sai no seu idioma, e antes da primeira medição há um traço no lugar de zero.
-- **Kojiro, papel de parede:** o zoom vale também para as artes incluídas, uma imagem
-  danificada dá lugar a uma delas sem parar o tema, e o zoom alto deixou de usar
-  centenas de MB.
-- **Kojiro, predefinições:** duas com nomes parecidos (que só mudam em acentos ou
-  símbolos) não se apagam mais, e um pacote danificado é recusado com uma mensagem. Um
-  pacote que mente sobre o próprio tamanho não ocupa mais gigabytes de memória.
-- **Kojiro, elementos:** um muito pequeno ou fora da tela não derruba mais o tema.
-- **Kojiro, mais leve:** só as partes do painel que mudaram são redesenhadas, menos da
-  metade do processador com valores que mudam sempre, e o tema dorme até a próxima
-  mudança. Um acerto do relógio do sistema não congela mais os valores.
-- **Mais leve:** Padrão, Planet, Old Computer e GKrellM são desenhados uma vez por
-  segundo, logo depois de cada medição, e não duas; o globo do Planet só é refeito
-  quando o minuto muda.
-- **Big Media Player, músicas e vídeos longos:** acima de uma hora o tempo aparece
-  inteiro (o mostrador digital não corta mais os segundos), sem a barra nem o
-  volume por cima, em todas as skins e tamanhos.
-- **Big Media Player, opções que não faziam nada:** o layout Cinema, *Mostrar as
-  teclas* e *Mostrar volume* no Big Ember e no Big Groove, o tempo restante no Big
-  Lounge e no Big Stage (que agora mostram a duração total, como as outras skins,
-  até você escolher o restante) e a porcentagem no Bigamp, no Bigative e no BigX. A
-  janela diz quais skins não têm lugar para a descrição, a origem e a saída de áudio.
-- **Big Media Player, textos:** a data do relógio de espera sai no idioma escolhido;
-  o título do Bigamp fica legível em qualquer alfabeto; "sem som" não passa mais por
-  cima do volume; o Big Stage diz quando a música está pausada; as barras da tela de
-  espera seguem a placa de vídeo mostrada; e os painéis minúsculos mostram a
-  temperatura.
-- **GKrellM:** o módulo *Reprodutor de mídia* mostra a música que está tocando (antes
-  dizia sempre "nenhum reprodutor"): o agente de mídia da sua sessão passa a servir
-  também este tema. O módulo do Docker saiu, porque o serviço não tem, de propósito,
-  acesso ao Docker e ele nunca mostrava nada. As letras ficam maiores nas telas em que
-  a última coluna sobrava vazia, e o que ainda não foi medido aparece como traço.
-- **Telas minúsculas (160×80 e 80×160):** o tema Padrão respeita a unidade de
-  temperatura, o relógio de 12 h e as métricas desligadas; textos e barras não se
-  encostam mais, a placa de vídeo é a mesma das telas maiores e o que ainda não foi
-  medido aparece como traço.
+
+### ⚙️ Serviço e configurações
+
+- **Configurações:** a janela e as bandejas gravam só o que você mudou; uma não
+  desfaz mais o que a outra salvou no meio-tempo, nem em cada display.
+- **Arquivo de configurações danificado:** a janela avisa e oferece a última
+  cópia boa ou os valores padrão; o arquivo com defeito fica guardado como
+  `settings.json.damaged`. Um arquivo que não pode ser aberto não é tratado como
+  danificado: a janela e as bandejas avisam, nada é gravado por cima dele, e a
+  janela repara a permissão quando é ela que falta.
+- **Configurações da série 3.x:** a importação na instalação só lê o arquivo de
+  quem a iniciou, do root ou de um administrador (grupos `wheel` e `sudo`), e só se
+  for um arquivo comum daquela conta.
+- **Menos CPU em repouso:** sem display conectado o serviço para de medir o sistema (de
+  0,8 % para menos de 0,1 % de um núcleo), e a lista de processos custa cinco vezes
+  menos CPU. Uma tela ou um celular novo é percebido pelo aviso do udev, e não mais
+  por uma varredura do USB a cada segundo (0,7 % de um núcleo).
+- **Recuperação:** o serviço não cai mais depois de horas tentando um display que
+  não responde, com um histórico de incidentes cortado por disco cheio, nem quando
+  o cabo é retirado durante a leitura do sensor do WeAct; e uma transferência presa
+  continua contando depois que o display some.
+- **Diagnóstico:** as telas HID (SmartMonitor e coolers DeepCool) não aparecem mais
+  com problema de permissão quando está tudo certo.
+- **Suspensão:** o serviço e o painel SmartMonitor voltam ao acordar mesmo quando a
+  preparação para suspender falha ou demora demais.
+
+### 📦 Instalação e pacote
+
+- **Pacote e instalador:** passam a pedir `qt6-svg` (sem ele os ícones das bandejas
+  ficavam vazios), `libx11`, `libxext` e `pango`; no Debian e no Ubuntu, o plugin SVG do
+  Qt com o nome que cada versão usa. No PKGBUILD do AUR, a versão é a do programa.
+- **Abre mais rápido:** os módulos Python vão compilados no pacote e no instalador
+  manual (cerca de 1 s de CPU a menos a cada início do serviço, da janela e das
+  bandejas).
+- **Módulos compilados:** o pacote passa a trazer os módulos compilados; se o gerenciador de pacotes reclamar
+  de arquivos `__pycache__` já existentes em
+  `/usr/share/big-screen-monitor-display`, são sobras de uma execução como root:
+  apague essas pastas e atualize de novo.
+- **Instalação manual:** a atualização apaga o que a versão nova não traz mais, os
+  arquivos ficam legíveis com qualquer `umask`, e `--purge` apaga também os
+  celulares pareados e o histórico.
+- **Desinstalação manual:** apaga também o `.new` que uma atualização deixou ao lado de
+  um arquivo que você mudou.
+- **Publicação:** `tools/release.sh` só publica sem argumentos, e o app Android só sai
+  assinado com a chave oficial.
+- **Créditos e README:** Rafael Ruscher na autoria das melhorias de 2026, também na janela
+  *Sobre*; README refeito, com telas atuais, dados gerais, dependências e uso.
+
+### 🧰 Linha de comando e clientes antigos
+
+- **Linha de comando:** `--render --set` aceita qualquer texto, como `ba_humor=family`,
+  em vez de terminar com erro.
 - **`--benchmark`:** compara desenhos feitos com um segundo de telemetria entre
   eles, estima o Turing rev. A pela vazão medida, e tamanho, contagem ou tema
   inválido na linha de comando é recusado com o motivo.
@@ -247,18 +299,12 @@ da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.
   cliente BSMD-lite recebe `-` em vez de guardar a última; as bridges só medem o
   computador enquanto há um cliente conectado, e um endereço Bluetooth ou uma porta
   impossível é recusado na hora.
-- **Publicação:** `tools/release.sh` só publica sem argumentos, e o app Android só sai
-  assinado com a chave oficial.
 - **App ZireMon (Palm), para quem recompila:** deixa a tela apagar enquanto espera o
   computador, apaga os números quando os dados param, não desenha por cima do menu e
   reconecta com um toque; "Pick Device" sai do menu, igual a "Connect BT".
 - **App FOSTON 1.2.2 (Windows CE), para quem recompila:** depois de um silêncio volta
   com a imagem inteira, só segura o aparelho aceso com o computador ligado no cabo e
   usa o brilho máximo certo.
-- **Linha de comando:** `--render --set` aceita qualquer texto, como `ba_humor=family`,
-  em vez de terminar com erro.
-- **Desinstalação manual:** apaga também o `.new` que uma atualização deixou ao lado de
-  um arquivo que você mudou.
 
 ## [5.6.1] — Log sem enxurrada, segurança e entrega vigiada
 

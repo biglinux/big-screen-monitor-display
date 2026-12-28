@@ -296,14 +296,14 @@ def test_thumbnail_that_fails_is_not_drawn_again(qt_env, monkeypatch):  # noqa: 
     tray = make(qt_env, app.ScreenTray)
     tray.show_window()
     tray.poll(force=True)
-    assert len(jobs) == 1 and len(jobs[0]) == 7
+    assert len(jobs) == 1 and len(jobs[0]) == 8
     tray.choose_theme("planet")                                     # asked again while the first one draws
     tray._thumbs.end(failing=["kojiro"])
     for _poll in range(3):
         tray.poll(force=True)
     assert len(jobs) == 1 and tray._thumbs is None
     tray.set_orientation("vertical")
-    assert len(jobs) == 2 and len(jobs[1]) == 7                    # other pictures: all wanted again
+    assert len(jobs) == 2 and len(jobs[1]) == 8                    # other pictures: all wanted again
     tray._thumbs = None
 
 

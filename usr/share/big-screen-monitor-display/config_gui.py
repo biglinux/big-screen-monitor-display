@@ -44,6 +44,7 @@ from gui.brother_away_page import BrotherAwayPage  # noqa: E402
 from gui.dashboard import Dashboard  # noqa: E402
 from gui import tray_settings  # noqa: E402
 from gui.preferences_page import PreferencesPage, apply_style, load_gui_settings, save_gui_settings  # noqa: E402
+from gui.rest_page import RestPage, clock_group  # noqa: E402
 from gui.theme_gallery import ThemeGallery  # noqa: E402
 
 HELPER = "/usr/lib/big-screen-monitor-display/bsm-helper"
@@ -55,6 +56,7 @@ SECTIONS = (
     ("kojiro", N_("Customise"), N_("Kojiro Design Studio"), "applications-graphics-symbolic"),
     ("big_media_player", N_("Customise"), N_("Big Media Player"), "audio-x-generic-symbolic"),
     ("brother_away", N_("Customise"), N_("Brother Away"), "weather-clear-symbolic"),
+    ("rest", N_("Customise"), N_("Screen Rest"), "weather-clear-night-symbolic"),
     ("performance", N_("System"), N_("Performance"), "power-profile-performance-symbolic"),
     ("diagnostics", N_("System"), N_("Diagnostics"), "applications-engineering-symbolic"),
     ("preferences", N_("System"), N_("Preferences"), "preferences-system-symbolic"),
@@ -135,7 +137,7 @@ class PreviewRenderer:
         self.size = (480, 320)
         self._stop = threading.Event()
         self._wake = threading.Event()
-        self._pending_story = None
+        self._told = None
         self.active = True
         self.still = False
         self._stale = True
@@ -159,9 +161,13 @@ class PreviewRenderer:
         self._stale = True
         self._wake.set()
 
-    def play_story(self, story):
-        self._pending_story = story
+    def tell(self, action):
+        """Run ``action(theme)`` in the thread of the preview, before its next frame."""
+        self._told = action
         self._wake.set()
+
+    def play_story(self, story):
+        self.tell(lambda theme: theme.debug_seek(0.1, story))
 
     def stop(self):
         self._stop.set()
@@ -214,9 +220,9 @@ class PreviewRenderer:
                     self.theme.close()
                 self.theme = themes.create(values.get("theme"), self.ctx)
                 self.theme_key = key
-            if self._pending_story and hasattr(self.theme, "debug_seek"):
-                self.theme.debug_seek(0.1, self._pending_story)
-                self._pending_story = None
+            if self._told is not None:
+                action, self._told = self._told, None
+                action(self.theme)
             started = time.monotonic()
             try:
                 image = themes.render_for_panel(self.theme, width, height, values, self.ctx)
@@ -264,6 +270,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self._status_source = None      # set while the window is on screen
         self._close_after_apply = False
         self.welcome_dismissed = False
+        self.rest_hint = not load_gui_settings().get("rest_hint_answered")
         self.current_section = None
         self.sections = {}
         self.worker = ui.SerialWorker()
@@ -430,6 +437,12 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._refresh_diagnostics()
         elif key == "performance":
             self._refresh_perf()
+        elif key == "rest":
+            self.rest_page.status_changed()
+
+    def rest_hint_answered(self):
+        self.rest_hint = False
+        save_gui_settings(dict(load_gui_settings(), rest_hint_answered=True))
 
     def _build_section(self, key, nav):
         if key == "home":
@@ -456,6 +469,9 @@ class ConfigWindow(Adw.ApplicationWindow):
         if key == "brother_away":
             self.brother_away_page = BrotherAwayPage(self)
             return self.brother_away_page.page
+        if key == "rest":
+            self.rest_page = RestPage(self)
+            return self.rest_page.page
         if key == "performance":
             return self._page_performance()
         if key == "diagnostics":
@@ -783,6 +799,11 @@ class ConfigWindow(Adw.ApplicationWindow):
         page.add(globe)
         return page
 
+    def _options_segmentcrew(self):
+        page = _Groups()
+        page.add(clock_group(self, _("Clock")))
+        return page
+
     def _options_old_computer(self):
         page = _Groups()
         look = self._group(_("Appearance"))
@@ -856,7 +877,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         for key in ("auto", "economy", "balanced", "fluid"):
             effect = _(PROFILE_EFFECT[key]).format(
                 fps=runtime.FPS_PROFILES[key], telemetry=runtime.TELEMETRY_INTERVAL[key],
-                period=min(1.0, 0.5 * themes.STATIC_PERIOD_FACTOR[key]))
+                period=themes.static_period({"performance_profile": key}, None))
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             head = Gtk.Box(spacing=8)
             head.append(Gtk.Image(icon_name=PROFILE_ICON[key]))
@@ -901,7 +922,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.diag_rows = {}
         for key, title in (("service", _("Service")), ("device", _("Display")),
                            ("last", _("Last confirmed transfer")), ("recoveries", _("Automatic recoveries")),
-                           ("pipeline", _("Pipeline"))):
+                           ("pipeline", _("Pipeline")), ("presence", _("Detection of use"))):
             row = ui.info_row(title)
             self.diag_rows[key] = row
             state.add(row)
@@ -1001,6 +1022,8 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._update_banner(theme_id)
         if hasattr(self, "theme_gallery"):
             self.theme_gallery.values_changed()
+        if hasattr(self, "rest_page"):
+            self.rest_page.values_changed()
         if hasattr(self, "dashboard") and self.current_section == "home":
             self.dashboard.update()
 
@@ -1151,10 +1174,10 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._error(_("The sound agent did not start"), str(error))
 
     def _update_media_agent(self, values):
-        """The session agent feeds the display; start it when a display uses the theme
-        (it is also autostarted at login and exits by itself when unused)."""
+        """The session agent tells what is playing and whether the computer is used; start it
+        when a display needs that (it is also autostarted at login, and one is enough)."""
         from bsmd.media import agent as media_agent
-        if media_agent.theme_in_use(values):
+        if media_agent.needed(values):
             main_py = os.path.join(BASE_DIR, "main.py")
             try:
                 subprocess.Popen([sys.executable, main_py, "--media-agent"], start_new_session=True,
@@ -1243,6 +1266,8 @@ class ConfigWindow(Adw.ApplicationWindow):
             self._refresh_diagnostics()
         if hasattr(self, "perf_rows") and self.current_section == "performance":
             self._refresh_perf()
+        if hasattr(self, "rest_page") and self.current_section == "rest":
+            self.rest_page.status_changed()
         return GLib.SOURCE_CONTINUE
 
     def _update_sidebar_status(self):
@@ -1319,6 +1344,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         self.diag_rows["recoveries"].set_subtitle(str(status.get("recoveries", 0)))
         self.diag_rows["pipeline"].set_subtitle(_("A thread stopped making progress.") if status.get("stalled")
                                                 else _("Telemetry, rendering and transfer are progressing."))
+        self.diag_rows["presence"].set_subtitle(diagnostics.describe_presence(status))
         self._show_incidents(status.get("incidents", []))
 
     def _show_incidents(self, incidents):
@@ -1554,7 +1580,7 @@ class ConfigApp(Adw.Application):
             self.set_accels_for_action("win.search", ["<Control>f"])
             self.set_accels_for_action("win.back", ["<Alt>Left"])
             for index, (key, *_rest) in enumerate(SECTIONS, start=1):
-                self.set_accels_for_action(f"win.section::{key}", [f"<Control>{index}"])
+                self.set_accels_for_action(f"win.section::{key}", [f"<Control>{index % 10}"])
         window.present()
         # Tray apps switched on in Preferences run whenever the window opens (and are offered once).
         GLib.timeout_add(1500, tray_settings.ensure_running, window, load_gui_settings, save_gui_settings)
@@ -1575,7 +1601,7 @@ class ConfigApp(Adw.Application):
     def _about(self, *_args):
         about = Adw.AboutDialog(
             application_name=_("Big Screen Monitor Display"), application_icon=APP_ID, version=__version__,
-            developers=["Rafael Ruscher", "BigLinux Team"], copyright="© 2026 BigLinux Team",
+            developers=["Rafael Ruscher <rruscher@gmail.com>", "BigLinux Team"], copyright="© 2026 BigLinux Team",
             license_type=Gtk.License.GPL_3_0, website=PROJECT_URL,
             issue_url=ISSUES_NEW_URL,
             comments=_("Free hardware monitor for small USB displays, with themes, the Brother Away island, "
@@ -1583,6 +1609,7 @@ class ConfigApp(Adw.Application):
         about.add_acknowledgement_section(_("Testing"), [
             "Cristian Philipe <cristianphilipe1234@hotmail.com>",
             "Reinaldo Nunes Rodrigues Junior <reinaldodeuseamor8@gmail.com>",
+            "Leandro Silva <leandroruizbrabo@ig.com>",
         ])
         about.present(self.props.active_window)
 

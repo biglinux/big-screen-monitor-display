@@ -72,7 +72,8 @@ GK_KEYS = (
 )
 GK_DEFAULT_OFF = {"gk_show_cores", "gk_show_inet", "gk_show_battery"}
 
-THEME_IDS = ("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player")
+THEME_IDS = ("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player",
+             "segmentcrew")
 # 3.x themes that are now colour schemes of "standard" (migrated on load).
 LEGACY_STANDARD = ("dark", "light", "neon", "cyberpunk")
 STD_SCHEMES = ("dark", "light", "neon", "cyberpunk", "nord", "dracula", "solarized", "high_contrast")
@@ -249,7 +250,8 @@ SCHEMA = {
     "bmp_idle_mode": (*_choice("screen", "last_art", "clock", "telemetry", "rest", "theme"), "screen"),
     "bmp_idle_after": (*_int(5, 3600), 120),
     "bmp_idle_dim": (*BOOL, False),
-    "bmp_idle_theme": (*_choice("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro"),
+    "bmp_idle_theme": (*_choice("standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro",
+                                "segmentcrew"),
                        "standard"),
     "bmp_preview_demo": (*BOOL, True),
     "bmp_night": (*BOOL, False),
@@ -271,6 +273,20 @@ SCHEMA = {
     "bmp_modern_font": (*_choice("skin", "system", "dejavu"), "skin"),
     "bmp_pure_tone": (*_choice("white", "beige", "grey", "graphite"), "white"),
     "bmp_track_banner": (*BOOL, False),
+    # SegmentCrew clock (bsmd.segmentcrew), as a theme and as the screen rest
+    "sc_hours": (*_choice("24", "12"), "24"),
+    "sc_colon": (*_choice("blink", "fixed"), "blink"),
+    "sc_reduced_motion": (*BOOL, False),
+    "sc_footer": (*BOOL, True),
+    "sc_footer_clock": (*BOOL, True),
+    "sc_burn_in": (*BOOL, True),
+    # Screen rest (bsmd.rest): what each display does when nobody uses the computer.
+    "rest_enabled": (*BOOL, True),                    # a file from before this key: see read_file_checked
+    "rest_after": (*_int(1, 240), 5),                 # minutes
+    "rest_dim": (*_choice("keep", "instant", "gradual"), "gradual"),
+    "rest_brightness": (*_int(1, 100), 10),
+    "rest_ramp": (*_int(1, 300), 30),                 # seconds
+    "rest_keep_playing": (*BOOL, False),
     # DeepCool digital coolers (per display; bsmd/displays/deepcool)
     "dc_preset": (*_choice("auto", "essentials", "advanced", "guardian", "performance", "minimal", "custom"),
                   "auto"),
@@ -313,6 +329,7 @@ GLOBAL_ONLY = {"model", "size", "language", "sound_enabled", "sound_volume", "ui
 MAX_DISPLAYS = 16
 # Per-display commands accepted from the configuration window (command spool).
 SPOOL_ACTIONS = ("reconnect", "pattern", "identify", "clear_pattern", "calibrate", "touch_test", "quit_client",
+                 "rest_test", "rest_test_stop",
                  "android_pair_open", "android_pair_close", "android_approve", "android_deny", "android_revoke")
 PATTERN_NAMES = ("identify", "bars", "grid", "gradient", "orientation", "white", "black")
 # Used with fullmatch(): "$" would let a trailing newline pass.
@@ -434,10 +451,26 @@ def merged(settings, display_id):
     return result
 
 
+def rest_delays(values):
+    """Minutes until the rest of each display that rests, the default one included."""
+    entries = [entry for entry in (values.get("displays") or {}).values() if entry.get("enabled", True)]
+    return [chosen["rest_after"] for chosen in ({**values, **entry} for entry in [{}, *entries])
+            if chosen["rest_enabled"]]
+
+
 def shows_media(values):
-    """Whether the theme chosen in ``values`` (global, or :func:`merged`) draws what is playing."""
+    """Whether ``values`` (global, or :func:`merged`) need to know what is playing: the
+    theme draws it, or the screen rest waits for it to end."""
     theme = values.get("theme")
+    if values.get("rest_enabled") and values.get("rest_keep_playing"):
+        return True
     return theme == "big_media_player" or (theme == "gkrellm" and values.get("gk_show_media", True))
+
+
+def needs_agent(values):
+    """Whether ``values`` need the program running in the session of the person: it tells
+    what is playing and whether the computer is being used."""
+    return bool(values.get("rest_enabled")) or shows_media(values)
 
 
 def _coerce(key, value):
@@ -545,8 +578,10 @@ def read_file_checked(path):
     except FileNotFoundError:
         return defaults(), [], None
     except (OSError, ValueError) as error:
-        return defaults(), [f"{path}: {error}"], error
-    settings, problems = validate(data)
+        return {**defaults(), "rest_enabled": False}, [f"{path}: {error}"], error
+    # Only a new installation (no file) starts with the screen rest on: who already had
+    # settings keeps the behavior they know until they turn it on.
+    settings, problems = validate({"rest_enabled": False, **data})
     return settings, problems, None
 
 
@@ -776,7 +811,7 @@ def migrate_legacy(target=None):
         brightness = data.get("brightness")
         if type(brightness) is int and 1 <= brightness <= 7:
             data["brightness"] = int(10 + (brightness - 1) * 90 / 6)      # 3.x scale of the AX206 -> percent
-        save(data, target)
+        save({"rest_enabled": False, **data}, target)
         return legacy_path(account.pw_dir)
     return None
 

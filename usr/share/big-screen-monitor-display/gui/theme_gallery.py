@@ -14,7 +14,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GObject, Gtk  # noqa: E402
 
-from bsmd import runtime, themes  # noqa: E402
+from bsmd import themes  # noqa: E402
 from bsmd.i18n import N_, _  # noqa: E402
 
 from . import components as ui  # noqa: E402
@@ -27,7 +27,8 @@ SHORT = {"standard": N_("Clean dashboard with eight colour schemes."),
          "old_computer": N_("A system monitor window from the classic desktop era."),
          "brother_away": N_("Animated island with 14 stories, weather and day/night."),
          "kojiro": N_("Your wallpaper with freely placed hardware widgets."),
-         "big_media_player": N_("15 retro and modern players that follow your music.")}
+         "big_media_player": N_("15 retro and modern players that follow your music."),
+         "segmentcrew": N_("A large clock that a small crew takes apart and rebuilds every minute.")}
 
 
 def theme_signature(values, info):
@@ -43,13 +44,7 @@ def theme_signature(values, info):
 
 
 def render_theme(theme_id, values, size):
-    ctx = runtime.RenderContext(preview=True)
-    theme = themes.create(theme_id, ctx)
-    try:
-        width, height = size
-        image = themes.render_for_panel(theme, width, height, dict(values, theme=theme_id), ctx)
-    finally:
-        theme.close()
+    image = themes.still(theme_id, size, values)
     image.thumbnail(ui.THUMB_RENDER)
     return image
 

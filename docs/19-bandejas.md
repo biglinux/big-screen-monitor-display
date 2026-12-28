@@ -84,10 +84,10 @@ cartões e chips quebram de linha conforme a largura (testado em 360, 500 e
 
 ## Bandeja das telas
 
-* **Galeria**: os sete temas com miniaturas reais e o selecionado marcado; as
+* **Galeria**: os oito temas com miniaturas reais e o selecionado marcado; as
   variantes de cor do Standard (8 esquemas), Planet (5 acentos) e Old Computer
-  (4 esquemas) aplicam a variante clicada. Kojiro, Big Media Player e Brother
-  Away mantêm seus editores na janela de configuração — a bandeja nunca troca o
+  (4 esquemas) aplicam a variante clicada. Kojiro, Big Media Player, Brother
+  Away e SegmentCrew mantêm seus editores na janela de configuração — a bandeja nunca troca o
   layout do Kojiro (descartaria os widgets do usuário).
 * **Brilho** de 10 a 100 % (slider com espera de 450 ms antes de gravar) e
   atalhos 25/50/75/100 %; **Desligar/Religar** zera o brilho e restaura o valor

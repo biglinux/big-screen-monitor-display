@@ -42,6 +42,7 @@ também troca para Dark após 3 falhas seguidas de render, registrando incidente
 | `planet` | `legacy_themes.py` | posições reais de Sol/Lua, preferências `planet_*` |
 | `old_computer` | `legacy_themes.py` | preferências `oc_*` |
 | `brother_away` | `brother_away/` | animado + narrativo, preferências `ba_*` e `overlay_*` |
+| `segmentcrew` | `segmentcrew/` | animado só na troca de minuto, preferências `sc_*`; também é o relógio do [descanso de tela](segmentcrew/03-ociosidade-e-brilho.md) |
 
 Os ids antigos `dark`, `light`, `neon` e `cyberpunk` continuam aceitos: a
 validação das configurações os converte em `standard` com o esquema

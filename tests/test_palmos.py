@@ -246,8 +246,11 @@ class FixedSampler:
         return "M|telemetry\n"
 
 
-def test_listening_answers_only_paired_devices(bluez):
+def test_listening_answers_only_paired_devices(bluez, monkeypatch):
     """Guards: security refusal: who may read the computer's data and send commands."""
+    # Linux's numbers, which a Python built without the BlueZ headers does not name.
+    monkeypatch.setattr(socket, "AF_BLUETOOTH", 31, raising=False)
+    monkeypatch.setattr(socket, "BTPROTO_RFCOMM", 3, raising=False)
     received = {}
 
     def scenario():

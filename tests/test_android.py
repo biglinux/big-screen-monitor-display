@@ -1754,9 +1754,10 @@ def test_spool_validation_of_android_commands():
 
 # ------------------------------------------------------------------ media controls
 
-def test_media_controls_reach_the_agent_and_only_whitelisted(tmp_path):
+def test_media_controls_reach_the_agent_and_only_whitelisted(tmp_path, monkeypatch):
     from bsmd.media import ipc
     from bsmd.media.hub import MediaHub
+    monkeypatch.setattr(ipc, "active_seat_uid", lambda *_args: os.getuid())
     path = str(tmp_path / "media.sock")
     media = MediaHub(path)
     media.server = ipc.Server(path, media.on_message, authorize=lambda uid: True)

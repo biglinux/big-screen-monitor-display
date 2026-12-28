@@ -295,7 +295,7 @@ def test_package_holds_the_bytecode(tmp_path):
     ('ID=biglinux\nID_LIKE="manjaro arch"\n', "arch", ("python-pyqt6",)),
     ('ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n', "suse", ("-psutil", "-PyQt6", "typelib-1_0-Gtk-4_0")),
     ('ID="regataos"\nID_LIKE="opensuse suse"\n', "suse", ("-psutil", "-PyQt6")),
-    ('ID=ubuntu\nID_LIKE=debian\n', "debian", ("python3-psutil", "python3-pyqt6")),
+    ('ID=ubuntu\nID_LIKE=debian\n', "debian", ("python3-psutil", "python3-pyqt6", "svg")),
 ])
 def test_dependency_lists(tmp_path, os_release, family, needles):
     path = tmp_path / "os-release"
@@ -320,7 +320,8 @@ def test_pkgbuild_declares_minimum_versions_and_remote_access():
     srcinfo = subprocess.run(["bash", "-c", 'source PKGBUILD; printf "%s\\n" "${depends[@]}" "${optdepends[@]}"'],
                              cwd=os.path.join(ROOT, "pkgbuild"), capture_output=True, text=True, check=True).stdout
     lines = srcinfo.splitlines()
-    for wanted in ("python>=3.10", "glib2>=2.80", "libadwaita>=1.6", "openssl", "python-gobject", "python-psutil"):
+    for wanted in ("python>=3.10", "glib2>=2.80", "libadwaita>=1.6", "openssl", "python-gobject", "python-psutil",
+                   "qt6-svg", "libx11", "libxext"):
         assert wanted in lines, wanted
     assert any(line.startswith("tailscale: ") for line in lines)
     assert any(line.startswith("python-qrcode: ") for line in lines)

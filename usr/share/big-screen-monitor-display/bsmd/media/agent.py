@@ -11,10 +11,11 @@ Runs as the logged-in user (XDG autostart), never as root:
                   (single instance, commands from the window, keyboard
                   shortcuts through ``main.py --media ACTION``).
 
-The agent goes dormant when no display shows the media (Big Media Player, or
+The media part goes dormant when no display shows the media (Big Media Player, or
 GKrellM with its Media module): no MPRIS, no socket, no D-Bus name, only a
-settings check every few seconds. It wakes up by itself when such a theme is applied; it exits when the session
-bus goes away (logout).
+settings check every few seconds. It wakes up by itself when such a theme is applied.
+Apart from it, :mod:`bsmd.presence` tells the displays that rest whether the computer
+is being used. The agent exits when the session bus goes away (logout).
 """
 
 import collections
@@ -28,7 +29,7 @@ import gi
 from gi.repository import Gio, GLib
 
 
-from .. import __version__, settings as settings_mod
+from .. import __version__, presence, settings as settings_mod
 from . import artwork, ipc, model, mpris, selection, volume
 
 
@@ -85,6 +86,12 @@ def theme_in_use(values):
     return settings_mod.shows_media(values) or any(
         isinstance(entry, dict) and entry.get("enabled", True) and settings_mod.shows_media({**values, **entry})
         for entry in (values.get("displays") or {}).values())
+
+
+def needed(values):
+    """Whether the session has something to tell the service: what is playing, or since when
+    the computer is not used."""
+    return theme_in_use(values) or presence.shortest_delay(values) is not None
 
 
 def wants_spectrum(values):
@@ -382,6 +389,7 @@ class Agent:
         self.core = None
         self.conn = None
         self.registration = None
+        self.presence = None
         self.unused_since = None
         self.exit_code = 0
 
@@ -395,22 +403,33 @@ class Agent:
         except GLib.Error as error:
             log.error("no session bus: %s", error.message)
             return 1
-        if agent_running(self.conn):
+        values = self.store.get()
+        # The agent that watches the use of the computer follows the media too. One from
+        # before the screen rest does not watch it: this one does, beside it.
+        rests = presence.shortest_delay(values) is not None
+        if agent_running(self.conn, presence.BUS_NAME if rests else BUS_NAME):
             log.info("media agent already running")
             return 0
-        if self.keep or theme_in_use(self.store.get()):
-            if not self._activate():
+        if self.keep or theme_in_use(values):
+            if not self._activate() and not rests:
                 log.info("media agent already running")
                 return 0
         else:
             log.info("media agent %s dormant: no theme shows the media", __version__)
+        self._watch_presence()
         self.conn.connect("closed", lambda *_: self.loop.quit())
         GLib.timeout_add_seconds(SETTINGS_EVERY, self._check_settings)
         for signum in (2, 15):
             unix_signal_add(signum, self._quit)
         self.loop.run()
+        self.presence.stop()
         self._deactivate()
         return self.exit_code
+
+    def _watch_presence(self):
+        if self.presence is None:
+            self.presence = presence.Watcher(self.conn)
+        self.presence.apply(self.store.get())
 
     def _activate(self):
         """Take the D-Bus name and start feeding the display. False when another
@@ -476,9 +495,11 @@ class Agent:
     def _check_settings(self):
         changed = self.store.refresh()
         values = self.store.get()
+        if changed:
+            self._watch_presence()
         in_use = self.keep or theme_in_use(values)
         if not self.active:
-            if in_use and not self._activate():
+            if in_use and not self._activate() and not self.presence.watching:
                 # Another agent took over (started by the window): one is enough.
                 log.info("another media agent is active; this one exits")
                 self.loop.quit()
@@ -528,10 +549,10 @@ def run_agent(keep=False):
 
 # ---------------------------------------------------------------- one-shot commands (keyboard shortcuts)
 
-def agent_running(conn):
+def agent_running(conn, name=BUS_NAME):
     try:
         reply = conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                               "NameHasOwner", GLib.Variant("(s)", (BUS_NAME,)), GLib.VariantType("(b)"),
+                               "NameHasOwner", GLib.Variant("(s)", (name,)), GLib.VariantType("(b)"),
                                Gio.DBusCallFlags.NONE, 2000, None)
         return reply.unpack()[0]
     except GLib.Error:

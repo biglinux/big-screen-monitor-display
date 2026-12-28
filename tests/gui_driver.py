@@ -586,6 +586,73 @@ def run_home(window):
     window.close()
 
 
+def run_rest(window):
+    """The screen rest: its hint, its controls, the test of one display and the values of its own."""
+    pump(1.0)
+    card = window.dashboard.state_card
+    check("hint", card.title.get_label() if card.get_visible() else "")
+    press(card, "Set Up")
+    pump(1.0)
+    page = window.rest_page
+    rows = page.rows
+    check("hint_opens", window.current_section)
+    controls = {"after": rows.after, "dim": rows.dim, "level": rows.level, "ramp": rows.ramp}
+
+    def usable():
+        return sorted(name for name, control in controls.items() if control.is_sensitive())
+    check("usable_off", usable())
+    rows.enabled.set_active(True)
+    check("usable_gradual", usable())
+    choose(rows.dim, "Reduce at once")
+    check("usable_instant", usable())
+    choose(rows.dim, "Keep the brightness")
+    check("usable_keep", usable())
+    choose(rows.dim, "Reduce gradually")
+    check("minutes_hidden", not rows.minutes.get_visible())
+    choose(rows.after, "Other…")
+    check("minutes_shown", rows.minutes.get_visible() and window.values["rest_after"] == 5)
+    next(w for w in widgets(rows.minutes) if isinstance(w, Gtk.SpinButton)).set_value(7)
+    check("summary", page.when.get_description())
+
+    renderer = window.renderer_of(page.preview)
+    pump_until(lambda: renderer.theme is not None)
+    press(page.page, "Watch a Minute Change")
+    pump_until(lambda: renderer.theme.replaying, 3)
+    check("replays", renderer.theme.replaying)
+
+    sent = []
+    window.displays_page.run_helper = lambda args, payload=None: (sent.append(json.loads(payload)), (True, ""))[1]
+    config_gui.runtime.SYSTEM_STATUS = os.environ["BSM_STATUS"]
+    check("displays", [[r.get_title(), r.get_subtitle(), r.button.get_visible(), r.button.is_sensitive()]
+                       for r in page.display_rows.values()])
+    press(page.display_rows["usb-1-1"], "Test")
+    pump_until(lambda: sent, 3)
+    report(lambda status: status["displays"][0]["rest"].update(phase="resting", trial=True, brightness=10))
+    check("testing", page.display_rows["usb-1-1"].get_subtitle().split("\n")[0])
+    press(page.display_rows["usb-1-1"], "Stop")
+    pump_until(lambda: len(sent) > 1, 3)
+    check("sent", sent)
+    check("detection", page.detection.get_subtitle())
+
+    window._apply()
+    applied(window)
+    window.show_section("displays")
+    window.displays_page.open_display("usb-1-1")
+    pump(0.6)
+    own = window.displays_page.details["usb-1-1"].rest
+    check("follows", own.expander.get_subtitle())
+    own.expander.set_enable_expansion(True)
+    own.rows.enabled.set_active(False)
+    check("own", window.values["displays"]["usb-1-1"])
+    check("own_usable", own.rows.after.is_sensitive())
+    check("default_untouched", window.values["rest_enabled"])
+    own.expander.set_enable_expansion(False)
+    check("follows_again", window.values.get("displays"))
+    window.show_section("home")
+    check("hint_gone", not window.rest_hint)
+    window.close()
+
+
 def run_unseen(window):
     """A window nobody sees does nothing; one that is seen looks for devices only when udev has news."""
     pump(2.5)

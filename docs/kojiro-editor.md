@@ -1,6 +1,6 @@
 # Kojiro Design Studio
 
-![Kojiro Design Studio](images/gui-kojiro-studio.png)
+![Kojiro Design Studio](images/janela/kojiro.png)
 
 O editor mostra a **saída real do motor** na resolução do display (renderizada
 fora da thread da interface) e desenha por cima as ajudas de edição.

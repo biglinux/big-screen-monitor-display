@@ -93,15 +93,18 @@ def peer_uid(sock):
 
 def active_seat_uid(seats_dir=SEATS_DIR, seat="seat0"):
     """uid of the user in front of the computer, NOBODY, or None without logind."""
+    return active_seat(seats_dir, seat)[0]
+
+
+def active_seat(seats_dir=SEATS_DIR, seat="seat0"):
+    """(uid, logind session id) in front of the computer; see :func:`active_seat_uid`."""
     try:
         with open(os.path.join(seats_dir, seat), encoding="utf-8") as handle:
-            for line in handle:
-                key, _, value = line.strip().partition("=")
-                if key == "ACTIVE_UID" and value.isdigit():
-                    return int(value)
+            fields = dict(line.strip().partition("=")[::2] for line in handle)
     except OSError:
-        return None
-    return NOBODY
+        return None, ""
+    uid = fields.get("ACTIVE_UID", "")
+    return int(uid) if uid.isdigit() else NOBODY, fields.get("ACTIVE", "")
 
 
 def default_authorize(uid, seats_dir=SEATS_DIR):

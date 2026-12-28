@@ -27,7 +27,7 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 APP = os.path.join(ROOT, "usr", "share", "big-screen-monitor-display")
-THEMES = ["standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player"]
+THEMES = ["standard", "gkrellm", "planet", "old_computer", "brother_away", "kojiro", "big_media_player", "segmentcrew"]
 
 
 def proc_sample(pid):

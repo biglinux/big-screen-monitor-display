@@ -28,13 +28,13 @@ from bsmd.displays import discovery, registry  # noqa: E402
 from bsmd.displays.android import aoa  # noqa: E402
 from bsmd.i18n import N_, _, ngettext  # noqa: E402
 from gui import components as ui  # noqa: E402
-from gui import android_page, deepcool_page, smartmonitor_view  # noqa: E402
+from gui import android_page, deepcool_page, rest_page, smartmonitor_view  # noqa: E402
 from gui.display_names import STATE_KIND, TRANSPORT, preview_badge  # noqa: E402
 from gui.theme_gallery import render_theme  # noqa: E402
 
 GLOBAL = "__global__"
 # Defaults for all displays that a display's page names next to its own choices.
-SHARED = ("theme", "orientation", "brightness", "performance_profile")
+SHARED = ("theme", "orientation", "brightness", "performance_profile", *rest_page.KEYS)
 VALIDATION = {"A": N_("A — validated on real hardware"),
               "B": N_("B — implemented, verified against reference data; real hardware pending"),
               "C": N_("C — protocol known, implementation in progress"),
@@ -557,13 +557,14 @@ class DisplaysPage:
 
         look = Adw.PreferencesGroup(title=_("Appearance"), description=_("Theme options (colours, modules) are "
                                                                          "shared and set in the Theme Gallery."))
+        panel = self._is_panel(entry)
         theme_name = _(themes.REGISTRY.get(values.get("theme"), themes.REGISTRY["standard"]).name.split(" — ")[0])
         look.add(self._shared_combo(display_id, "theme", _("Theme"),
                                     [(info.id, _(info.name.split(" — ")[0])) for info in themes.available()],
-                                    theme_name))
+                                    theme_name, _("SegmentCrew needs a picture that moves: this display shows its "
+                                                  "own dashboard instead.") if panel else None))
         choices = ORIENTATIONS
         hint = None
-        panel = self._is_panel(entry)
         if panel:
             # The panel draws its picture lying down only: portrait would show the
             # landscape picture (or upside down), never a portrait theme.
@@ -690,7 +691,8 @@ class DisplaysPage:
         page.reconnect = self.reconnect_row(display_id, _("Closes and reopens this display only"))
         tests.add(page.reconnect)
         page.live_buttons = (identify, pattern_row)
-        return (identity, look), (hardware, tests)
+        page.rest = rest_page.OwnRest(self, display_id)
+        return (identity, look), (page.rest.group, hardware, tests)
 
     def reconnect_row(self, display_id, subtitle):
         row = Adw.ActionRow(title=_("Reconnect"), subtitle=subtitle, activatable=True)
@@ -771,6 +773,7 @@ class DisplaysPage:
             if sensors.get("humidity") is not None:
                 text.append(_("{value:.0f}% humidity").format(value=sensors["humidity"]))
             page.sensors.set_subtitle(" · ".join(text))
+        page.rest.update(status)
         live = status.get("state") in ("healthy", "degraded")
         for widget in page.live_buttons:
             ui.set_usable(widget, live)

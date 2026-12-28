@@ -75,13 +75,19 @@ problemas, as correções vêm num PR seguinte e ficam registradas em
    (`versionName` e `versionCode = maior*10000 + menor*100 + correção`) e o selo
    do README. Mova a seção `## [Não lançado]` do `CHANGELOG.md` para
    `## [x.y.z]`. O `tests/test_version.py` confere tudo isso.
+   Rode `tools/make_aur.py` e inclua no commit o `pkgbuild/aur/PKGBUILD` que ele
+   gera; o `tests/test_docs.py` recusa o da versão anterior.
 2. Faça o merge na `main` e espere o *Tests* ficar verde.
 3. Rode `tools/release.sh` (ou `--dry-run` para só conferir). Ele envia a tag
    `vx.y.z`; o workflow *Android app* compila o APK, publica a release (título e
    notas vêm do CHANGELOG) e só então chama o *Mirror to biglinux*, que avança o
    `biglinux/big-screen-monitor-display`, de onde sai o pacote (precisa do segredo
    `BIGLINUX_SYNC_TOKEN`; veja o cabeçalho do workflow).
-4. O workflow *Delivery* confere todo dia se o repositório do BigLinux tem a
+4. Na `main` atualizada do `biglinux/big-screen-monitor-display`, um mantenedor do
+   BigLinux pede o pacote pelo gitrepo: `bpkg -o biglinux`, *Gerar pacote*,
+   repositório `stable`. Precisa de escrita em `biglinux/build-package`; se *Gerar
+   pacote* não aparecer, ligue *Ativar a geração de pacotes* na janela do gitrepo.
+5. O workflow *Delivery* confere todo dia se o repositório do BigLinux tem a
    release e abre uma issue `entrega` quando não tem.
 
 ## Segurança
