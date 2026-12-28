@@ -25,6 +25,31 @@ def test_aur_package_matches_the_biglinux_one():
     assert result.returncode == 0, result.stderr
 
 
+
+def load_make_aur():
+    spec = importlib.util.spec_from_file_location("make_aur", os.path.join(ROOT, "tools", "make_aur.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("on_disk", "current"), [
+    ("pkgver=5.6.1\npkgrel=1\n", True),
+    # makepkg writes back what pkgver() prints: git describe of v5.6.1, 5 commits later
+    ("pkgver=5.6.1.r5.g583cdcb\npkgrel=1\n", True),
+    ("pkgver=5.6.0\npkgrel=1\n", False),
+    # a makepkg build of an older version is stale, not current
+    ("pkgver=5.6.0.r5.g583cdcb\npkgrel=1\n", False),
+    ("pkgver=5.6.1.r5.g583cdcb\npkgrel=2\n", False),
+    (None, False),
+])
+def test_aur_check_tolerates_built_pkgver(tmp_path, on_disk, current):
+    """Guards: regression: a local makepkg build is current, a stale version is not."""
+    path = tmp_path / "PKGBUILD"
+    if on_disk is not None:
+        path.write_text(on_disk, encoding="utf-8")
+    assert load_make_aur().is_current(str(path), "pkgver=5.6.1\npkgrel=1\n") is current
+
 def test_aur_package_installs_to_the_real_paths():
     with open(os.path.join(ROOT, "pkgbuild", "aur", "PKGBUILD"), encoding="utf-8") as fh:
         text = fh.read()
