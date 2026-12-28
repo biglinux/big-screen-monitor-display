@@ -219,7 +219,8 @@ class World:
         self.thread = threading.Thread(target=app.run, daemon=True)
         self.thread.start()
         assert wait_for(lambda: len(app.sessions) == len(panels) and all(p.frames for p in panels))
-        assert wait_for(lambda: app.media_hub is not None and app.media_hub.server.listening)
+        assert wait_for(lambda: app.media_hub is not None and app.media_hub.server is not None
+                        and app.media_hub.server.listening)
         return list(app.sessions.values())
 
     def close(self):
