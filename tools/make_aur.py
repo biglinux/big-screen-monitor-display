@@ -66,7 +66,6 @@ def render():
     # The AUR always builds from the clone: no search for a local tree.
     text = swap(text, r'^    # Detect project root\n    if (?:.*\n)*?    fi\n',
                 '    InternalDir="${srcdir}/${pkgname}"\n')
-    # BigLinux's build service checks the template marker; the AUR has no use for the CI branch.
     body_start = text.index("package() {")
     head, body = text[:body_start], text[body_start:]
     body = body.replace("${pkgname}", "${_pkgname}").replace("$pkgname", "$_pkgname")

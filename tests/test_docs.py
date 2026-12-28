@@ -190,9 +190,7 @@ def test_generator_refuses_unknown_argument(tmp_path, script, target, argument):
     ('if [ -e "pkgbuild.install" ];then\n', "if [ -f pkgbuild.install ]; then\n")])
 def test_aur_recipe_refuses_unknown_shape(tmp_path, monkeypatch, line, changed):
     """A line the generator does not find would leave the BigLinux value in the AUR recipe."""
-    spec = importlib.util.spec_from_file_location("make_aur_shape", os.path.join(ROOT, "tools", "make_aur.py"))
-    make_aur = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(make_aur)
+    make_aur = load_make_aur()
     recipe = read("pkgbuild", "PKGBUILD")
     assert line in recipe
     source = tmp_path / "PKGBUILD"
