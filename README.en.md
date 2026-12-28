@@ -94,6 +94,9 @@ cd big-screen-monitor-display
 sudo ./install-system.sh
 ```
 
+The settings window needs libadwaita 1.6 (Debian 13, Ubuntu 25.04 or newer); on Ubuntu 24.04 and
+Linux Mint 22 only the service and the trays work.
+
 After an **update**, log out and in again: the trays and the usage detection stay on the
 previous version until then.
 
@@ -118,8 +121,8 @@ Android…* and scan the QR code.
 | Settings window | app menu → *Big Screen Monitor Display* |
 | Service state | `systemctl status big-screen-monitor-display` |
 | Diagnose | `python3 /usr/share/big-screen-monitor-display/main.py --diagnose` |
-| Detected displays | `main.py --list-displays` |
-| Try without hardware | `main.py --simulate 480x320 --snapshot /tmp/frame.png` |
+| Detected displays | `python3 /usr/share/big-screen-monitor-display/main.py --list-displays` |
+| Try without hardware | `python3 /usr/share/big-screen-monitor-display/main.py --simulate 480x320 --snapshot /tmp/frame.png` |
 | Screen rest | *Screen Rest* in the settings window: while nobody uses the computer, the displays show the SegmentCrew clock with less light |
 | Logs | `journalctl -u big-screen-monitor-display -f` |
 

@@ -79,7 +79,7 @@ cd big-screen-monitor-display
 sudo ./install-system.sh           # instala dependências, arquivos e o serviço
 ```
 
-Precisa do Python 3.10 ou mais novo. Garantias e testes sem root: [docs/21-instalacao-manual](docs/21-instalacao-manual.md).
+Precisa do Python 3.10 ou mais novo, e a janela de configuração, da libadwaita 1.6: Debian 13, Ubuntu 25.04 ou mais novos. No Ubuntu 24.04 e no Linux Mint 22 funcionam só o serviço e as bandejas. Garantias e testes sem root: [docs/21-instalacao-manual](docs/21-instalacao-manual.md).
 
 ### O que a instalação faz
 
@@ -87,6 +87,8 @@ Precisa do Python 3.10 ou mais novo. Garantias e testes sem root: [docs/21-insta
 2. Importa as configurações da série 3.x, se houver.
 3. Liga o serviço. As atualizações guardam suas configurações e **respeitam o serviço desativado**.
 
+> Trocar o pacote do BigLinux por este (ou o contrário) liga o serviço de novo, mesmo que estivesse desativado.
+>
 > Depois de **atualizar**, saia da sessão e entre de novo: as bandejas e a detecção de uso continuam na versão anterior até lá.
 
 ### Remover
@@ -208,13 +210,13 @@ a janelas estreitas.
 | Relatório JSON | `python3 /usr/share/big-screen-monitor-display/main.py --status` |
 | Logs | `journalctl -u big-screen-monitor-display -f` |
 | Forçar reconexão | `sudo systemctl kill -s SIGUSR1 big-screen-monitor-display` |
-| Displays detectados | `main.py --list-displays` (somente leitura; `--json` para detalhes) |
-| Testar sem display | `main.py --simulate 480x320,160x80,480x480:round --snapshot /tmp/frame.png` |
-| Medir desempenho | `main.py --benchmark --bench-sizes 160x80 480x320 800x480` |
-| Gerar uma imagem de tema | `main.py --render planet --size 800x480 --out planet.png` |
+| Displays detectados | `python3 /usr/share/big-screen-monitor-display/main.py --list-displays` (somente leitura; `--json` para detalhes) |
+| Testar sem display | `python3 /usr/share/big-screen-monitor-display/main.py --simulate 480x320,160x80,480x480:round --snapshot /tmp/frame.png` |
+| Medir desempenho | `python3 /usr/share/big-screen-monitor-display/main.py --benchmark --bench-sizes 160x80 480x320 800x480` |
+| Gerar uma imagem de tema | `python3 /usr/share/big-screen-monitor-display/main.py --render planet --size 800x480 --out planet.png` |
 | Controlar a mídia (atalhos) | `big-screen-monitor-display.sh --media play_pause` (também `next`, `previous`, `volume_up`, `mute`…) |
-| Agente da sessão manual (mídia e detecção de uso) | `main.py --media-agent --verbose` (normalmente iniciado com a sessão) |
-| Ver uma história em imagem | `main.py --render brother_away --scene shark --hour 11 --at 15 --out tubarao.png` |
+| Agente da sessão manual (mídia e detecção de uso) | `python3 /usr/share/big-screen-monitor-display/main.py --media-agent --verbose` (normalmente iniciado com a sessão) |
+| Ver uma história em imagem | `python3 /usr/share/big-screen-monitor-display/main.py --render brother_away --scene shark --hour 11 --at 15 --out tubarao.png` |
 
 Exemplo de `systemctl status`:
 
@@ -444,8 +446,8 @@ A miniatura de vídeo depende de o site fornecê-la.
 **Requisitos**: sessão gráfica com D-Bus; para o volume, `pactl` (PipeWire com
 `pipewire-pulse` ou PulseAudio), ou `wpctl`, ou `amixer`. O agente de mídia
 inicia com a sessão (`/etc/xdg/autostart/big-screen-monitor-media.desktop`) e
-fica dormente (sem consumir MPRIS nem áudio) quando nenhum display usa o tema,
-acordando sozinho quando o tema volta a ser usado. O mpv precisa do plugin
+fica dormente (sem consumir MPRIS nem áudio) quando nenhum display precisa dele (este tema, a
+mídia do GKrellM ou o descanso de tela), acordando sozinho quando o tema volta a ser usado. O mpv precisa do plugin
 `mpv-mpris` para aparecer.
 
 **Escolher o player**: *Automático* (recomendado) mantém o que está tocando e
@@ -600,12 +602,12 @@ Outras versões, notas e o `SHA256SUMS` ficam nas [releases](https://github.com/
 | Quero gastar menos | **Desempenho → Econômico**, ou desligue a animação do Brother Away. |
 | GKrellM com letras pequenas ou listas encurtadas | Há mais módulos ligados do que cabem na tela. Desligue módulos que não usa em **Galeria de Temas → GKrellM**, reduza "Partições listadas" ou use colunas automáticas. |
 | Partição do `/home` não aparece | Confira se o serviço usa o arquivo do pacote: `systemctl show -p ProtectHome big-screen-monitor-display` deve dizer `read-only`. Uma cópia antiga em `/etc/systemd/system/` sobrepõe o pacote (veja acima). |
-| Rede ou E/S de disco parados | `main.py --status`: o campo `sensor_errors` deve estar vazio. Desde a 4.2.1 as interfaces são lidas do `/sys`; atualize o pacote. |
+| Rede ou E/S de disco parados | `python3 /usr/share/big-screen-monitor-display/main.py --status`: o campo `sensor_errors` deve estar vazio. Desde a 4.2.1 as interfaces são lidas do `/sys`; atualize o pacote. |
 | Prévia da janela diferente do display | A janela foi aberta antes de uma atualização: feche e abra de novo. |
-| Big Media Player: "Agente de mídia não está rodando" | **Big Media Player → Diagnóstico → Iniciar**; confira se o tema está aplicado (o agente sai quando nenhum display o usa). |
+| Big Media Player: "Agente de mídia não está rodando" | **Big Media Player → Diagnóstico → Iniciar**; confira se o tema está aplicado (o agente fica dormente quando nenhum display o usa). |
 | Big Media Player: player não aparece | O aplicativo precisa publicar MPRIS. Firefox: `media.hardwaremediakeys.enabled` ligado. Veja a lista em *Diagnóstico → Players MPRIS*. |
 | Big Media Player: display mostra outro player | Use *Player* em *Tocando agora*, ou *Reprodução → Player mostrado → Sempre o mesmo* / *Aplicativos ignorados*. |
-| Big Media Player: YouTube/mpv sumiram depois de trocar de tema | Atualize o pacote: desde a versão atual o agente de mídia fica dormente e acorda sozinho. No mpv, instale `mpv-mpris`. |
+| Big Media Player: YouTube/mpv sumiram depois de trocar de tema | Atualize o pacote: o agente de mídia fica dormente e acorda sozinho. No mpv, instale `mpv-mpris`. |
 | SmartMonitor mostra o tema antigo por alguns segundos | Normal: a nova imagem leva de 10 a 15 s para ser gravada no painel; os valores continuam ao vivo enquanto isso. |
 | SmartMonitor parado depois de reiniciar o PC | O firmware do painel deixa de aceitar dados depois de um reset de USB e só volta sem energia; no reinício a BIOS o configura e o kernel o reseta, e a placa-mãe mantém o USB energizado. A janela pede para **desconectar e conectar o cabo** e o serviço continua sozinho (sem reinícios em loop). Na **suspensão** o painel é protegido automaticamente (`big-screen-monitor-display-sleep`). Detalhes em [docs/smartmonitor-usb-reset](docs/smartmonitor-usb-reset.md). |
 | SmartMonitor some do USB por ~4 s ao trocar de tema | Normal: o firmware só carrega um tema novo reiniciando. Para não reiniciar a cada ajuste, a imagem nova só é gravada quando as opções ficam 4 s sem mudar. |
