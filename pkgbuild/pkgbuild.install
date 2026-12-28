@@ -19,7 +19,7 @@ _refresh_system() {
 	udevadm trigger --action=change --subsystem-match=hidraw 2>/dev/null || true
 	# RAPL energy counters: read access for the service group (CPU power on DeepCool coolers)
 	udevadm trigger --action=change --subsystem-match=powercap 2>/dev/null || true
-	# One-time import of the old per-user settings (newest file wins).
+	# One-time import of the old per-user settings (the one of who installs, then root's, then an administrator's).
 	/usr/lib/big-screen-monitor-display/bsm-helper migrate >/dev/null 2>&1 || true
 	systemctl daemon-reload
 	if [ -e "/etc/systemd/system/${_service}" ]; then
@@ -31,6 +31,13 @@ _refresh_system() {
 ## arg 1:  the new package version
 post_install() {
 	_refresh_system
+	# Replacing the BigLinux package by the AUR one, or the reverse, removes the old one first: its
+	# state directory tells this person is not new here, and the screen rest stays off as in an upgrade.
+	if [ -d /var/lib/private/big-screen-monitor-display ] &&
+		[ ! -e /etc/big-screen-monitor-display/settings.json ]; then
+		echo '{"changes": {"rest_enabled": false}}' | /usr/lib/big-screen-monitor-display/bsm-helper apply-settings \
+			>/dev/null 2>&1 || true
+	fi
 	systemctl enable --now "${_service}" || return
 	echo ":: Android phones and tablets can be displays too (My Displays > Add Android)."
 	echo "   App: https://github.com/ruscher/big-screen-monitor-display/releases/latest/download/big-screen-monitor-display.apk"

@@ -578,9 +578,9 @@ def read_file_checked(path):
     except FileNotFoundError:
         return defaults(), [], None
     except (OSError, ValueError) as error:
-        return defaults(), [f"{path}: {error}"], error
-    # Only a new installation starts with the screen rest on: who already had settings
-    # keeps the behavior they know until they turn it on.
+        return {**defaults(), "rest_enabled": False}, [f"{path}: {error}"], error
+    # Only a new installation (no file) starts with the screen rest on: who already had
+    # settings keeps the behavior they know until they turn it on.
     settings, problems = validate({"rest_enabled": False, **data})
     return settings, problems, None
 

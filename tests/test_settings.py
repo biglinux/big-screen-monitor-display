@@ -165,6 +165,15 @@ def test_unreadable_file_is_kept_and_the_good_copy_returns(tmp_path):
     assert settings.read_file(str(path))[0]["theme"] == "gkrellm"
 
 
+def test_screen_rest_starts_on_only_without_a_settings_file(tmp_path):
+    """Guards: upgrade behavior: a file that exists, even damaged, belongs to someone who had the program."""
+    path = tmp_path / "s.json"
+    assert settings.read_file(str(path))[0]["rest_enabled"]
+    for content in ("{}", '{"theme": "nov'):
+        path.write_text(content)
+        assert not settings.read_file(str(path))[0]["rest_enabled"], content
+
+
 def test_damaged_file_is_replaced_by_what_the_window_shows(tmp_path):
     path = tmp_path / "s.json"
     settings.save({"theme": "planet"}, str(path))
@@ -253,7 +262,7 @@ def test_store_reads_again_after_a_permission_change(tmp_path, monkeypatch):
 
 def test_store_tries_again_after_a_passing_error(tmp_path, monkeypatch):
     path = tmp_path / "s.json"
-    settings.save({"brightness": 30}, str(path))
+    settings.save({"brightness": 30, "rest_enabled": False}, str(path))
     failing = True
     real_open = open
 
@@ -268,7 +277,7 @@ def test_store_tries_again_after_a_passing_error(tmp_path, monkeypatch):
     failing = False                                              # with no change to the file
     assert store.refresh() == {"brightness"} and store.get()["brightness"] == 30 and not store.problems
     failing = True
-    settings.atomic_write_json(str(path), {**settings.defaults(), "brightness": 60})
+    settings.atomic_write_json(str(path), {**settings.defaults(), "brightness": 60, "rest_enabled": False})
     assert store.refresh() == set() and store.get()["brightness"] == 30
     failing = False
     assert store.refresh() == {"brightness"} and store.get()["brightness"] == 60
@@ -295,7 +304,7 @@ def test_corrupted_file_gives_defaults(tmp_path):
     path = tmp_path / "s.json"
     path.write_text("{not json")
     values, problems = settings.read_file(str(path))
-    assert values == settings.defaults() and problems
+    assert values == {**settings.defaults(), "rest_enabled": False} and problems
 
 
 def test_atomic_save_roundtrip(tmp_path):
