@@ -54,7 +54,7 @@ makedepends=('gettext' 'git')
 pkgver=$(date +%y.%m.%d)
 pkgrel=$(date +%H%M)
 arch=('any')
-license=('GPL-3.0-or-later')
+license=('GPL-3.0-or-later AND MIT AND Bitstream-Vera')      # SegmentCrew theme: MIT; bundled DejaVu fonts: Bitstream Vera
 url="https://github.com/biglinux/$pkgname"
 provides=("$pkgname")
 source=("git+https://github.com/biglinux/$pkgname.git")
@@ -101,6 +101,12 @@ package() {
             rm -rf "${pkgdir}/usr/share/locale/${lang}"
         }
     done
+
+    # License texts that are not among the common ones of the licenses package
+    install -Dm644 "${pkgdir}/usr/share/${pkgname}/bsmd/segmentcrew/LICENSE" \
+        "${pkgdir}/usr/share/licenses/${pkgbase}/LICENSE.SegmentCrew"
+    install -Dm644 "${pkgdir}/usr/share/${pkgname}/fonts/LICENSE" \
+        "${pkgdir}/usr/share/licenses/${pkgbase}/LICENSE.DejaVu"
 
     # Permissions
     chmod 755 "${pkgdir}/usr/bin/"*
