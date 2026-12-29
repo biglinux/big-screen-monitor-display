@@ -111,9 +111,9 @@ def test_failed_push_leaves_no_tag_behind(release):
 
 # ---------------------------------------- the step that publishes the APK
 
-def workflow_step(name):
-    """The shell text of one step of android.yml."""
-    with open(os.path.join(ROOT, ".github", "workflows", "android.yml"), encoding="utf-8") as fh:
+def workflow_step(name, workflow="android.yml"):
+    """The shell text of one step of a workflow."""
+    with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as fh:
         step = fh.read().partition(f"- name: {name}\n")[2]
     body = []
     for line in step.partition("        run: |\n")[2].splitlines():
@@ -148,14 +148,15 @@ def publish(tmp_path):
     (tmp_path / "bin/gh").write_text('#!/bin/sh\necho "$*" >> gh.log\n')
     (tmp_path / "bin/gh").chmod(0o755)
 
-    def run(signature, verified=0):
-        env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "TAG": "v1.2.3", "SIGNATURE": signature,
+    def run(signature, verified=0, tag="v1.2.3"):
+        env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "TAG": tag, "SIGNATURE": signature,
                "ANDROID_HOME": str(tmp_path / "sdk"), "VERIFIED": str(verified),
                "CERTIFICATE": certificate.group(1) if certificate else ""}
         result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, check=False,
                                 capture_output=True, text=True, timeout=30)
         log = tmp_path / "gh.log"
         return result, log.read_text().splitlines() if log.exists() else []
+    run.apk = apk
     return run
 
 
@@ -174,6 +175,47 @@ def test_officially_signed_apk_is_published(publish, printed):
 def test_apk_of_another_key_is_refused(publish, signature, verified):
     result, calls = publish(signature, verified)
     assert result.returncode != 0 and calls == []
+
+
+def test_release_that_does_not_match_its_tag_is_refused(publish):
+    signature = BUILD_TOOLS_37.format(OFFICIAL)
+    result, calls = publish(signature, tag="v1.2.4")
+    assert result.returncode != 0 and calls == []
+    publish.apk.rename(publish.apk.with_name("app-release-unsigned.apk"))      # built without the signing secrets
+    result, calls = publish(signature)
+    assert result.returncode != 0 and calls == [] and "no signed release APK" in result.stdout
+
+
+@pytest.fixture
+def mirror(tmp_path):
+    """run(token, on_main) -> (result, git commands) of the step that updates the BigLinux repository."""
+    _step, script = workflow_step("Fast-forward biglinux/main", "mirror-biglinux.yml")
+    (tmp_path / "git").write_text('#!/bin/sh\necho "$*" >> git.log\n'
+                                  '[ "$1" != merge-base ] || [ "$*" = "merge-base --is-ancestor HEAD $MAIN" ]\n')
+    (tmp_path / "git").chmod(0o755)
+
+    def run(token, on_main=True):
+        env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "TOKEN": token, "GITHUB_REF_NAME": "v1.2.3",
+               "MAIN": "origin/main" if on_main else "nothing"}
+        result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, check=False,
+                                capture_output=True, text=True, timeout=30)
+        log = tmp_path / "git.log"
+        return result, log.read_text().splitlines() if log.exists() else []
+    return run
+
+
+def test_mirror_only_moves_forward_along_main(mirror):
+    result, commands = mirror("secret", on_main=False)
+    assert result.returncode != 0 and not any(line.startswith("push") for line in commands)
+    result, commands = mirror("secret")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [line for line in commands if line.startswith("push")] == [
+        "push https://x-access-token:secret@github.com/biglinux/big-screen-monitor-display.git HEAD:refs/heads/main"]
+
+
+def test_mirror_without_a_token_does_nothing(mirror):
+    result, commands = mirror("")
+    assert result.returncode == 0 and commands == [] and "BIGLINUX_SYNC_TOKEN" in result.stdout
 
 
 def test_certificate_is_the_documented_one():

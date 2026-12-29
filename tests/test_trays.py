@@ -342,13 +342,15 @@ def qt_env(tmp_path, monkeypatch):
         def saved(self):
             return json.loads((tmp_path / "settings.json").read_text())
 
-        def wait(self, tray, seconds=3.0):
+        def wait(self, tray, seconds=15.0):
             end = time.monotonic() + seconds
             while time.monotonic() < end:
                 app.processEvents()
                 if not tray._busy:
                     break
                 time.sleep(0.01)
+            else:
+                pytest.fail("the tray is still saving")
             app.processEvents()
 
     env = Env()
@@ -548,7 +550,7 @@ def test_rapid_changes_never_lose_the_newest_value(qt_env, monkeypatch):
     tray.set_mode("usage")
     tray.set_unit("f")
     tray.set_alarm(75)
-    qt_env.wait(tray, 5)
+    qt_env.wait(tray)
     assert len(calls) == 2                                  # the two later changes were merged into one write
     assert qt_env.saved()["displays"]["usb-1-3"] == {"dc_preset": "custom", "dc_main": "usage",
                                                      "dc_temp_unit": "f", "dc_alarm_temp": 75}
@@ -570,7 +572,7 @@ def test_tray_keeps_what_another_program_saved(qt_env, monkeypatch):
 
     monkeypatch.setattr(base.control, "save_changes", window_saves_first)
     tray.set_unit("f")
-    qt_env.wait(tray, 5)
+    qt_env.wait(tray)
     data = qt_env.saved()
     assert data["brightness"] == 25
     assert data["displays"]["usb-1-3"] == {"name": "Cooler", "dc_temp_unit": "f"}
@@ -747,10 +749,46 @@ def test_window_open_starts_switched_on_trays_only_with_a_host(tmp_path, monkeyp
     monkeypatch.setattr(session, "tray_host_available", lambda: True)
     session.ensure_trays({}, lambda: store, store.update, lambda _t: None)
     assert started == [session.DEEPCOOL]
+    started.clear()
+    monkeypatch.setattr(session, "running", lambda app_id: app_id == session.DEEPCOOL)
+    session.ensure_trays({}, lambda: store, store.update, lambda _t: None)
+    assert started == []                                    # it already runs: no second icon
+    monkeypatch.setattr(session, "running", lambda _app_id: False)
     monkeypatch.setenv("BSM_NO_TRAY_START", "1")
     started.clear()
     session.ensure_trays({}, lambda: store, store.update, lambda _t: None)
     assert started == []
+
+
+def test_tray_is_not_offered_where_the_host_is_unknown(tmp_path, monkeypatch):
+    from traykit import autostart, session
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.delenv("BSM_NO_TRAY_START", raising=False)
+    monkeypatch.setattr(session, "qt_available", lambda: True)
+    monkeypatch.setattr(session, "tray_host_available", lambda: None)
+    monkeypatch.setattr(session, "start", lambda _app_id: True)
+    store = {}
+    assert session.ensure_trays({"displays": [SCREEN]}, lambda: store, store.update, lambda _t: None) == []
+    assert not store and not autostart.is_enabled(session.SCREEN)       # offered when the host is known
+
+
+def test_autostart_entry_is_replaced_whole(tmp_path, monkeypatch):
+    """Guards: persisted format: half an entry would start the tray with the wrong command."""
+    from traykit import autostart, session
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    autostart.enable(session.SCREEN)
+    with open(autostart.path(session.SCREEN), encoding="utf-8") as fh:
+        before = fh.read()
+
+    def refuse(*_args):
+        raise OSError(28, "disk full")
+    with monkeypatch.context() as patch:
+        patch.setattr(autostart.os, "replace", refuse)
+        with pytest.raises(OSError):
+            autostart.write(session.SCREEN, "Other", ["other"])
+    with open(autostart.path(session.SCREEN), encoding="utf-8") as fh:
+        assert fh.read() == before
 
 
 def test_kinds_present():
@@ -868,7 +906,7 @@ def test_quit_saves_what_was_just_chosen(qt_env, monkeypatch):
     tray.quit()
     assert quits == [] and tray.timer.isActive()
     release.set()
-    qt_env.wait(tray, 5)
+    qt_env.wait(tray)
     saved = qt_env.saved()
     assert (saved["theme"], saved["orientation"], saved["brightness"]) == ("planet", "vertical", 20)
     assert quits == [1]
@@ -885,7 +923,7 @@ def test_refused_password_is_asked_once(qt_env, monkeypatch):
     tray.choose_theme("planet")
     tray.set_orientation("vertical")
     release.set()
-    qt_env.wait(tray, 5)
+    qt_env.wait(tray)
     assert len(calls) == 1 and seen == ["Could not save the settings"]
     assert tray.window.cards["gkrellm"].isChecked() and tray.values["orientation"] == "horizontal"
 
@@ -903,7 +941,7 @@ def test_service_is_asked_for_once_at_a_time(qt_env, monkeypatch):
             for _click in range(3):
                 tray.service_action()
             release.set()
-            qt_env.wait(tray, 5)
+            qt_env.wait(tray)
             assert verbs == [verb]
             verbs.clear()
             release.clear()
@@ -946,7 +984,7 @@ def test_brightness_on_its_way_is_not_put_back(qt_env):
     tray.poll(force=True)
     assert tray.window.slider.value() == 35 and tray.window.bright_value.text() == "35%"
     tray.select_target("usb-1-4")                           # what was moved belongs to the first display
-    qt_env.wait(tray, 5)
+    qt_env.wait(tray)
     assert qt_env.saved()["displays"] == {"usb-1-2": {"brightness": 35}} and qt_env.saved()["brightness"] == 80
 
 

@@ -5,6 +5,11 @@ mais antiga. As versões seguem [SemVer](https://semver.org/lang/pt-BR/); cada
 `## [x.y.z]` tem uma tag `vx.y.z` e uma release com o APK do app Android a partir
 da 5.5.0. Para publicar: `tools/release.sh` (veja o [CONTRIBUTING](CONTRIBUTING.md)).
 
+## [Não lançado]
+
+- **Pacote:** traz o texto das licenças das fontes DejaVu e do tema SegmentCrew, e a
+  receita declara as três licenças do que instala.
+
 ## [5.7.0] — Relógio SegmentCrew, descanso de tela e revisão geral
 
 Um tema novo, os displays que descansam quando você sai do computador e uma revisão de

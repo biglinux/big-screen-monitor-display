@@ -93,6 +93,8 @@ def test_unknown_source_is_never_ok():
     report = assess({"testing": fresh, "stable": old}, "2026-12-20", testing=None, stable=None)
     assert report["repos"]["biglinux-testing"]["state"] == "unknown" and not report["ok"]
     assert report["repos"]["biglinux-stable"]["state"] == "behind"
+    alone = assess({"testing": fresh, "stable": fresh}, "2026-12-20", testing=None, stable="latest")
+    assert alone["repos"]["biglinux-stable"]["state"] == "ok" and not alone["ok"]
 
 
 @pytest.mark.parametrize("built, state", [("2026-12-02", "behind"), ("2026-12-04", "ok")])

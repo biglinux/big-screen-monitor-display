@@ -176,6 +176,18 @@ def test_no_backend_starts_after_the_end(audio, monkeypatch):
     assert system.backend is None and calls(directory, "amixer") == []
 
 
+def test_nothing_runs_after_the_end(audio):
+    directory, start = audio
+    (directory / "server").touch()
+    (directory / "sinks").write_text(SINK % "40")
+    system = start()
+    assert spin(lambda: system.snapshot()["percent"] == 40)
+    subscription = system.backend.proc
+    system.stop()
+    assert spin(lambda: subscription.get_identifier() is None)
+    assert system.backend is None
+
+
 def test_alsa_serves_while_wireplumber_is_not_running(audio, monkeypatch):
     directory, start = audio
     monkeypatch.setattr(volume, "POLL", 1)
@@ -255,6 +267,22 @@ def test_alsa_is_never_amplified(audio):
     backend.set_percent(50)
     assert spin(lambda: len(calls(directory, "amixer -M -q")) == 2)
     assert calls(directory, "amixer -M -q")[-1] == "amixer -M -q set Master 50%,25%"
+
+
+def test_second_start_records_once(audio):
+    pytest.importorskip("numpy")
+    from bsmd.media import spectrum
+    directory, _start = audio
+    (directory / "parec").write_text('#!/bin/sh\necho parec >> "$(dirname "$0")/calls"\nexec sleep 20\n')
+    (directory / "parec").chmod(0o755)
+    capture = spectrum.SpectrumCapture(lambda _levels, _mono: None)
+    try:
+        assert capture.start() and spin(lambda: calls(directory, "parec"))
+        recorder = capture.proc
+        assert capture.start() and capture.proc is recorder
+    finally:
+        capture.stop()
+    assert recorder.poll() is not None
 
 
 def test_spectrum_returns_after_the_capture_ends(audio, monkeypatch):
