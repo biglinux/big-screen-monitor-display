@@ -51,8 +51,8 @@
 | 🌍 **Idiomas** | 28 traduções completas |
 | ⚙️ **Tecnologia** | Python 3.10+, GTK 4 e libadwaita, Qt 6 nas bandejas, systemd, Polkit · app Android em Kotlin |
 | 🪶 **Consumo** | 3 a 5 % de um núcleo com um AX206 800×480; menos de 0,1 % sem display conectado |
-| 🧪 **Qualidade** | mais de 2.800 testes, rodados a cada mudança em Python 3.10, 3.12 e 3.14 |
-| 📄 **Licença** | GPL-3.0-or-later |
+| 🧪 **Qualidade** | mais de 2.900 testes, rodados a cada mudança em Python 3.10, 3.12 e 3.14 |
+| 📄 **Licença** | GPL-3.0-or-later ([detalhes](#licenca)) |
 
 ---
 
@@ -88,8 +88,20 @@ Precisa do Python 3.10 ou mais novo, e a janela de configuração, da libadwaita
 3. Liga o serviço. As atualizações guardam suas configurações e **respeitam o serviço desativado**.
 
 > Trocar o pacote do BigLinux por este (ou o contrário) liga o serviço de novo, mesmo que estivesse desativado.
->
-> Depois de **atualizar**, saia da sessão e entre de novo: as bandejas e a detecção de uso continuam na versão anterior até lá.
+
+### Atualizar
+
+No Arch, Manjaro e BigLinux, dentro da pasta que você clonou:
+
+```bash
+git restore pkgbuild/aur/PKGBUILD   # o makepkg anota nele a versão compilada
+git pull
+cd pkgbuild/aur && makepkg -si
+```
+
+Na instalação manual: `git pull` e `sudo ./install-system.sh` de novo.
+
+Depois, saia da sessão e entre de novo: as bandejas e a detecção de uso continuam na versão anterior até lá. Com display Android, atualize também o [app](#android).
 
 ### Remover
 
@@ -731,7 +743,7 @@ python3 usr/share/big-screen-monitor-display/main.py --simulate 480x320 --snapsh
 BSM_CONFIG=/tmp/s.json python3 usr/share/big-screen-monitor-display/config_gui.py
 ```
 
-Os testes cobrem configurações, conversão e retângulos, todos os temas em 10 resoluções nas duas orientações e em tela redonda, os bytes de cada protocolo comparados com a referência, o layout do GKrellM (todos os módulos e partições em 480×320, listas encurtadas sem sobreposição), partições btrfs dentro do isolamento do serviço, perfis de desempenho, retângulos recortados ao pixel, detecção e níveis de confiança, vários displays com hot-plug e falha isolada, drivers com USB/serial falsos, máquina de estados, pipeline com falhas injetadas (desconexão, timeout, travamento, falha persistente), assistente Polkit, as 14 histórias do Brother Away e um dia simulado, os protocolos e presets dos coolers DeepCool, a captura dos temas para o SmartMonitor, o agente de mídia (MPRIS, volume, dormência) e a identidade da sessão. A CI roda em `.github/workflows/tests.yml`.
+Os testes cobrem configurações, conversão e retângulos, todos os temas em 10 resoluções nas duas orientações e em tela redonda, os bytes de cada protocolo comparados com a referência, o layout do GKrellM (todos os módulos e partições em 480×320, listas encurtadas sem sobreposição), partições btrfs dentro do isolamento do serviço, perfis de desempenho, retângulos recortados ao pixel, detecção e níveis de confiança, vários displays com hot-plug e falha isolada, drivers com USB/serial falsos, máquina de estados, pipeline com falhas injetadas (desconexão, timeout, travamento, falha persistente), assistente Polkit, as 14 histórias do Brother Away e um dia simulado, os protocolos e presets dos coolers DeepCool, a captura dos temas para o SmartMonitor, o agente de mídia (MPRIS, volume, dormência), a identidade da sessão, a publicação da release e o espelho para o BigLinux. A CI roda em `.github/workflows/tests.yml`.
 
 <details>
 <summary><b>Estrutura do código</b></summary>
@@ -837,8 +849,10 @@ As melhorias de 2026 de Rafael Ruscher incluem a reconstrução do serviço (4.0
 
 ---
 
+<a id="licenca"></a>
+
 ## 📄 Licença
 
 **GPL-3.0-or-later.** Código aberto para estudo, modificação e distribuição, fortalecendo a comunidade de software livre brasileira.
 
-Os protocolos Turing, XuanFang, Kipye, WeAct e Turing USB foram estudados no projeto [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) (Copyright © 2021 Matthieu Houdebine e colaboradores, GPL-3.0-or-later) e reimplementados aqui; o protocolo AX206 vem do [dpf-ax](https://github.com/dreamlayers/dpf-ax). O relógio e a equipe do tema SegmentCrew vêm do [SegmentCrew](https://github.com/ruscher/SegmentCrew) (Copyright © 2026 SegmentCrew contributors, licença MIT, cujo texto acompanha o pacote). Este projeto não é afiliado às marcas citadas.
+Os protocolos Turing, XuanFang, Kipye, WeAct e Turing USB foram estudados no projeto [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) (Copyright © 2021 Matthieu Houdebine e colaboradores, GPL-3.0-or-later) e reimplementados aqui; o protocolo AX206 vem do [dpf-ax](https://github.com/dreamlayers/dpf-ax). O relógio e a equipe do tema SegmentCrew vêm do [SegmentCrew](https://github.com/ruscher/SegmentCrew) (Copyright © 2026 SegmentCrew contributors, licença MIT). As fontes DejaVu incluídas usam a licença [Bitstream Vera](usr/share/big-screen-monitor-display/fonts/LICENSE). O texto das duas licenças acompanha o pacote. Este projeto não é afiliado às marcas citadas.
