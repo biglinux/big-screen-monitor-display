@@ -184,7 +184,7 @@ def test_nothing_runs_after_the_end(audio):
     assert spin(lambda: system.snapshot()["percent"] == 40)
     subscription = system.backend.proc
     system.stop()
-    assert spin(subscription.get_if_exited) or subscription.get_if_signaled()
+    assert spin(lambda: subscription.get_identifier() is None)
     assert system.backend is None
 
 
