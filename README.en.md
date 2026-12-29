@@ -105,8 +105,10 @@ git pull
 cd pkgbuild/aur && makepkg -si
 ```
 
-For the manual installation: `git pull` and `sudo ./install-system.sh` again. Then log out and
-in: the trays and the usage detection stay on the previous version until then.
+For the manual installation: `git pull` and `sudo ./install-system.sh` again.
+
+After either update, log out and in again: the trays and the usage detection stay on the previous
+version until then. With an Android display, update the app too.
 
 **Android app:** [download the APK](https://github.com/ruscher/big-screen-monitor-display/releases/latest/download/big-screen-monitor-display.apk),
 then in the desktop app open *My Displays › Android phones and tablets › Add
