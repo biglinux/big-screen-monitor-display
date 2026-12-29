@@ -794,8 +794,21 @@ def test_save_wallpaper_dedupes_and_limits(tmp_path, monkeypatch):
         store.save_wallpaper(_image_bytes(color=(1, 2, 3)), str(tmp_path))
     store.delete_wallpaper(first, str(tmp_path))
     assert store.list_wallpapers(str(tmp_path)) == []
+
+
+@pytest.mark.parametrize("name", ["../secret", "../wallpapers/../secret", "{folder}/secret", "../" + "a" * 32,
+                                  "a" * 32 + "\n", "A" * 32])
+def test_wallpaper_outside_its_folder_is_refused(tmp_path, name):
+    """Guards: security refusal: the helper deletes these files as root."""
+    folder = tmp_path / "wallpapers"
+    folder.mkdir()
+    name = name.format(folder=tmp_path)
+    target = folder / f"{name}.png"
+    target.write_bytes(_image_bytes())
+    assert store.wallpaper_path(name, str(folder)) is None
     with pytest.raises(store.StoreError):
-        store.delete_wallpaper("../../etc/passwd", str(tmp_path))
+        store.delete_wallpaper(name, str(folder))
+    assert target.exists()
 
 
 def test_normalize_image_formats_and_limits(tmp_path):

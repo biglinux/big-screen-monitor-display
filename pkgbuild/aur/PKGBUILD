@@ -60,7 +60,7 @@ pkgver() {
     git describe --long --tags --abbrev=7 --match 'v*' | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
 }
 arch=('any')
-license=('GPL-3.0-or-later')
+license=('GPL-3.0-or-later AND MIT AND Bitstream-Vera')      # SegmentCrew theme: MIT; bundled DejaVu fonts: Bitstream Vera
 url="https://github.com/ruscher/big-screen-monitor-display"
 provides=("big-screen-monitor-display")
 conflicts=("big-screen-monitor-display")
@@ -94,6 +94,12 @@ package() {
             rm -rf "${pkgdir}/usr/share/locale/${lang}"
         }
     done
+
+    # License texts that are not among the common ones of the licenses package
+    install -Dm644 "${pkgdir}/usr/share/${_pkgname}/bsmd/segmentcrew/LICENSE" \
+        "${pkgdir}/usr/share/licenses/${pkgbase}/LICENSE.SegmentCrew"
+    install -Dm644 "${pkgdir}/usr/share/${_pkgname}/fonts/LICENSE" \
+        "${pkgdir}/usr/share/licenses/${pkgbase}/LICENSE.DejaVu"
 
     # Permissions
     chmod 755 "${pkgdir}/usr/bin/"*

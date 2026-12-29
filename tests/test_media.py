@@ -68,6 +68,21 @@ def test_values_from_the_socket_are_bounded():
     assert [len(error) for error in snap["agent"]["errors"]] == [200] * 8
 
 
+@pytest.mark.parametrize("field, value, expected", [
+    ("status", "Exploded", "Stopped"), ("loop", "Forever", None), ("shuffle", "yes", None), ("shuffle", True, True),
+    ("art_state", "stolen", "none"), ("art", 12, None), ("art", "a" * 65, None), ("art", "a" * 64, "a" * 64),
+    ("can", ["play"], dict.fromkeys(model.CAPS, False))])
+def test_player_field_outside_its_values_is_dropped(field, value, expected):
+    player = model.clean_player({"bus": "org.mpris.MediaPlayer2.x", field: value})
+    assert player[field] == expected
+
+
+def test_what_is_no_player_or_backend_is_dropped():
+    for data in (None, "player", ["bus"], {"bus": "org.example.Other"}):
+        assert model.clean_player(data) is None
+    assert model.clean_volume({"available": True, "percent": 40, "backend": "rm -rf"})["backend"] == "none"
+
+
 def test_spectrum_message_is_bounded():
     clean = model.clean_spectrum({"type": "spectrum", "bands": [math.nan, 7, -1, 0.5], "mono": 1.0})
     assert clean["bands"] == [0.0, 1.0, 0.0, 0.5]

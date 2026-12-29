@@ -284,6 +284,15 @@ def test_wallpaper_removal_rejects_bad_ids(helper, bad_id):
     assert code == 2 and not reply["ok"]
 
 
+def test_wallpaper_removal_stays_in_its_folder(helper):
+    """Guards: security refusal: this command runs as root."""
+    (helper.target.parent / "wallpapers").mkdir(parents=True)
+    outside = helper.target.parent / "secret.png"
+    outside.write_bytes(_png())
+    code, reply = helper(["remove-wallpaper", "../secret"])
+    assert code == 2 and not reply["ok"] and outside.exists()
+
+
 def test_privileged_writes_need_an_administrator():
     """Only administrators (wheel, local and active) skip the password; nobody else
     may change system settings, wallpapers or send display commands without one."""

@@ -197,6 +197,8 @@ class FakeBluez:
                 self.path = path
 
             def Get(self, _interface, name):
+                if self.path not in bluez.devices:
+                    raise RuntimeError("org.freedesktop.DBus.Error.UnknownObject")     # DBusException here
                 return bluez.devices[self.path][name]
 
         class MainLoop:
@@ -224,6 +226,7 @@ class FakeBluez:
 
 
 PALM_PATH, OTHER_PATH = "/org/bluez/hci0/dev_palm", "/org/bluez/hci0/dev_other"
+GONE_PATH = "/org/bluez/hci0/dev_gone"          # BlueZ answers with an error when asked about it
 
 
 @pytest.fixture
@@ -251,7 +254,7 @@ def test_listening_answers_only_paired_devices(bluez, monkeypatch):
     received = {}
 
     def scenario():
-        for path in (OTHER_PATH, PALM_PATH):
+        for path in (OTHER_PATH, GONE_PATH, PALM_PATH):
             ours, theirs = socket.socketpair()
             with ours:
                 ours.settimeout(5)
@@ -264,7 +267,7 @@ def test_listening_answers_only_paired_devices(bluez, monkeypatch):
 
     bluez.on_loop = scenario
     bridge.run_listen(FixedSampler(), threading.Event(), 0)
-    assert received[OTHER_PATH] == b"" and received[PALM_PATH].startswith(b"M|telemetry")
+    assert received[OTHER_PATH] == received[GONE_PATH] == b"" and received[PALM_PATH].startswith(b"M|telemetry")
     assert bluez.options["RequireAuthentication"] is True
 
 
