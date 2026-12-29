@@ -97,8 +97,16 @@ sudo ./install-system.sh
 The settings window needs libadwaita 1.6 (Debian 13, Ubuntu 25.04 or newer); on Ubuntu 24.04 and
 Linux Mint 22 only the service and the trays work.
 
-After an **update**, log out and in again: the trays and the usage detection stay on the
-previous version until then.
+**Update** (Arch, BigLinux and Manjaro), inside the folder you cloned:
+
+```bash
+git restore pkgbuild/aur/PKGBUILD   # makepkg writes the built version into it
+git pull
+cd pkgbuild/aur && makepkg -si
+```
+
+For the manual installation: `git pull` and `sudo ./install-system.sh` again. Then log out and
+in: the trays and the usage detection stay on the previous version until then.
 
 **Android app:** [download the APK](https://github.com/ruscher/big-screen-monitor-display/releases/latest/download/big-screen-monitor-display.apk),
 then in the desktop app open *My Displays › Android phones and tablets › Add
@@ -149,4 +157,6 @@ The Turing, XuanFang, Kipye, WeAct and Turing USB protocols were studied in
 here; the AX206 protocol comes from [dpf-ax](https://github.com/dreamlayers/dpf-ax).
 The clock and crew of the SegmentCrew theme come from
 [SegmentCrew](https://github.com/ruscher/SegmentCrew) (© 2026 SegmentCrew contributors, MIT).
+The bundled DejaVu fonts use the
+[Bitstream Vera license](usr/share/big-screen-monitor-display/fonts/LICENSE).
 This project is not affiliated with any of the brands mentioned.
