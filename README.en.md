@@ -156,6 +156,7 @@ The Turing, XuanFang, Kipye, WeAct and Turing USB protocols were studied in
 (© 2021 Matthieu Houdebine and contributors, GPL-3.0-or-later) and reimplemented
 here; the AX206 protocol comes from [dpf-ax](https://github.com/dreamlayers/dpf-ax).
 The clock and crew of the SegmentCrew theme come from
-[SegmentCrew](https://github.com/ruscher/SegmentCrew) (© 2026 SegmentCrew contributors, MIT), and the bundled DejaVu fonts use the
+[SegmentCrew](https://github.com/ruscher/SegmentCrew) (© 2026 SegmentCrew contributors, MIT).
+The bundled DejaVu fonts use the
 [Bitstream Vera license](usr/share/big-screen-monitor-display/fonts/LICENSE).
 This project is not affiliated with any of the brands mentioned.

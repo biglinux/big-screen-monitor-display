@@ -51,7 +51,7 @@
 | 🌍 **Idiomas** | 28 traduções completas |
 | ⚙️ **Tecnologia** | Python 3.10+, GTK 4 e libadwaita, Qt 6 nas bandejas, systemd, Polkit · app Android em Kotlin |
 | 🪶 **Consumo** | 3 a 5 % de um núcleo com um AX206 800×480; menos de 0,1 % sem display conectado |
-| 🧪 **Qualidade** | mais de 2.900 testes, rodados a cada mudança em Python 3.10, 3.12 e 3.14 |
+| 🧪 **Qualidade** | mais de 2.900 testes; a cada mudança, a CI roda os que não precisam do PyGObject (mais de 2.700) em Python 3.10, 3.12 e 3.14 |
 | 📄 **Licença** | GPL-3.0-or-later ([detalhes](#licenca)) |
 
 ---
